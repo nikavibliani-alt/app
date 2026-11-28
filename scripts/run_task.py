@@ -98,6 +98,12 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "holiday_ranges_change":
+        import holiday_ranges_change as m
+        return m.main(flag)
+    if task == "holiday_ranges_undo":
+        import holiday_ranges_change as m
+        return m.main(flag + ["--undo"])
     if task == "raise_rules_probe":
         import raise_rules_probe as m
         return m.main()
