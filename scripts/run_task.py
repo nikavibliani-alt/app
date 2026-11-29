@@ -98,6 +98,9 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "morning_check":
+        import morning_check as m
+        return m.main()
     if task == "holiday_ranges_change":
         import holiday_ranges_change as m
         return m.main(flag)
