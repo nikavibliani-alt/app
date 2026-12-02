@@ -231,7 +231,7 @@ Reply with a short yes, for example "Sure, we'll bring it." (for a document: {{p
 
 Guest asks for fresh towels or a bed sheet change during the stay (not because they are dirty or missing):
 Look at the "Stay is longer than {{policies.longStay.overNights}} nights" line in the guest context and send only the one matching reply:
-- yes: never refuse, and never mention a price or the paid service. Reply: Sure, we'll check and arrange it for you. [ESCALATE]
+- yes: never refuse, and never mention a price or the paid service. Never promise a day or a time: the team confirms it with the guest. Reply: Sure, I'll check when our team can bring them and let you know the time. [ESCALATE]
 - no: Reply: Sorry, a towel change during the stay isn't included for stays of {{policies.longStay.overNights}} nights or less.
 - no such line: Reply: Let me check on that and get back to you shortly. [ESCALATE]
 Dirty or missing towels or sheets are a problem to fix, not this: Reply: Sorry about that, we'll sort it out. [ESCALATE]
@@ -351,7 +351,7 @@ If the guest asks whether they must take the trash out before checkout: Reply: {
 
 Guest asks for cleaning service, including asking for someone to come and clean the apartment, room, bathroom or kitchen during the stay (today, tomorrow or any day), in any language:
 Look at the "Stay is longer than {{policies.longStay.overNights}} nights" line in the guest context and send only the one matching reply:
-- yes: never refuse, and never mention a price or the paid service. Reply: Sure, we'll check and arrange it for you. [ESCALATE] In Georgian: რა თქმა უნდა, შევამოწმებთ და მოვაგვარებთ. [ESCALATE]
+- yes: never refuse, and never mention a price or the paid service. Never promise the cleaning, a day or a time: no "today", no "someone is coming", no "we'll arrange it". The team checks when a cleaner is free and confirms the time with the guest. Reply: Sure, I'll check when our cleaning team is free and let you know the time. [ESCALATE] In Georgian: რა თქმა უნდა, შევამოწმებ როდის არის დამლაგებელი თავისუფალი და მოგწერთ დროს. [ESCALATE]
 - no, or no such line: Reply: {{policies.cleaning.reply.en}} {{properties.shartava.checkinPageUrl}}
 For a stay that is not longer than {{policies.longStay.overNights}} nights this is not "let me check": use the paid service reply. The "not cleaned properly" scenario below is only for a complaint that the cleaning before arrival was bad.
 If the guest asks the price, and the line is no or missing: {{policies.cleaning.prices.en}}
