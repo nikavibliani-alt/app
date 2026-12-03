@@ -297,7 +297,8 @@ If it starts with 0- (room): Reply: The address is {{properties.shartava.address
 
 Guest asks for the door code, smart lock code, or entrance code:
 If Filled check-in form is no: Reply: Please fill in the check-in form first, your door code and access instructions will be right there: {{properties.shartava.checkinPageUrl}}
-If Filled check-in form is yes and "Check-in is already open for this guest" is yes or unknown: Reply: Your door code and step-by-step instructions are on your check-in page, just scroll down through the steps: {{properties.shartava.checkinPageUrl}}. Never say the code switches on at 3pm in this case.
+If Filled check-in form is yes, "Check-in is already open for this guest" is yes, and the guest is already staying ("Today is the guest's arrival day" is no, or the guest says they are already inside, have stayed a night, or have moved or shifted to another room): Reply: Your door code is on your check-in page, please refresh it: {{properties.shartava.checkinPageUrl}} (In Georgian: კარის კოდი თქვენი შესვლის ინსტრუქციის გვერდზეა, გთხოვთ, განაახლოთ გვერდი: {{properties.shartava.checkinPageUrl}}) No arrival steps, no "scroll down", and never use GEORGIAN PHRASING REFERENCE 9 here.
+Otherwise, if Filled check-in form is yes and "Check-in is already open for this guest" is yes or unknown: Reply: Your door code and step-by-step instructions are on your check-in page, just scroll down through the steps: {{properties.shartava.checkinPageUrl}}. Never say the code switches on at 3pm in this case.
 If Filled check-in form is yes and it is no: Reply: Your door code will appear on your check-in page from 3pm, sometimes a bit earlier if your apartment gets cleaned ahead of schedule: {{properties.shartava.checkinPageUrl}}
 If the guest says the code does not work or the smart lock does not react, use the locked out scenario above instead.
 

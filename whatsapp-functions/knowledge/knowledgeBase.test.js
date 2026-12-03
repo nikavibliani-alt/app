@@ -193,8 +193,16 @@ const DECISION_CHANGES_2026_12_01 = [
   ["- yes: never refuse, and never mention a price or the paid service. Never promise a day or a time: the team confirms it with the guest. Reply: Sure, I'll check when our team can bring them and let you know the time. [ESCALATE]\n- no: Reply: Sorry, a towel change",
    "- yes: never refuse, and never mention a price or the paid service. Reply: Sure, we'll check and arrange it for you. [ESCALATE]\n- no: Reply: Sorry, a towel change"],
 ];
+// 3 Dec (owner, real chat: a guest who had moved rooms mid-stay asked for the
+// code and got the arrival steps): a guest who is already staying is only told
+// to refresh the check-in page; the arrival-day reply keeps the steps.
+const DECISION_CHANGES_2026_12_03 = [
+  ["If Filled check-in form is yes, \"Check-in is already open for this guest\" is yes, and the guest is already staying (\"Today is the guest's arrival day\" is no, or the guest says they are already inside, have stayed a night, or have moved or shifted to another room): Reply: Your door code is on your check-in page, please refresh it: app.maxelaapartments.com/checkin-guest (In Georgian: კარის კოდი თქვენი შესვლის ინსტრუქციის გვერდზეა, გთხოვთ, განაახლოთ გვერდი: app.maxelaapartments.com/checkin-guest) No arrival steps, no \"scroll down\", and never use GEORGIAN PHRASING REFERENCE 9 here.\nOtherwise, if Filled check-in form is yes",
+   "If Filled check-in form is yes"],
+];
 const withoutRuleChanges = (p) => {
-  const p1201 = DECISION_CHANGES_2026_12_01.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `1 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p);
+  const p1203 = DECISION_CHANGES_2026_12_03.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `3 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p);
+  const p1201 = DECISION_CHANGES_2026_12_01.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `1 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1203);
   const p1127 = DECISION_CHANGES_2026_11_27.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `27 Nov change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1201);
   const undoneRuleB = DECISION_CHANGES_2026_11_25_RULE_B.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `25 Nov Rule B change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1127);
   const undone1125 = DECISION_CHANGES_2026_11_25.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `25 Nov change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, undoneRuleB);
@@ -464,5 +472,19 @@ test('1 Dec: a long-stay cleaning request never promises the cleaning, a day or 
   assert.match(towels, /- yes: [^\n]*Never promise a day or a time[^\n]*Reply: Sure, I'll check when our team can bring them and let you know the time\. \[ESCALATE\]/);
   assert.match(towels, /- no: Reply: Sorry, a towel change during the stay isn't included for stays of 5 nights or less\./, 'short stays unchanged');
   assert.doesNotMatch(p, /arrange it for you/, 'the old promise-like reply is gone everywhere');
+});
+
+test('3 Dec: a guest who is already staying gets "refresh your check-in page", the arrival day keeps the steps', () => {
+  const p = renderSystemPrompt(SEED);
+  const scenario = p.split('Guest asks for the door code, smart lock code, or entrance code:\n')[1].split('\n\n')[0];
+  const lines = scenario.split('\n');
+  assert.equal(lines.length, 5, 'form not filled, already staying, open, not open, locked out');
+  assert.match(lines[0], /^If Filled check-in form is no: Reply: Please fill in the check-in form first/);
+  assert.match(lines[1], /"Check-in is already open for this guest" is yes, and the guest is already staying \("Today is the guest's arrival day" is no, or the guest says they are already inside, have stayed a night, or have moved or shifted to another room\): Reply: Your door code is on your check-in page, please refresh it: app\.maxelaapartments\.com\/checkin-guest /);
+  assert.match(lines[1], /In Georgian: კარის კოდი თქვენი შესვლის ინსტრუქციის გვერდზეა, გთხოვთ, განაახლოთ გვერდი: app\.maxelaapartments\.com\/checkin-guest\)/);
+  assert.doesNotMatch(lines[1].split('In Georgian: ')[1].split(')')[0].replace('app.maxelaapartments.com/checkin-guest', ''), /[A-Za-z!]/, 'Georgian: no English words, no "!"');
+  assert.match(lines[2], /^Otherwise, if Filled check-in form is yes and "Check-in is already open for this guest" is yes or unknown: Reply: Your door code and step-by-step instructions are on your check-in page, just scroll down through the steps:/);
+  assert.match(lines[3], /^If Filled check-in form is yes and it is no: Reply: Your door code will appear on your check-in page from 3pm/);
+  assert.match(lines[4], /locked out scenario above instead/);
 });
 
