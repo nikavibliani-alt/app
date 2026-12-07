@@ -34,7 +34,8 @@ const { lookupBooking, bookingLookupLines, guestTextsFrom } = require('./booking
 const { languageHintLines } = require('./languageHint');
 const { loadLiveStay, liveContextLines, checkinOpenWithLiveData } = require('./liveData');
 const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, timingSettings, replyDelaySeconds } = require('./botModes');
-const { callClaudeWithRetry, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
+const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
+const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE } = require('./replyDelivery');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
@@ -426,8 +427,18 @@ async function enqueueBotWorker({ phone, batchToken, delaySeconds }) {
 // -----------------------------------------------------------------------------
 
 exports.whatsappWebhook = onRequest(
-  { region: 'europe-west1', cors: true, secrets: ['WEBHOOK_VERIFY_TOKEN', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY'] },
+  { region: 'europe-west1', cors: true, secrets: ['WEBHOOK_VERIFY_TOKEN', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY', 'AVAILABILITY_TEST_TOKEN'] },
   async (req, res) => {
+    // GET /availability — owner's test of check_availability (availability.js),
+    // protected by the AVAILABILITY_TEST_TOKEN secret. Read-only, sends nothing.
+    if (req.method === 'GET' && /\/availability\/?$/.test(req.path || '')) {
+      const { status, body } = await availabilityEndpoint(req.query || {}, {
+        token: req.get('x-test-token') || req.query.token,
+        expected: process.env.AVAILABILITY_TEST_TOKEN,
+        load: () => loadAvailabilityData(getFirestore()),
+      });
+      return res.status(status).json(body);
+    }
     // GET — Meta webhook verification
     if (req.method === 'GET') {
       const mode  = req.query['hub.mode'];
@@ -619,9 +630,10 @@ exports.whatsappWebhook = onRequest(
 exports.whatsappBotWorker = onRequest(
   {
     region: 'europe-west1',
-    // Room for two ~25 s Claude attempts (timeout + one retry) plus Firestore
-    // reads and the sends; at 60 s a slow retry could be cut off mid-send.
-    timeoutSeconds: 120,
+    // Room for up to three Claude calls (a reply with up to 2 check_availability
+    // tool calls), each ~25 s with one retry, plus Firestore reads and the
+    // sends; a slow retry must never be cut off mid-send.
+    timeoutSeconds: 300,
     // Cold start loads firebase-admin/firestore's full dependency graph
     // (google-gax + @opentelemetry/api + large proto JSON descriptors) —
     // measured locally as needing well over the platform's default (small)
@@ -943,15 +955,31 @@ exports.whatsappBotWorker = onRequest(
       const system = buildCachedSystem(systemPrompt, `${guestContext}\n\n${modeContext}`);
       rec.set({ promptHash: promptHash(systemPrompt) });
 
+      // check_availability (availability.js): free Shartava units by kitchen
+      // choice, the Booking.com price for the stay and a Booking.com link, from
+      // live_rates, read-only. Every call is logged and kept in
+      // bot_decisions.toolCalls.
+      const toolLog = [];
+      let lastQuote = null; // last tool result with a ready-made price reply (enforceQuoteReply)
+      const runTool = async (name, input) => {
+        if (name !== CHECK_AVAILABILITY_TOOL.name) return { ok: false, error: `unknown tool ${name}` };
+        const { query, result, summary } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db) });
+        console.log(`whatsappBotWorker: check_availability ${query.checkIn} to ${query.checkOut}, ${query.adults} adult(s), ${query.children} child(ren), kitchen ${query.kitchen}: ${summary} — for`, phone);
+        toolLog.push({ name, input: query, summary });
+        if (result?.replyEnglish) lastQuote = result;
+        return result;
+      };
+      const askClaude = async (sys) => {
+        const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: [CHECK_AVAILABILITY_TOOL], runTool });
+        r.usages.forEach((u) => rec.addUsage(u));
+        rec.set({ toolCalls: toolLog.length ? [...toolLog] : null });
+        return r;
+      };
+
       console.log('whatsappBotWorker: calling Claude for phone:', phone);
-      const claude = await callClaudeWithRetry({
-        apiKey: process.env.ANTHROPIC_API_KEY,
-        system,
-        messages: history,
-      });
-      console.log(`whatsappBotWorker: Claude usage (${claude.model}, ${claude.attempts} attempt(s)): ${formatUsage(claude.usage)}`);
+      const claude = await askClaude(system);
+      console.log(`whatsappBotWorker: Claude usage (${claude.model}, ${claude.calls} call(s), ${claude.attempts} attempt(s) on the last): ${claude.usages.map(formatUsage).join(' | ')}`);
       rec.set({ model: claude.model || null });
-      rec.addUsage(claude.usage);
 
       // Owner alerts' {{1}}: "<name> / <property> <room>" (or "unknown property").
       const label = ownerAlertGuest(guestName, bookingRoom);
@@ -985,7 +1013,13 @@ exports.whatsappBotWorker = onRequest(
       const aiReply = stripTimeLabels(claude.text);
       console.log('whatsappBotWorker: Claude responded, length:', aiReply.length, 'attempts:', claude.attempts);
       // Never send the same video a third time in a conversation (videos.js).
-      const toPlan = (raw) => capMediaResend(parseAiReply(raw), recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content));
+      // A reply that quotes prices starts with the list check_availability built
+      // (every free unit, exact prices), then the model's answer to anything
+      // else the guest asked: enforceQuoteReply.
+      const toPlan = (raw) => {
+        const p = capMediaResend(parseAiReply(raw), recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content));
+        return p.text ? { ...p, text: enforceQuoteReply(p.text, lastQuote) } : p;
+      };
       // A reply that leaks the model's reasoning ("Wait, the guest is asking...")
       // or holds two answers is never sent: Claude is called once more, and if
       // that reply leaks too, plan.leak makes deliverReply send nothing and
@@ -993,10 +1027,9 @@ exports.whatsappBotWorker = onRequest(
       let usedRaw = aiReply; // the model reply the plan comes from (for bot_decisions)
       const { plan, retried, firstLeak } = await planWithLeakRetry(aiReply, toPlan, async () => {
         const retrySystem = buildCachedSystem(renderSystemPrompt(kb), `${guestContext}\n\n${modeContext}\n\n${LEAK_RETRY_NOTE}`);
-        const again = await callClaudeWithRetry({ apiKey: process.env.ANTHROPIC_API_KEY, system: retrySystem, messages: history });
-        rec.addUsage(again.usage);
+        const again = await askClaude(retrySystem);
         if (!again.ok) return null;
-        console.log(`whatsappBotWorker: Claude usage, leak retry (${again.model}): ${formatUsage(again.usage)}`);
+        console.log(`whatsappBotWorker: Claude usage, leak retry (${again.model}): ${again.usages.map(formatUsage).join(' | ')}`);
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
       });

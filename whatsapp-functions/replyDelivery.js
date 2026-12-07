@@ -12,9 +12,23 @@ const { SEED: KB } = require('./knowledge/knowledgeBase');
 
 const CHECKIN_PAGE_URL = KB.properties.shartava.checkinPageUrl;
 
+// The reply to a guest waiting for someone who has not come (prompt scenario
+// "Guest is waiting for a person"). It is sent word for word: the model tends
+// to add a sentence before it about the agreed time or where the host is
+// ("The host is on their way"), which it cannot know.
+const WAITING_REPLIES = {
+  en: "Sorry for the wait, I've let the host know you're waiting. They'll message you shortly.",
+  ka: 'ბოდიში ლოდინისთვის, მასპინძელს შევატყობინე, რომ ელოდებით. მალე მოგწერთ.',
+};
+
+/** A reply that contains the waiting reply becomes exactly that reply; any other text is unchanged. */
+function exactWaitingReply(text) {
+  return Object.values(WAITING_REPLIES).find((r) => text.includes(r)) || text;
+}
+
 /**
  * Parses Claude's raw reply (time labels already stripped) into a plan:
- * { text, videoId, escalate, urgent ('LOCKOUT'|'ISSUE'|null), angry, silent }.
+ * { text, videoId, escalate, urgent ('LOCKOUT'|'ISSUE'|'WAITING'|null), angry, silent }.
  * `text` is the exact guest-facing text: tags removed, tone guard applied.
  */
 function parseAiReply(raw) {
@@ -30,16 +44,16 @@ function parseAiReply(raw) {
     .replace(/\n[ \t]+/g, '\n');
   const angry = /\[URGENT:ANGRY\]/i.test(text);
   const silent = /\[SILENT\]/i.test(text);
-  const urgentMatch = text.match(/\[URGENT:(LOCKOUT|ISSUE)\]/i);
+  const urgentMatch = text.match(/\[URGENT:(LOCKOUT|ISSUE|WAITING)\]/i);
   const escalate = /\[ESCALATE\]/i.test(text) || !!urgentMatch;
   text = text
     .replace(/\s*\[ESCALATE\]\s*/gi, ' ')
-    .replace(/\s*\[URGENT:(?:LOCKOUT|ISSUE|ANGRY)\]\s*/gi, ' ')
+    .replace(/\s*\[URGENT:(?:LOCKOUT|ISSUE|WAITING|ANGRY)\]\s*/gi, ' ')
     .replace(/\s*\[VIDEO_SENT:\d+\]\s*/gi, ' ')
     .replace(/\s*\[SILENT\]\s*/gi, ' ')
     .trim();
   return {
-    text: applyToneGuard(text),
+    text: exactWaitingReply(applyToneGuard(text)),
     videoId,
     escalate,
     urgent: urgentMatch ? urgentMatch[1].toUpperCase() : null,
@@ -193,7 +207,7 @@ function shouldNotifyNow(lastNotifiedMs, nowMs, windowMs) {
  *   sendVideo(id) / sendText(body) -> { ok, id } | { ok: false, code, reason },
  *   storeAssistant(content), writeAlert(fields), notifyOwner(issue, opts),
  *   notifyOwnerThrottled(key, issue, opts), finishPending(), log
- *   opts: { push: 'lockout'|'issue'|'angry'|'bot_error'|'escalation', reason } also
+ *   opts: { push: 'lockout'|'issue'|'waiting'|'angry'|'bot_error'|'escalation', reason } also
  *   sends a push notification
  * (the caller adds the guest name / room to owner alerts; `issue` is the reason
  * plus the guest's message)
@@ -224,9 +238,11 @@ async function deliverReply(plan, who, deps) {
 
   // Urgent issues page the owner ahead of the guest-facing send.
   if (plan.urgent) {
-    await deps.notifyOwner(plan.urgent === 'LOCKOUT'
-      ? 'URGENT, guest is locked out'
-      : `URGENT: ${who.guestText}`, { push: plan.urgent === 'LOCKOUT' ? 'lockout' : 'issue' });
+    const urgentAlert = {
+      LOCKOUT: ['URGENT, guest is locked out', 'lockout'],
+      WAITING: [`URGENT, guest is waiting for someone: ${who.guestText}`, 'waiting'],
+    }[plan.urgent] || [`URGENT: ${who.guestText}`, 'issue'];
+    await deps.notifyOwner(urgentAlert[0], { push: urgentAlert[1] });
   }
 
   // Leaked reply: nothing to the guest, the owner gets the guest's message (WhatsApp + push).
@@ -314,6 +330,7 @@ module.exports = {
   findForbiddenCode,
   SAFE_CODE_REPLY,
   parseAiReply,
+  WAITING_REPLIES,
   interpretMetaResponse,
   shouldNotifyNow,
   deliverReply,

@@ -6,7 +6,8 @@
 // Collect alert: the admin app's devices in push_subscriptions, the VAPID keys
 // and the payload shape sw.js shows ({ title, body, url, tag }).
 //
-// Kinds: 'lockout' ([URGENT:LOCKOUT]), 'issue' ([URGENT:ISSUE]), 'angry'
+// Kinds: 'lockout' ([URGENT:LOCKOUT]), 'issue' ([URGENT:ISSUE]), 'waiting'
+// ([URGENT:WAITING], a guest waiting for someone to come), 'angry'
 // ([URGENT:ANGRY]), 'bot_error' (Claude or Meta failure, empty reply),
 // 'escalation' (normal [ESCALATE], other-property guests).
 //
@@ -15,7 +16,7 @@
 
 const { ownerAlertGuest, placeLabel, cleanParam } = require('./ownerAlert');
 
-const PUSH_KINDS = ['lockout', 'issue', 'angry', 'bot_error', 'escalation'];
+const PUSH_KINDS = ['lockout', 'issue', 'waiting', 'angry', 'bot_error', 'escalation'];
 const MAX_SNIPPET = 100;
 const ADMIN_URL = '/checkin-admin';
 
@@ -32,6 +33,7 @@ function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone
   const titles = {
     lockout: `URGENT: ${place} locked out`,
     issue: `URGENT: ${place} flooding or security issue`,
+    waiting: `URGENT: ${place} guest is waiting for someone`,
     angry: `URGENT: ${place} angry guest`,
     bot_error: `Bot could not reply: ${place}`,
     escalation: ownerAlertGuest(guestName, roomCode),

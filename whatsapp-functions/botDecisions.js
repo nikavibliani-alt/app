@@ -151,6 +151,8 @@ function buildDecisionDoc(ctx = {}, decision = {}, nowMs = Date.now()) {
     modelReply: clip(ctx.modelReply),
     leakRetried: !!ctx.leakRetried,
     leak: ctx.leak || null,
+    // check_availability calls: [{ name, input, summary }] (dates, guests, result line).
+    toolCalls: ctx.toolCalls || null,
     errorType: decision.errorType || null,
     mode: ctx.mode || null,
     model: ctx.model || null,

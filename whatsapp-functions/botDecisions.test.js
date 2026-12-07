@@ -43,6 +43,7 @@ test('stayMoment for each part of a stay (1 Nov to 6 Dec)', () => {
 test('tagsFromPlan lists what the model wrote', () => {
   assert.deepEqual(tagsFromPlan(parseAiReply('Sure. [ESCALATE]')), ['ESCALATE']);
   assert.deepEqual(tagsFromPlan(parseAiReply('[VIDEO:2] Here is the video. [URGENT:ISSUE]')), ['URGENT:ISSUE', 'VIDEO:2']);
+  assert.deepEqual(tagsFromPlan(parseAiReply('Sorry for the wait. [ESCALATE] [URGENT:WAITING]')), ['URGENT:WAITING']);
   assert.deepEqual(tagsFromPlan(parseAiReply('[SILENT]')), ['SILENT']);
   assert.deepEqual(tagsFromPlan(parseAiReply('[URGENT:ANGRY]')), ['URGENT:ANGRY']);
   assert.deepEqual(tagsFromPlan(parseAiReply('Hello!')), []);

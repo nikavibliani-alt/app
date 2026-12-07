@@ -22,7 +22,9 @@ test('urgentPushPayload: one title per alert type, property + room like the What
   const err = urgentPushPayload({ ...base, kind: 'bot_error', reason: 'Bot could not reply: Claude credit is empty' });
   assert.equal(err.title, 'Bot could not reply: Shartava 6-2');
   assert.equal(err.body, 'Bot could not reply: Claude credit is empty. Anna Petrova: The lock is not opening, battery dead I think');
-  assert.deepEqual(PUSH_KINDS, ['lockout', 'issue', 'angry', 'bot_error', 'escalation']);
+  assert.equal(urgentPushPayload({ ...base, kind: 'waiting', guestText: 'no one came' }).title, 'URGENT: Shartava 6-2 guest is waiting for someone');
+  assert.equal(urgentPushPayload({ ...base, kind: 'waiting', guestText: 'no one came' }).body, 'Anna Petrova: no one came');
+  assert.deepEqual(PUSH_KINDS, ['lockout', 'issue', 'waiting', 'angry', 'bot_error', 'escalation']);
 });
 
 test('urgentPushPayload: a normal escalation has the WhatsApp label as title, reason + start of message as body', () => {

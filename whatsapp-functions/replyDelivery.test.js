@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, findForbiddenCode, SAFE_CODE_REPLY, dropGreetingPrefix } = require('./replyDelivery');
+const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, findForbiddenCode, SAFE_CODE_REPLY, dropGreetingPrefix, WAITING_REPLIES } = require('./replyDelivery');
 
 const WHO = { name: 'Anna Petrova', room: '6-2', guestText: 'I am locked out, the code does not work', mode: 'available' };
 
@@ -45,6 +45,20 @@ test('parseAiReply', async (t) => {
     assert.equal(parseAiReply('[URGENT:ANGRY]').text, '');
     assert.equal(parseAiReply('[SILENT]').silent, true);
   });
+});
+
+test('parseAiReply: the waiting reply is sent word for word, with nothing added before or after it', () => {
+  const EN = "Sorry for the wait, I've let the host know you're waiting. They'll message you shortly.";
+  const KA = 'ბოდიში ლოდინისთვის, მასპინძელს შევატყობინე, რომ ელოდებით. მალე მოგწერთ.';
+  assert.equal(WAITING_REPLIES.en, EN);
+  assert.equal(WAITING_REPLIES.ka, KA);
+  const p = parseAiReply(`The host is on their way and will message you shortly. ${EN} [ESCALATE] [URGENT:WAITING]`);
+  assert.equal(p.text, EN, 'an invented "on their way" before it is dropped');
+  assert.equal(p.urgent, 'WAITING');
+  assert.equal(parseAiReply(`The host mentioned 13:00 today.\n${EN}\nSee you soon! [ESCALATE]`).text, EN);
+  assert.equal(parseAiReply(`გასაგებია. ${KA} [ESCALATE] [URGENT:WAITING]`).text, KA);
+  assert.equal(parseAiReply('Of course, feel free to go. I\'ve passed that on to the host too. [ESCALATE]').text, "Of course, feel free to go. I've passed that on to the host too.", 'other replies untouched');
+  assert.equal(parseAiReply('Sorry for the wait. Let me check. [ESCALATE]').text, 'Sorry for the wait. Let me check.', 'only the exact sentence triggers it');
 });
 
 test('interpretMetaResponse', () => {
@@ -241,6 +255,19 @@ test('push notification for every escalation, urgent alert and bot error, next t
     const f = fakeDeps();
     await deliverReply(parseAiReply('We are looking into this right now and will update you shortly. [ESCALATE] [URGENT:ISSUE]'), WHO, f.deps);
     assert.deepEqual(pushOf(f, 'notifyOwner'), ['issue']);
+  });
+  await t.test('guest waiting for a person ([URGENT:WAITING]): push "waiting", one WhatsApp alert, the guest still gets the reply', async () => {
+    const f = fakeDeps();
+    const plan = parseAiReply("Sorry for the wait, I've let the host know you're waiting. They'll message you shortly. [ESCALATE] [URGENT:WAITING]");
+    assert.equal(plan.urgent, 'WAITING');
+    assert.equal(plan.escalate, true);
+    assert.equal(plan.text, "Sorry for the wait, I've let the host know you're waiting. They'll message you shortly.");
+    await deliverReply(plan, { ...WHO, guestText: 'no one came' }, f.deps);
+    assert.deepEqual(pushOf(f, 'notifyOwner'), ['waiting']);
+    const alerts = f.calls.filter((c) => c[0] === 'notifyOwner');
+    assert.equal(alerts.length, 1, 'one WhatsApp alert, no second escalation alert');
+    assert.equal(alerts[0][1], 'URGENT, guest is waiting for someone: no one came');
+    assert.ok(f.calls.some((c) => c[0] === 'sendText'), 'the reply is sent to the guest');
   });
   await t.test('angry guest ([URGENT:ANGRY]): push "angry"', async () => {
     const f = fakeDeps();

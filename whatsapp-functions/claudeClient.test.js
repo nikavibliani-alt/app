@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { callClaudeWithRetry, describeClaudeError, classifyError, buildCachedSystem, formatUsage, MODEL } = require('./claudeClient');
+const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, classifyError, buildCachedSystem, formatUsage, MODEL } = require('./claudeClient');
 
 const KEY = 'sk-ant-test-SECRET-KEY';
 const ok = (text) => ({ ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text }], stop_reason: 'end_turn' }) });
@@ -202,4 +202,60 @@ test('a refusal is an error (nothing sent), not retried', async () => {
   assert.equal(calls, 1);
   assert.equal(isRetryable('refusal'), false);
   assert.equal(describeClaudeError(r), 'Claude declined to answer (safety filter)');
+});
+
+// ---- Tools (check_availability) ----
+const TOOL = { name: 'check_availability', description: 'd', input_schema: { type: 'object', properties: {} } };
+const toolUse = (id, input, text = '') => ({ ok: true, status: 200, json: async () => ({ content: [...(text ? [{ type: 'text', text }] : []), { type: 'tool_use', id, name: 'check_availability', input }], stop_reason: 'tool_use', usage: { input_tokens: 5, output_tokens: 3 } }) });
+
+test('tools: no tools is exactly one plain call (unchanged request)', async () => {
+  const f = scripted(ok('Hi'));
+  const r = await callClaudeWithTools(base({ fetchImpl: f.fetchImpl }));
+  assert.equal(r.text, 'Hi');
+  assert.equal(f.calls.length, 1);
+  assert.equal('tools' in JSON.parse(f.calls[0].body), false);
+});
+
+test('tools: a tool call is run, its result goes back, only the final text is returned', async () => {
+  const f = scripted(toolUse('t1', { checkIn: '2026-12-20' }, 'Let me look.'), ok('Superior Apartment: about 75 to 100 GEL per night.'));
+  const ran = [];
+  const r = await callClaudeWithTools(base({ fetchImpl: f.fetchImpl, tools: [TOOL], runTool: async (name, input) => { ran.push([name, input]); return { ok: true, options: [] }; } }));
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'Superior Apartment: about 75 to 100 GEL per night.');
+  assert.deepEqual(ran, [['check_availability', { checkIn: '2026-12-20' }]]);
+  assert.deepEqual(r.toolCalls, [{ name: 'check_availability', input: { checkIn: '2026-12-20' } }]);
+  assert.equal(r.calls, 2);
+  const second = JSON.parse(f.calls[1].body);
+  assert.deepEqual(second.tools, [TOOL]);
+  assert.deepEqual(second.messages.slice(-2), [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'check_availability', input: { checkIn: '2026-12-20' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: JSON.stringify({ ok: true, options: [] }) }] },
+  ]);
+  assert.equal(second.tool_choice, undefined);
+});
+
+test('tools: at most 2 tool calls, then Claude must answer in text', async () => {
+  const f = scripted(toolUse('a', {}), toolUse('b', {}), ok('Done.'));
+  let n = 0;
+  const r = await callClaudeWithTools(base({ fetchImpl: f.fetchImpl, tools: [TOOL], runTool: async () => { n += 1; return { ok: true }; } }));
+  assert.equal(n, 2);
+  assert.equal(r.text, 'Done.');
+  assert.deepEqual(JSON.parse(f.calls[2].body).tool_choice, { type: 'none' });
+});
+
+test('tools: each call keeps the retry (529 then success)', async () => {
+  const f = scripted(toolUse('a', {}), fail(529, 'Overloaded'), ok('Done.'));
+  const r = await callClaudeWithTools(base({ fetchImpl: f.fetchImpl, tools: [TOOL], runTool: async () => ({ ok: true }), log: recorder().log }));
+  assert.equal(r.text, 'Done.');
+  assert.equal(r.attempts, 2);
+});
+
+test('tools: the cached system block and the tools stay identical on every call', async () => {
+  const f = scripted(toolUse('a', {}), ok('Done.'));
+  const system = buildCachedSystem('fixed', 'per guest');
+  await callClaudeWithTools(base({ system, fetchImpl: f.fetchImpl, tools: [TOOL], runTool: async () => ({ ok: true }) }));
+  const [a, b] = f.calls.map((c) => JSON.parse(c.body));
+  assert.deepEqual(a.system, b.system);
+  assert.deepEqual(a.tools, b.tools);
+  assert.deepEqual(a.system[0].cache_control, { type: 'ephemeral' });
 });
