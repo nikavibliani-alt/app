@@ -13,9 +13,17 @@ LOGIN_URL = "https://login.minihotel.cloud/login.aspx"
 DASHBOARD_URL = "https://emea5.hotelpms.cloud/Home/dashboard.aspx"
 
 import os
-HOTEL_CODE = os.environ.get("MINIHOTEL_HOTEL", "")
-USERNAME   = os.environ.get("MINIHOTEL_USER", "")
-PASSWORD   = os.environ.get("MINIHOTEL_PASS", "")
+
+
+def _credentials() -> tuple:
+    """(hotel code, username, password) from the environment only: there are no defaults.
+    Raises a clear error naming every variable that is missing or empty; a value is never printed."""
+    names = ("MINIHOTEL_HOTEL", "MINIHOTEL_USER", "MINIHOTEL_PASS")
+    missing = [n for n in names if not os.environ.get(n)]
+    if missing:
+        raise RuntimeError("MiniHotel login: missing environment variable(s): " + ", ".join(missing)
+                           + ". Set them (in GitHub: the repository secrets of the same names) before logging in.")
+    return tuple(os.environ[n] for n in names)
 
 
 def get_session_cookie() -> str:
@@ -23,6 +31,7 @@ def get_session_cookie() -> str:
     Logs into MiniHotel and returns the full cookie string
     ready to use as a Cookie: header value.
     """
+    hotel_code, username, password = _credentials()
     session = requests.Session()
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -58,9 +67,9 @@ def get_session_cookie() -> str:
         "__VIEWSTATE":          viewstate,
         "__VIEWSTATEGENERATOR": viewstate_gen,
         "__EVENTVALIDATION":    event_validation,
-        "txt_hotel_code":       HOTEL_CODE,
-        "txt_username":         USERNAME,
-        "txt_password":         PASSWORD,
+        "txt_hotel_code":       hotel_code,
+        "txt_username":         username,
+        "txt_password":         password,
         "hdd_language":         "en",
         "txt_agent_username":   "",
         "txt_agent_password":   "",
