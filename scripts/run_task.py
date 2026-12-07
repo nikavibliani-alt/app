@@ -98,6 +98,9 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "live_rates_show":
+        import live_rates_show as m
+        return m.main()
     if task == "morning_check2":
         import morning_check2 as m
         return m.main()

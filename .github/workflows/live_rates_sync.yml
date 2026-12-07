@@ -1,0 +1,33 @@
+name: Live Rates Sync
+
+# Manual only (workflow_dispatch). cron-job.org starts it about every 10 minutes, the same way as the reservation sync.
+# Reads today's free units and lari rates per night from MiniHotel into Firestore live_rates/{room type}. Writes no price to MiniHotel.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests "firebase-admin==6.5.0" "google-cloud-firestore==2.13.1"
+
+      - name: Run live rates sync
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          MINIHOTEL_HOTEL:          ${{ secrets.MINIHOTEL_HOTEL }}
+          MINIHOTEL_USER:           ${{ secrets.MINIHOTEL_USER }}
+          MINIHOTEL_PASS:           ${{ secrets.MINIHOTEL_PASS }}
+        run: python live_rates_sync.py
