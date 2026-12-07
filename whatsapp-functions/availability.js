@@ -281,17 +281,26 @@ const CHECK_AVAILABILITY_TOOL = {
       adults: { type: 'integer', description: 'Number of adults the guest wrote, 1 or more. If the guest did not write how many guests, do not call this tool: ask them.' },
       children: { type: 'integer', description: 'Number of children, 0 if none. A baby is not a guest: never count babies.' },
       kitchen: { type: 'string', enum: KITCHEN_CHOICES, description: 'with: the guest wants an apartment with a kitchen; without: without a kitchen; any: the guest said it does not matter. If the guest did not say, do not call this tool: ask them.' },
+      kitchenWords: { type: 'string', description: 'The guest\'s own words that give the kitchen choice, copied exactly from their messages (for example "with a kitchen", "no kitchen needed", "doesn\'t matter", or the unit they named). Empty if the guest has not said it.' },
     },
-    required: ['checkIn', 'checkOut', 'adults', 'children', 'kitchen'],
+    required: ['checkIn', 'checkOut', 'adults', 'children', 'kitchen', 'kitchenWords'],
   },
 };
+
+const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+// Words that only name a room or apartment do not answer the kitchen question.
+const NOT_A_KITCHEN_ANSWER = /^(?:(?:a|an|the|do|you|have|for|free|room|rooms|apartment|apartments|flat|place|unit|ოთახი|ბინა|\d+|people|persons?|guests?)[\s,.?!]*)+$/i;
+const NEED_KITCHEN = { ok: true, needKitchen: true, note: 'The guest has not said whether they want an apartment with a kitchen or without: give no prices, ask them, and answer any other question they asked in the same message now.' };
 
 /**
  * Runs one check_availability call for the bot: loads the data, checks, and
  * returns { query, result (what the model sees), summary (one line for the logs) }.
+ * The kitchen choice must come from the guest: when kitchenWords is empty, or
+ * not found in `guestTexts` (the guest's messages, when given), no price is
+ * given and the model is told to ask (needKitchen).
  * Never throws: an error gives the model { ok: false } and it escalates.
  */
-async function runAvailabilityTool(input, { load, nowMs = Date.now() }) {
+async function runAvailabilityTool(input, { load, nowMs = Date.now(), guestTexts = null }) {
   const query = {
     checkIn: String(input?.checkIn || ''),
     checkOut: String(input?.checkOut || ''),
@@ -300,13 +309,18 @@ async function runAvailabilityTool(input, { load, nowMs = Date.now() }) {
     kitchen: KITCHEN_CHOICES.includes(input?.kitchen) ? input.kitchen : 'any',
     today: tbilisiToday(nowMs),
   };
+  const words = normText(input?.kitchenWords);
+  const why = !words ? 'no words'
+    : NOT_A_KITCHEN_ANSWER.test(words) ? `"${words}" is not a kitchen answer`
+      : Array.isArray(guestTexts) && !guestTexts.some((t) => normText(t).includes(words)) ? `"${words}" not in their messages` : null;
+  if (why) return { query, result: NEED_KITCHEN, summary: `kitchen not given by the guest (${why}): ask` };
   try {
     const raw = quoteStay(query, await load());
     const result = toolResult(raw, nowMs, { kitchen: query.kitchen, guests: query.adults + query.children });
     const summary = !result.ok ? `error: ${result.error}`
       : result.stale ? `stale data (${Math.round(dataAgeMinutes(raw.types, nowMs))} min old or missing)`
         : result.roomWithoutKitchenFits ? `kitchen without: room fits only ${result.roomWithoutKitchenFits}`
-          : `kitchen ${query.kitchen}: ${result.options.map((o) => `${o.label}: ${o.available ? `${o.bookingLowGel}-${o.bookingHighGel}` : o.reason}`).join('; ')}`;
+          : `kitchen ${query.kitchen} ("${words}"): ${result.options.map((o) => `${o.label}: ${o.available ? `${o.bookingLowGel}-${o.bookingHighGel}` : o.reason}`).join('; ')}`;
     return { query, result, summary };
   } catch (err) {
     return { query, result: { ok: false, error: 'availability data could not be read' }, summary: `load failed: ${err?.message || err}` };

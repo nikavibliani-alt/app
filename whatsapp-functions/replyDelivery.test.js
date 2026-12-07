@@ -517,3 +517,18 @@ test('deliverReply: an escalation alert carries the whole stay and its length (R
   assert.equal(issue, 'Guest needs help (mode available) [Stay 1 Nov to 6 Dec, 35 nights; next arrival in 7-2: none in the next 30 days]: Hi, Good morning. Could someone come today to clean the bathroom, please?');
   assert.deepEqual(opts, { push: 'escalation', reason: 'Guest needs help (stay 1 Nov to 6 Dec, 35 nights)' });
 });
+
+test('voice rule in code: the voice sentence is taken out when the guest also typed text or sent a photo', () => {
+  const { dropVoiceReplyWhenTextSent } = require('./replyDelivery');
+  const voice = "Sorry, we can't listen to voice messages here. Could you please send it as a text message?";
+  const textAndVoice = [{ content: 'What time is checkout?' }, { content: '[audio]' }];
+  assert.equal(dropVoiceReplyWhenTextSent(`Checkout is at 12:00. ${voice}`, textAndVoice), 'Checkout is at 12:00.');
+  assert.equal(dropVoiceReplyWhenTextSent(`Checkout is at 12:00. As for the voice message, sorry, we can't listen to voice messages here. Could you please send it as a text message?`, textAndVoice), 'Checkout is at 12:00.');
+  assert.equal(dropVoiceReplyWhenTextSent('გასვლა 12:00-ზეა.\n\nბოდიში, აქ ხმოვან შეტყობინებებს ვერ ვუსმენთ. შეგიძლიათ ტექსტური შეტყობინებით მოგვწეროთ?', [{ content: 'როდის არის გასვლა?' }, { content: '[audio]' }]), 'გასვლა 12:00-ზეა.');
+  assert.equal(dropVoiceReplyWhenTextSent(`Thanks for the photo. ${voice}`, [{ content: '[image]' }, { content: '[audio]' }]), 'Thanks for the photo.');
+  // Only a voice message: the voice reply stays
+  assert.equal(dropVoiceReplyWhenTextSent(voice, [{ content: '[audio]' }]), voice);
+  // A reply that is only the voice sentence is never emptied
+  assert.equal(dropVoiceReplyWhenTextSent(voice, textAndVoice), voice);
+  assert.equal(dropVoiceReplyWhenTextSent('Checkout is at 12:00.', textAndVoice), 'Checkout is at 12:00.');
+});

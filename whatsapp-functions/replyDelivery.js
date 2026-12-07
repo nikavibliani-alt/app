@@ -322,7 +322,29 @@ async function deliverReply(plan, who, deps) {
   return { outcome: 'sent' };
 }
 
+/**
+ * Saturday's voice rule in code: when the guest's unanswered messages hold
+ * anything besides a voice message (text or a photo), the reply answers that
+ * and says nothing about the voice message, so the voice sentence (with an
+ * "As for the voice message," lead-in) is taken out. A reply that is only the
+ * voice sentence is left as it is. `unanswered` = the stored unanswered guest
+ * messages ({ content }).
+ */
+const VOICE_SENTENCES = [
+  /(?:As for the voice message,?\s*)?sorry, we can['’]t listen to voice messages here\. Could you please send it as a text message\?/gi,
+  /ბოდიში, აქ ხმოვან შეტყობინებებს ვერ ვუსმენთ\. შეგიძლიათ ტექსტური შეტყობინებით მოგვწეროთ\?/g,
+];
+function dropVoiceReplyWhenTextSent(text, unanswered = []) {
+  const sentMore = unanswered.some((m) => { const c = String(m?.content || '').trim(); return c && c !== '[audio]'; });
+  if (!sentMore || !text) return text;
+  let out = String(text);
+  for (const re of VOICE_SENTENCES) out = out.replace(re, '');
+  out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/ {2,}/g, ' ').trim();
+  return out || text;
+}
+
 module.exports = {
+  dropVoiceReplyWhenTextSent,
   dropGreetingPrefix,
   findReasoningLeak,
   planWithLeakRetry,

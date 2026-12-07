@@ -213,14 +213,28 @@ test('toolResult: stale or missing data gives no prices; fresh data gives prices
 test('runAvailabilityTool: Tbilisi today, summary line, never throws', async () => {
   const nowMs = Date.parse('2026-12-03T10:10:00Z');
   const load = async () => ({ rates: rates('2027-02-08', '2027-02-10', { rateGel: 90 }), deals: REAL_DEALS });
-  const ok = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'without' }, { load, nowMs });
+  const ok = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'without', kitchenWords: 'no kitchen' }, { load, nowMs });
   assert.equal(ok.query.today, '2026-12-03');
-  assert.equal(ok.summary, 'kitchen without: Triple Room with Private Bathroom: 147-173');
-  const big = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 6, children: 0, kitchen: 'without' }, { load, nowMs });
+  assert.equal(ok.summary, 'kitchen without ("no kitchen"): Triple Room with Private Bathroom: 147-173');
+  const big = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 6, children: 0, kitchen: 'without', kitchenWords: 'no kitchen' }, { load, nowMs });
   assert.equal(big.summary, 'kitchen without: room fits only 4');
-  const noKitchen = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0 }, { load, nowMs });
+  // The kitchen choice must come from the guest's own words
+  const noWords = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'any' }, { load, nowMs });
+  assert.equal(noWords.result.needKitchen, true);
+  assert.equal('replyEnglish' in noWords.result, false);
+  const guestTexts = ['Hi, do you have a room for 2 people 20-22 December? Is there parking?'];
+  const invented = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'any', kitchenWords: "doesn't matter" }, { load, nowMs, guestTexts });
+  assert.equal(invented.result.needKitchen, true, 'words the guest never wrote');
+  for (const kitchenWords of ['room', 'a room', 'room for 2 people', 'apartment', 'ბინა']) {
+    const r = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'any', kitchenWords }, { load, nowMs, guestTexts: ['do you have a room for 2 people? apartment ბინა'] });
+    assert.equal(r.result.needKitchen, true, kitchenWords);
+  }
+  const said = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'with', kitchenWords: 'With  a Kitchen' }, { load, nowMs, guestTexts: [...guestTexts, 'with a kitchen please'] });
+  assert.equal(said.result.needKitchen, undefined);
+  assert.match(said.result.replyEnglish, /^Superior Apartment/);
+  const noKitchen = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchenWords: 'any' }, { load, nowMs });
   assert.equal(noKitchen.query.kitchen, 'any');
-  const failed = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0 }, { load: async () => { throw new Error('down'); }, nowMs });
+  const failed = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'any', kitchenWords: 'any' }, { load: async () => { throw new Error('down'); }, nowMs });
   assert.deepEqual(failed.result, { ok: false, error: 'availability data could not be read' });
 });
 
@@ -241,7 +255,7 @@ test('test endpoint: needs the secret token, returns the quote and what the bot 
 
 test('tool definition is fixed (part of the cached prompt prefix)', () => {
   assert.equal(CHECK_AVAILABILITY_TOOL.name, 'check_availability');
-  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn', 'checkOut', 'adults', 'children', 'kitchen']);
+  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn', 'checkOut', 'adults', 'children', 'kitchen', 'kitchenWords']);
   assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.properties.kitchen.enum, ['with', 'without', 'any']);
 });
 

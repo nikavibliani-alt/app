@@ -36,7 +36,7 @@ const { loadLiveStay, liveContextLines, checkinOpenWithLiveData } = require('./l
 const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, timingSettings, replyDelaySeconds } = require('./botModes');
 const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
-const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE } = require('./replyDelivery');
+const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
 if (!getApps().length) initializeApp();
@@ -963,7 +963,8 @@ exports.whatsappBotWorker = onRequest(
       let lastQuote = null; // last tool result with a ready-made price reply (enforceQuoteReply)
       const runTool = async (name, input) => {
         if (name !== CHECK_AVAILABILITY_TOOL.name) return { ok: false, error: `unknown tool ${name}` };
-        const { query, result, summary } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db) });
+        const guestTexts = history.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join(' ')));
+        const { query, result, summary } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db), guestTexts });
         console.log(`whatsappBotWorker: check_availability ${query.checkIn} to ${query.checkOut}, ${query.adults} adult(s), ${query.children} child(ren), kitchen ${query.kitchen}: ${summary} — for`, phone);
         toolLog.push({ name, input: query, summary });
         if (result?.replyEnglish) lastQuote = result;
@@ -1015,10 +1016,11 @@ exports.whatsappBotWorker = onRequest(
       // Never send the same video a third time in a conversation (videos.js).
       // A reply that quotes prices starts with the list check_availability built
       // (every free unit, exact prices), then the model's answer to anything
-      // else the guest asked: enforceQuoteReply.
+      // else the guest asked: enforceQuoteReply. A voice message sent with text
+      // or a photo gets no voice reply: dropVoiceReplyWhenTextSent.
       const toPlan = (raw) => {
         const p = capMediaResend(parseAiReply(raw), recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content));
-        return p.text ? { ...p, text: enforceQuoteReply(p.text, lastQuote) } : p;
+        return p.text ? { ...p, text: dropVoiceReplyWhenTextSent(enforceQuoteReply(p.text, lastQuote), prepared.unanswered) } : p;
       };
       // A reply that leaks the model's reasoning ("Wait, the guest is asking...")
       // or holds two answers is never sent: Claude is called once more, and if
