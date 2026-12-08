@@ -254,10 +254,11 @@ const OWNER_NOTIFY_WINDOW_MS = 30 * 60 * 1000;
 
 /**
  * Error notifications to the owner: at most one per `key` (error type) per
- * 30 minutes, tracked in whatsapp_alert_throttle/{key} so it holds across
- * worker instances. Callers always write the whatsapp_alerts doc themselves.
+ * 30 minutes (or `windowMs`), tracked in whatsapp_alert_throttle/{key} so it
+ * holds across worker instances. Callers always write the whatsapp_alerts doc
+ * themselves, except the stale price data alert (no alert doc per guest).
  */
-async function notifyOwnerThrottled(db, ownerPhone, key, alert, push = null) {
+async function notifyOwnerThrottled(db, ownerPhone, key, alert, push = null, windowMs = OWNER_NOTIFY_WINDOW_MS) {
   if (!ownerPhone && !push) return;
   const ref = db.collection('whatsapp_alert_throttle').doc(String(key).replace(/[^\w-]/g, '_'));
   let send = true;
@@ -265,7 +266,7 @@ async function notifyOwnerThrottled(db, ownerPhone, key, alert, push = null) {
     send = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const now = Date.now();
-      if (!shouldNotifyNow(snap.exists ? Number(snap.data().lastNotifiedMs) : NaN, now, OWNER_NOTIFY_WINDOW_MS)) return false;
+      if (!shouldNotifyNow(snap.exists ? Number(snap.data().lastNotifiedMs) : NaN, now, windowMs)) return false;
       tx.set(ref, { lastNotifiedMs: now, lastText: `${alert.guest}: ${alert.issue}`.slice(0, 300) });
       return true;
     });
@@ -273,7 +274,7 @@ async function notifyOwnerThrottled(db, ownerPhone, key, alert, push = null) {
     console.warn('notifyOwnerThrottled: throttle check failed, notifying anyway:', err.message || err);
   }
   if (!send) {
-    console.log(`notifyOwnerThrottled: owner already notified about "${key}" in the last 30 min — alert doc written, WhatsApp notification and push skipped`);
+    console.log(`notifyOwnerThrottled: owner already notified about "${key}" in the last ${Math.round(windowMs / 60000)} min — WhatsApp notification and push skipped`);
     return;
   }
   // WhatsApp and push side by side; neither can stop the other (both never throw).
@@ -964,16 +965,32 @@ exports.whatsappBotWorker = onRequest(
       const runTool = async (name, input) => {
         if (name !== CHECK_AVAILABILITY_TOOL.name) return { ok: false, error: `unknown tool ${name}` };
         const guestTexts = history.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join(' ')));
-        const { query, result, summary } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db), guestTexts });
+        const { query, result, summary, staleMinutes: age } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db), guestTexts });
         console.log(`whatsappBotWorker: check_availability ${query.checkIn} to ${query.checkOut}, ${query.adults} adult(s), ${query.children} child(ren), kitchen ${query.kitchen}: ${summary} — for`, phone);
         toolLog.push({ name, input: query, summary });
         if (result?.replyEnglish) lastQuote = result;
+        if (age !== null) staleMinutes = age;
         return result;
+      };
+      // Price data older than 30 minutes: the guest gets the unit and the
+      // Booking.com link without a price, and the owner gets one WhatsApp and
+      // push alert per hour at most (not one per guest, no alert doc).
+      let staleMinutes = null;
+      let staleAlertSent = false;
+      const alertStalePriceData = async () => {
+        if (staleMinutes === null || staleAlertSent) return;
+        staleAlertSent = true;
+        const age = staleMinutes < 0 ? 'missing' : `${staleMinutes} minutes old`;
+        const issue = `Price data (live_rates) is ${age}: live_rates_sync has not run. Guests get the Booking.com link without a price until it runs.`;
+        await notifyOwnerThrottled(db, config.ownerPhone, 'stale_price_data', { guest: 'Bot prices', issue },
+          () => pushToAdminDevices({ title: 'Price data is out of date', body: `live_rates is ${age}. Guests get the Booking.com link without a price.`, url: '/checkin-admin', tag: 'wa-stale-price-data' }),
+          60 * 60 * 1000);
       };
       const askClaude = async (sys) => {
         const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: [CHECK_AVAILABILITY_TOOL], runTool });
         r.usages.forEach((u) => rec.addUsage(u));
         rec.set({ toolCalls: toolLog.length ? [...toolLog] : null });
+        await alertStalePriceData();
         return r;
       };
 

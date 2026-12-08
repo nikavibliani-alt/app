@@ -206,8 +206,45 @@ test('toolResult: stale or missing data gives no prices; fresh data gives prices
   assert.equal('replyEnglish' in none, false);
   const stale = toolResult(r, Date.parse('2026-12-03T10:31:00Z'));
   assert.equal(stale.stale, true);
-  assert.equal('options' in stale, false);
-  assert.equal(toolResult(quoteStay(Q({ today: undefined }), { rates: {}, deals: REAL_DEALS }), Date.now()).stale, true);
+  assert.doesNotMatch(JSON.stringify(stale), /Gel|GEL|ლარი|available/, 'stale: no price and nothing about free units');
+  assert.equal(toolResult(quoteStay(Q({ today: undefined }), { rates: {}, deals: REAL_DEALS }), Date.now()).stale, true, 'missing data counts as stale');
+  assert.equal(toolResult(quoteStay(Q(), { rates: {}, deals: {} }), Date.now()).ok, false, 'no units at all: ok false');
+});
+
+test('toolResult, stale data (owner, 8 Dec): the unit that fits and the Booking.com link with the dates, no price', () => {
+  const stay = { checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0 };
+  const link = 'https://www.booking.com/hotel/ge/maxela-apartments.html?checkin=2027-02-08&checkout=2027-02-10&group_adults=2&no_rooms=1';
+  // Old data and nothing free in it: the link is still given (the guest sees the truth on Booking.com).
+  const old = quoteStay(Q(), { rates: rates('2027-02-08', '2027-02-10', { free: 0 }), deals: REAL_DEALS });
+  const nowMs = Date.parse('2026-12-03T12:00:00Z');
+  const withK = toolResult(old, nowMs, { kitchen: 'with', guests: 2, stay });
+  assert.equal(withK.stale, true);
+  assert.equal(withK.replyEnglish, `Superior Apartment (2 double beds, 2 sofas, up to 6 guests) fits your stay.\nYou can see the current price and book it on Booking.com here: ${link}\nPlease choose "Superior Apartment" there.`);
+  assert.equal(withK.replyGeorgian, `Superior Apartment (2 ორადგილიანი საწოლი, 2 დივანი, 6 სტუმრამდე) თქვენს მოთხოვნას შეესაბამება.\nმიმდინარე ფასის ნახვა და დაჯავშნა შეგიძლიათ Booking.com-ზე: ${link}\nგთხოვთ, იქ აირჩიოთ „Superior Apartment“.`);
+  assert.deepEqual(withK.options, [{ label: 'Superior Apartment', fits: true, bookingLink: link }]);
+  assert.match(toolResult(old, nowMs, { kitchen: 'without', guests: 2, stay }).replyEnglish, /^Triple Room with Private Bathroom \(1 double bed, 1 single bed, 1 sofa bed, up to 4 guests\) fits your stay\./);
+  const stay8 = { ...stay, adults: 8 };
+  assert.match(toolResult(quoteStay(Q({ adults: 8 }), { rates: rates('2027-02-08', '2027-02-10'), deals: REAL_DEALS }), nowMs, { kitchen: 'with', guests: 8, stay: stay8 }).replyEnglish, /^Three-Bedroom Deluxe Apartment .* fits your stay\.\n.*group_adults=8/);
+  // It doesn't matter: every unit that fits, one link.
+  const any = toolResult(old, nowMs, { kitchen: 'any', guests: 2, stay }).replyEnglish;
+  assert.equal(any, `These units fit your stay:\nTriple Room with Private Bathroom (1 double bed, 1 single bed, 1 sofa bed, up to 4 guests)\nSuperior Apartment (2 double beds, 2 sofas, up to 6 guests)\nThree-Bedroom Deluxe Apartment (3 bedrooms, 4 double beds, 3 sofa beds, up to 11 guests plus 1 baby)\nYou can see the current prices and book on Booking.com here: ${link}\nPlease choose one of them there.`);
+  // Same rules as fresh data: too many guests for the room, for every unit, and the 2-night minimum.
+  assert.equal(toolResult(quoteStay(Q({ adults: 6 }), { rates: rates('2027-02-08', '2027-02-10'), deals: REAL_DEALS }), nowMs, { kitchen: 'without', guests: 6, stay }).roomWithoutKitchenFits, 4);
+  const twelve = toolResult(quoteStay(Q({ adults: 12 }), { rates: rates('2027-02-08', '2027-02-10'), deals: REAL_DEALS }), nowMs, { kitchen: 'any', guests: 12, stay });
+  assert.equal('replyEnglish' in twelve, false);
+  assert.ok(twelve.options.every((o) => o.reason === 'too many guests for this unit'));
+  const oneNight = toolResult(quoteStay(Q({ checkOut: '2027-02-09' }), { rates: rates('2027-02-08', '2027-02-10'), deals: REAL_DEALS }), nowMs, { kitchen: 'with', guests: 2, stay });
+  assert.deepEqual(oneNight.options, [{ label: 'Superior Apartment', available: false, reason: 'minimum stay not met', minNights: 2 }]);
+});
+
+test('enforceQuoteReply, stale data: the link-only reply goes first, other answers follow', () => {
+  const stay = { checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0 };
+  const quote = toolResult(quoteStay(Q(), { rates: rates('2027-02-08', '2027-02-10'), deals: REAL_DEALS }), Date.parse('2026-12-03T12:00:00Z'), { kitchen: 'with', guests: 2, stay });
+  const parking = "As for parking, we don't have private parking, but there is paid parking underneath Carrefour.";
+  const model = `Here is what fits:\n\nThe Superior Apartment would suit you, see https://www.booking.com/hotel/ge/maxela-apartments.html for prices.\n\n${parking}`;
+  assert.equal(enforceQuoteReply(model, quote), `${quote.replyEnglish}\n\n${parking}`);
+  assert.equal(enforceQuoteReply('მიმდინარე ფასს Booking.com-ზე ნახავთ.', quote), quote.replyGeorgian);
+  assert.equal(enforceQuoteReply('Would you like an apartment with a kitchen or without?', quote), 'Would you like an apartment with a kitchen or without?', 'a question is left alone');
 });
 
 test('runAvailabilityTool: Tbilisi today, summary line, never throws', async () => {
@@ -218,6 +255,12 @@ test('runAvailabilityTool: Tbilisi today, summary line, never throws', async () 
   assert.equal(ok.summary, 'kitchen without ("no kitchen"): Triple Room with Private Bathroom: 147-173');
   const big = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 6, children: 0, kitchen: 'without', kitchenWords: 'no kitchen' }, { load, nowMs });
   assert.equal(big.summary, 'kitchen without: room fits only 4');
+  assert.equal(ok.staleMinutes, null);
+  // Stale data: the summary says so, and staleMinutes is the data's age (the owner alert uses it).
+  const old = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'with', kitchenWords: 'with a kitchen' }, { load, nowMs: nowMs + 50 * 60e3 });
+  assert.equal(old.staleMinutes, 60);
+  assert.equal(old.summary, 'stale data (60 min old), no price: kitchen with ("with a kitchen"): Superior Apartment: fits, link only');
+  assert.match(old.result.replyEnglish, /checkin=2027-02-08&checkout=2027-02-10&group_adults=2/);
   // The kitchen choice must come from the guest's own words
   const noWords = await runAvailabilityTool({ checkIn: '2027-02-08', checkOut: '2027-02-10', adults: 2, children: 0, kitchen: 'any' }, { load, nowMs });
   assert.equal(noWords.result.needKitchen, true);

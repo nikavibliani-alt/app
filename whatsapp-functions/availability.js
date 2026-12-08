@@ -198,7 +198,36 @@ function quoteReply(types, lang) {
   }).join('\n\n');
 }
 
+/**
+ * The reply when the live data is older than 30 minutes (owner, 8 Dec): no
+ * price and no word on whether it is free, only the unit(s) that fit and the
+ * Booking.com link with the dates filled in, where the guest sees the current
+ * price. `fits` = the units that fit the guests, each with its bookingLink.
+ */
+function linkOnlyReply(fits, lang) {
+  const ka = lang === 'ka';
+  const name = (t) => {
+    const facts = UNIT_FACTS[t.code]?.[ka ? 'ka' : 'en'];
+    return facts ? `${t.label} (${facts})` : t.label;
+  };
+  const links = [...new Set(fits.map((t) => t.bookingLink))];
+  const where = links.join(' ');
+  if (fits.length === 1) {
+    const [t] = fits;
+    return ka
+      ? `${name(t)} თქვენს მოთხოვნას შეესაბამება.\nმიმდინარე ფასის ნახვა და დაჯავშნა შეგიძლიათ Booking.com-ზე: ${where}\nგთხოვთ, იქ აირჩიოთ „${t.label}“.`
+      : `${name(t)} fits your stay.\nYou can see the current price and book it on Booking.com here: ${where}\nPlease choose "${t.label}" there.`;
+  }
+  return ka
+    ? `თქვენს მოთხოვნას შეესაბამება:\n${fits.map(name).join('\n')}\nმიმდინარე ფასების ნახვა და დაჯავშნა შეგიძლიათ Booking.com-ზე: ${where}\nგთხოვთ, იქ აირჩიოთ ერთ-ერთი.`
+    : `These units fit your stay:\n${fits.map(name).join('\n')}\nYou can see the current prices and book on Booking.com here: ${where}\nPlease choose one of them there.`;
+}
+
 const PRICE_LINE = { ka: /Booking\.com-ზე: დაახლოებით/, en: /On Booking\.com: about/i };
+const KA_LETTERS = /[Ⴀ-ჿ]/;
+// A paragraph of the model's own link-only reply (stale data): the link, a unit
+// name, or the "fits / current price" wording.
+const LINK_ONLY_PARA = /booking\.com\/hotel\/|fits? your stay|current prices?|შეესაბამება|მიმდინარე ფას/i;
 
 /**
  * Code guard for the price reply: when the model's reply quotes prices (it has
@@ -208,14 +237,24 @@ const PRICE_LINE = { ka: /Booking\.com-ზე: დაახლოებით/, 
  * anything else the guest asked) follow it, so no question is dropped; its
  * price blocks and a lead-in ending in ":" are left out. `quote` = the last
  * tool result with a ready-made reply, or null. Any other reply is returned
- * unchanged.
+ * unchanged. With stale data (quote.stale) the same is done for the link-only
+ * reply: when the model's reply has the link, a unit name or the "fits /
+ * current price" wording, the tool's link-only reply goes first.
  */
 function enforceQuoteReply(text, quote) {
   if (!quote?.replyEnglish) return text;
+  const labels = (quote.options || []).map((o) => o.label).filter(Boolean);
+  if (quote.stale) {
+    const paras = String(text).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+    const isLinkPara = (para) => LINK_ONLY_PARA.test(para) || labels.some((l) => para.includes(l));
+    const own = paras.filter(isLinkPara);
+    if (!own.length) return text;
+    const built = KA_LETTERS.test(own.join(' ')) ? quote.replyGeorgian : quote.replyEnglish;
+    return [built, ...paras.filter((para) => !isLinkPara(para) && !/:\s*$/.test(para))].join('\n\n');
+  }
   const lang = PRICE_LINE.ka.test(text) ? 'ka' : PRICE_LINE.en.test(text) ? 'en' : null;
   if (!lang) return text;
   const built = lang === 'ka' ? quote.replyGeorgian : quote.replyEnglish;
-  const labels = (quote.options || []).map((o) => o.label).filter(Boolean);
   const isPriceBlock = (para) => PRICE_LINE.ka.test(para) || PRICE_LINE.en.test(para)
     || labels.some((l) => para.startsWith(l));
   const rest = String(text).split(/\n\s*\n/).map((x) => x.trim())
@@ -223,33 +262,62 @@ function enforceQuoteReply(text, quote) {
   return [built, ...rest].join('\n\n');
 }
 
+const unavailableOption = (t) => {
+  if (t.reason === 'too_many_guests') return { label: t.label, available: false, reason: 'too many guests for this unit', maxGuests: t.maxGuests };
+  if (t.reason === 'min_stay') return { label: t.label, available: false, reason: 'minimum stay not met', minNights: t.minNights };
+  return { label: t.label, available: false, reason: 'not free' };
+};
+
 /**
- * What the bot's tool gets back. Stale or missing data (older than 30 minutes)
- * gives no dates or prices at all, only { stale: true }, so nothing old can be
- * quoted. Unavailable types keep only their reason.
+ * Stale data (older than 30 minutes, or a type's data missing): no price and
+ * nothing about free units, only the units that fit the guests (kitchen and
+ * guest count, the fixed 2-night minimum) and the ready-made link-only reply.
  */
-function toolResult(result, nowMs, { kitchen = 'any', guests = 0 } = {}) {
-  if (!result.ok) return { ok: false, error: result.error };
-  const age = dataAgeMinutes(result.types, nowMs);
-  if (!result.types.length || age > STALE_AFTER_MINUTES) {
-    return { ok: true, stale: true, note: 'Live data is missing or older than 30 minutes: give no dates or prices.' };
+function staleToolResult(chosen, kitchen, stay) {
+  const nights = chosen[0]?.nights ?? 0;
+  const fits = chosen.filter((t) => t.reason !== 'too_many_guests')
+    .map((t) => ({ ...t, bookingLink: stay ? bookingLink(t.code, stay) : null }))
+    .sort((a, b) => num(a.maxGuests, Infinity) - num(b.maxGuests, Infinity));
+  const base = { ok: true, stale: true, kitchen };
+  if (!fits.length) return { ...base, options: chosen.map(unavailableOption) };
+  if (nights < MIN_STAY_NIGHTS) {
+    return { ...base, options: fits.map((t) => ({ label: t.label, available: false, reason: 'minimum stay not met', minNights: MIN_STAY_NIGHTS })) };
   }
+  if (fits.some((t) => !t.bookingLink)) return { ...base, options: fits.map((t) => ({ label: t.label, fits: true })) };
+  return {
+    ...base,
+    replyEnglish: linkOnlyReply(fits, 'en'),
+    replyGeorgian: linkOnlyReply(fits, 'ka'),
+    options: fits.map((t) => ({ label: t.label, fits: true, bookingLink: t.bookingLink })),
+    note: 'Live prices cannot be shown right now. Send replyEnglish (replyGeorgian when replying in Georgian) exactly: it names the unit that fits and gives the Booking.com link with the dates filled in, where the guest sees the current price. Give no price and do not say whether it is free.',
+  };
+}
+
+/**
+ * What the bot's tool gets back. Unavailable types keep only their reason.
+ * Stale data (older than 30 minutes, or a type's data missing) gives no price
+ * and nothing about free units: staleToolResult. No quotable type at all (no
+ * settings/booking_deals) is { ok: false }. `stay` = { checkIn, checkOut,
+ * adults, children } for the link in the stale reply.
+ */
+function toolResult(result, nowMs, { kitchen = 'any', guests = 0, stay = null } = {}) {
+  if (!result.ok) return { ok: false, error: result.error };
+  if (!result.types.length) return { ok: false, error: 'no units to check (settings/booking_deals missing)' };
+  const stale = dataAgeMinutes(result.types, nowMs) > STALE_AFTER_MINUTES;
   const chosen = chooseUnits(result.types, kitchen, guests);
   if (chosen.roomWithoutKitchenFits) {
-    return { ok: true, stale: false, kitchen, roomWithoutKitchenFits: chosen.roomWithoutKitchenFits, note: 'The room without a kitchen is too small for this many guests: say so and ask whether an apartment with a kitchen works.' };
+    return { ok: true, stale, kitchen, roomWithoutKitchenFits: chosen.roomWithoutKitchenFits, note: 'The room without a kitchen is too small for this many guests: say so and ask whether an apartment with a kitchen works.' };
   }
+  if (stale) return staleToolResult(chosen.types, kitchen, stay);
   const anyFree = chosen.types.some((t) => t.available);
   return {
     ok: true,
     stale: false,
     kitchen,
     ...(anyFree ? { replyEnglish: quoteReply(chosen.types, 'en'), replyGeorgian: quoteReply(chosen.types, 'ka') } : {}),
-    options: chosen.types.map((t) => {
-      if (t.available) return { label: t.label, available: true, nights: t.nights, bookingLowGel: t.bookingLowGel, bookingHighGel: t.bookingHighGel, bookingLink: t.bookingLink };
-      if (t.reason === 'too_many_guests') return { label: t.label, available: false, reason: 'too many guests for this unit', maxGuests: t.maxGuests };
-      if (t.reason === 'min_stay') return { label: t.label, available: false, reason: 'minimum stay not met', minNights: t.minNights };
-      return { label: t.label, available: false, reason: 'not free' };
-    }),
+    options: chosen.types.map((t) => (t.available
+      ? { label: t.label, available: true, nights: t.nights, bookingLowGel: t.bookingLowGel, bookingHighGel: t.bookingHighGel, bookingLink: t.bookingLink }
+      : unavailableOption(t))),
   };
 }
 
@@ -298,6 +366,8 @@ const NEED_KITCHEN = { ok: true, needKitchen: true, note: 'The guest has not sai
  * The kitchen choice must come from the guest: when kitchenWords is empty, or
  * not found in `guestTexts` (the guest's messages, when given), no price is
  * given and the model is told to ask (needKitchen).
+ * staleMinutes: the data's age when the result is stale, else null (the
+ * caller alerts the owner, at most once an hour).
  * Never throws: an error gives the model { ok: false } and it escalates.
  */
 async function runAvailabilityTool(input, { load, nowMs = Date.now(), guestTexts = null }) {
@@ -313,17 +383,20 @@ async function runAvailabilityTool(input, { load, nowMs = Date.now(), guestTexts
   const why = !words ? 'no words'
     : NOT_A_KITCHEN_ANSWER.test(words) ? `"${words}" is not a kitchen answer`
       : Array.isArray(guestTexts) && !guestTexts.some((t) => normText(t).includes(words)) ? `"${words}" not in their messages` : null;
-  if (why) return { query, result: NEED_KITCHEN, summary: `kitchen not given by the guest (${why}): ask` };
+  if (why) return { query, result: NEED_KITCHEN, summary: `kitchen not given by the guest (${why}): ask`, staleMinutes: null };
   try {
     const raw = quoteStay(query, await load());
-    const result = toolResult(raw, nowMs, { kitchen: query.kitchen, guests: query.adults + query.children });
+    const stay = { checkIn: query.checkIn, checkOut: query.checkOut, adults: query.adults, children: query.children };
+    const result = toolResult(raw, nowMs, { kitchen: query.kitchen, guests: query.adults + query.children, stay });
+    const age = raw.ok ? dataAgeMinutes(raw.types, nowMs) : null;
+    const staleMinutes = result.stale ? (Number.isFinite(age) ? Math.round(age) : -1) : null;
+    const optionText = (o) => `${o.label}: ${o.available ? `${o.bookingLowGel}-${o.bookingHighGel}` : o.fits ? 'fits, link only' : o.reason}`;
     const summary = !result.ok ? `error: ${result.error}`
-      : result.stale ? `stale data (${Math.round(dataAgeMinutes(raw.types, nowMs))} min old or missing)`
-        : result.roomWithoutKitchenFits ? `kitchen without: room fits only ${result.roomWithoutKitchenFits}`
-          : `kitchen ${query.kitchen} ("${words}"): ${result.options.map((o) => `${o.label}: ${o.available ? `${o.bookingLowGel}-${o.bookingHighGel}` : o.reason}`).join('; ')}`;
-    return { query, result, summary };
+      : `${result.stale ? `stale data (${staleMinutes < 0 ? 'missing' : `${staleMinutes} min old`}), no price: ` : ''}${result.roomWithoutKitchenFits ? `kitchen without: room fits only ${result.roomWithoutKitchenFits}`
+        : `kitchen ${query.kitchen} ("${words}"): ${(result.options || []).map(optionText).join('; ')}`}`;
+    return { query, result, summary, staleMinutes };
   } catch (err) {
-    return { query, result: { ok: false, error: 'availability data could not be read' }, summary: `load failed: ${err?.message || err}` };
+    return { query, result: { ok: false, error: 'availability data could not be read' }, summary: `load failed: ${err?.message || err}`, staleMinutes: null };
   }
 }
 
@@ -354,7 +427,7 @@ async function availabilityEndpoint(params, { token, expected, load, nowMs = Dat
     if (!result.ok) return { status: 400, body: { query, error: result.error } };
     return {
       status: 200,
-      body: { query, dataAgeMinutes: Math.round(dataAgeMinutes(result.types, nowMs)), types: result.types, botSees: toolResult(result, nowMs, { kitchen: query.kitchen, guests: query.adults + query.children }) },
+      body: { query, dataAgeMinutes: Math.round(dataAgeMinutes(result.types, nowMs)), types: result.types, botSees: toolResult(result, nowMs, { kitchen: query.kitchen, guests: query.adults + query.children, stay: query }) },
     };
   } catch (err) {
     return { status: 500, body: { query, error: `could not read availability data: ${err?.message || err}` } };
@@ -372,6 +445,7 @@ module.exports = {
   bookingLink,
   quoteStay,
   quoteReply,
+  linkOnlyReply,
   enforceQuoteReply,
   roundGel,
   dataAgeMinutes,
