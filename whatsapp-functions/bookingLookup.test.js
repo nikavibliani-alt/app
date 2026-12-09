@@ -46,7 +46,7 @@ const RES = [
 
 test('lookupBooking: by confirmation number (Booking.com id or ours), then by name, else not found / no details', async () => {
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['the form cannot find 5123456789'], nowMs: NOW }),
-    { status: 'found', via: 'confirmation number', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', reservationNumber: '007004653' });
+    { status: 'found', via: 'confirmation number', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', reservationNumber: '007004653', guests: 0 });
   assert.equal((await lookupBooking(fakeDb(RES), { guestTexts: ['007004653'], nowMs: NOW })).roomCode, '6-2');
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['booking 5999999999'], nowMs: NOW }), { status: 'not_found', via: 'confirmation number' }, 'a cancelled booking does not count');
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['booked just now, number 5888888888'], nowMs: NOW }), { status: 'not_found', via: 'confirmation number' });
@@ -58,10 +58,21 @@ test('lookupBooking: by confirmation number (Booking.com id or ours), then by na
   assert.deepEqual(await lookupBooking(fakeDb(RES, { fail: true }), { guestTexts: ['5123456789'], nowMs: NOW, log: { warn() {} } }), { status: 'error' });
 });
 
+test('lookupBooking by name: a stay still in progress is found (a guest asking to extend), a stay that ended is not', async () => {
+  const staying = [
+    { reservationNumber: '1', roomCode: '0-3', checkin: '2026-10-02', checkout: '2026-10-18', firstName: 'Eva', lastName: 'Stone', status: 'OK', guestCount: 1 },
+    { reservationNumber: '2', roomCode: '0-4', checkin: '2026-10-01', checkout: '2026-10-10', firstName: 'Ivo', lastName: 'Lind', status: 'OK' },
+  ];
+  assert.deepEqual(await lookupBooking(fakeDb(staying), { guestTexts: ['my name is Eva Stone'], nowMs: NOW }),
+    { status: 'found', via: 'name', roomCode: '0-3', checkin: '2026-10-02', checkout: '2026-10-18', reservationNumber: '1', guests: 1 });
+  assert.deepEqual(await lookupBooking(fakeDb(staying), { guestTexts: ['Ivo Lind'], nowMs: NOW }), { status: 'no_details' }, 'checked out a week ago');
+});
+
 test('lookupBooking: the name search uses a checkin date window only (single-field range, no index needed)', async () => {
   const db = fakeDb(RES);
   await lookupBooking(db, { guestTexts: ['hello'], nowMs: NOW });
-  assert.deepEqual(db.queries, [[['checkin', '>=', '2026-10-14'], ['checkin', '<=', '2026-12-16']]]);
+  // From 60 days back (stays still in progress); arrivals older than 3 days are kept only when the stay has not ended.
+  assert.deepEqual(db.queries, [[['checkin', '>=', '2026-08-18'], ['checkin', '<=', '2026-12-16']]]);
 });
 
 test('bookingLookupLines: one plain line per result, none without a lookup', () => {

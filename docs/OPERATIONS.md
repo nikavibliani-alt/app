@@ -34,7 +34,7 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 | Job | Trigger |
 |-----|---------|
 | Pricing engine | cron-job.org → `pricing_engine.yml` |
-| Live rates sync (WhatsApp bot prices) | cron-job.org every 10 min → `workflow_dispatch` on `live_rates_sync.yml` (no GitHub `schedule:`). Writes `live_rates/{type}`. Older than 30 min: the bot sends the Booking.com link without a price and alerts the owner at most once an hour (WhatsApp + push). |
+| Live rates sync (WhatsApp bot prices) | cron-job.org every 15 min → `workflow_dispatch` on `live_rates_sync.yml` (no GitHub `schedule:`). Writes `live_rates/{type}`. Older than 30 min: the bot sends the Booking.com link without a price and alerts the owner at most once an hour (WhatsApp + push). |
 | Health monitor | GitHub schedule 2× daily (`health-monitor.yml`) |
 | Elevator monitor | cron-job.org every 10-30 min → `workflow_dispatch` on `elevator-monitor.yml` (the GitHub `schedule:` is removed). Alerts when the code has passed `expires_at` + 30 min with no new code: email + push (`elevator_alerts` doc → `pushOnElevatorAlert`), once per problem. Details: docs/ELEVATOR_APP.md |
 | Pipeline unit tests | GitHub on PR / push to `pipeline-functions/` |

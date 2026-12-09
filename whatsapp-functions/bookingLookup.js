@@ -4,7 +4,7 @@
 // our system? Looks it up (read-only) in `reservations` by a confirmation
 // number the guest wrote (Booking.com id or our reservation number), else by
 // their full name (first and last name both written by the guest, arrival from
-// 3 days ago to 60 days ahead). Reservations have no phone number, so this is
+// 3 days ago to 60 days ahead, or a stay still in progress). Reservations have no phone number, so this is
 // the only way to find a guest whose form did not match.
 //
 // Used for two rules: "the form can't find my booking" (not in the system yet
@@ -15,6 +15,9 @@ const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_WINDOW_BEFORE_DAYS = 3;
 const NAME_WINDOW_AFTER_DAYS = 60;
+// A stay still in progress is also found by name (owner, 9 Dec: a guest asking
+// to extend), when it started up to this many days ago.
+const STAY_LOOKBACK_DAYS = 60;
 const MAX_NUMBERS = 3;
 
 const isCancelled = (s) => ['CL', 'CANCELLED'].includes(String(s || '').toUpperCase());
@@ -62,6 +65,7 @@ function foundFrom(reservation, via) {
     checkin: dateOnly(reservation.checkin),
     checkout: dateOnly(reservation.checkout),
     reservationNumber: String(reservation.reservationNumber || ''),
+    guests: Number(reservation.guestCount) || 0,
   };
 }
 
@@ -81,12 +85,16 @@ async function lookupBooking(db, { guestTexts, nowMs = Date.now(), log = console
         if (hit) return foundFrom(hit, 'confirmation number');
       }
     }
+    // Arrival from 3 days ago to 60 days ahead, or a stay still in progress
+    // (checkout today or later, e.g. a guest asking to extend).
+    const today = tbilisiDate(nowMs);
     const snap = await db.collection('reservations')
-      .where('checkin', '>=', tbilisiDate(nowMs, -NAME_WINDOW_BEFORE_DAYS))
+      .where('checkin', '>=', tbilisiDate(nowMs, -STAY_LOOKBACK_DAYS))
       .where('checkin', '<=', tbilisiDate(nowMs, NAME_WINDOW_AFTER_DAYS))
       .get();
+    const inWindow = (r) => dateOnly(r.checkin) >= tbilisiDate(nowMs, -NAME_WINDOW_BEFORE_DAYS) || dateOnly(r.checkout) >= today;
     const byName = snap.docs.map((d) => d.data())
-      .filter((r) => !isCancelled(r.status) && nameWrittenBy(r, guestTexts))
+      .filter((r) => !isCancelled(r.status) && inWindow(r) && nameWrittenBy(r, guestTexts))
       .sort((a, b) => dateOnly(a.checkin).localeCompare(dateOnly(b.checkin)));
     if (byName.length) return foundFrom(byName[0], 'name');
     return numbers.length ? { status: 'not_found', via: 'confirmation number' } : { status: 'no_details' };

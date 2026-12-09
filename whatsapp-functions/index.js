@@ -36,6 +36,7 @@ const { loadLiveStay, liveContextLines, checkinOpenWithLiveData } = require('./l
 const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, timingSettings, replyDelaySeconds } = require('./botModes');
 const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
+const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
@@ -962,7 +963,27 @@ exports.whatsappBotWorker = onRequest(
       // bot_decisions.toolCalls.
       const toolLog = [];
       let lastQuote = null; // last tool result with a ready-made price reply (enforceQuoteReply)
+      // check_extension (extension.js): extra nights for this guest's own unit
+      // type, from their booking (room, the whole stay's checkout, guest count).
+      // The owner alert goes out after the reply reached the guest (below).
+      let lastExtension = null; // { result, alert } of the last check_extension call
+      const extensionStay = {
+        roomCode: bookingRoom,
+        checkout: stayEnd,
+        guests: Number(guestMatch?.reservation?.guestCount) || Number(guestMatch?.form?.guests) || Number(lookup?.guests) || 0,
+        unitType: kb.units?.[String(bookingRoom).trim().toLowerCase()]?.type || null,
+        // Booking not matched: the bot asks for the full name once; after that, "check with the host".
+        nameAsked: nameAskedIn(recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content)),
+      };
       const runTool = async (name, input) => {
+        if (name === CHECK_EXTENSION_TOOL.name) {
+          const ext = await runExtensionTool(input, { stay: extensionStay, load: () => loadAvailabilityData(db) });
+          console.log(`whatsappBotWorker: check_extension ${ext.query.room || 'no room'}, checkout ${ext.query.checkout || 'unknown'}, new checkout ${ext.query.newCheckOut || '-'}, extra nights ${ext.query.extraNights}: ${ext.summary} — for`, phone);
+          toolLog.push({ name, input: ext.query, summary: ext.summary });
+          if (ext.result?.replyEnglish) lastExtension = ext;
+          if (ext.staleMinutes !== null) staleMinutes = ext.staleMinutes;
+          return ext.result;
+        }
         if (name !== CHECK_AVAILABILITY_TOOL.name) return { ok: false, error: `unknown tool ${name}` };
         const guestTexts = history.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join(' ')));
         const { query, result, summary, staleMinutes: age } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db), guestTexts });
@@ -987,7 +1008,7 @@ exports.whatsappBotWorker = onRequest(
           60 * 60 * 1000);
       };
       const askClaude = async (sys) => {
-        const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: [CHECK_AVAILABILITY_TOOL], runTool });
+        const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: [CHECK_AVAILABILITY_TOOL, CHECK_EXTENSION_TOOL], runTool });
         r.usages.forEach((u) => rec.addUsage(u));
         rec.set({ toolCalls: toolLog.length ? [...toolLog] : null });
         await alertStalePriceData();
@@ -1037,7 +1058,11 @@ exports.whatsappBotWorker = onRequest(
       // or a photo gets no voice reply: dropVoiceReplyWhenTextSent.
       const toPlan = (raw) => {
         const p = capMediaResend(parseAiReply(raw), recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content));
-        return p.text ? { ...p, text: dropVoiceReplyWhenTextSent(enforceQuoteReply(p.text, lastQuote), prepared.unanswered) } : p;
+        if (!p.text) return p;
+        const text = dropVoiceReplyWhenTextSent(enforceQuoteReply(enforceExtensionReply(p.text, lastExtension?.result), lastQuote), prepared.unanswered);
+        // The extension reply's owner alert is sent in code below (with the
+        // nights), so an [ESCALATE] the model added is not a second alert.
+        return sentExtensionReply(text, lastExtension?.result) && !p.urgent ? { ...p, text, escalate: false } : { ...p, text };
       };
       // A reply that leaks the model's reasoning ("Wait, the guest is asking...")
       // or holds two answers is never sent: Claude is called once more, and if
@@ -1164,7 +1189,24 @@ exports.whatsappBotWorker = onRequest(
         sent: 'completed normally',
       };
       console.log(`whatsappBotWorker: ${OUTCOME_LOG[outcome] || outcome} for`, phone);
-      await rec.record(decisionForDelivery(outcome, plan, sent));
+
+      // Extra nights (check_extension): once the reply reached the guest, the
+      // owner gets WhatsApp + push with the nights. All free: the price and that
+      // the guest was sent the link. Otherwise ("check with the host"): each
+      // night's state and the reason, plus the escalation alert doc.
+      const extensionAlert = outcome === 'sent' && sentExtensionReply(sent.text, lastExtension?.result) ? lastExtension.alert : null;
+      if (extensionAlert) {
+        const issue = extensionAlert.ok ? extensionAlert.issue : `${extensionAlert.issue} Guest wrote: ${combinedGuestText}`;
+        if (!extensionAlert.ok) {
+          await writeAlert(db, { reason: 'escalation', phone, guestName, room: roomCode, message: combinedGuestText, mode: effectiveMode });
+        }
+        await Promise.all([
+          config.ownerPhone ? notifyOwner(config.ownerPhone, { guest: label, issue }) : null,
+          pushToAdminDevices(extensionPush(extensionAlert, { guestName, roomCode: bookingRoom, phone })),
+        ]);
+        console.log(`whatsappBotWorker: stay extension alert sent to the owner (${extensionAlert.ok ? 'link sent' : 'check with the host'}) for`, phone);
+      }
+      await rec.record(decisionForDelivery(outcome, extensionAlert && !extensionAlert.ok ? { ...plan, escalate: true } : plan, sent));
       return res.sendStatus(200);
     } catch (err) {
       console.error('whatsappBotWorker error:', err);
