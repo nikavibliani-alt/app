@@ -581,6 +581,34 @@ function doCalc(key, saveSnap){
   }
   for(const w of ['devi','guja','us']){ people[w].eur+=reimb[w].eur; people[w].gel+=reimb[w].gel; }
 
+  // Never pay out more of a currency than came in: the excess of GEL reimbursements is paid in EUR
+  // (and the other way round), split by how much each person was reimbursed in that currency.
+  const reimbMoved={ gel:null, eur:null };
+  const gelIn=(m.shGel||0)+(m.fsGel||0);
+  const gelOut=people.devi.gel+people.guja.gel+people.us.gel;
+  const gelReimbTotal=reimb.devi.gel+reimb.guja.gel+reimb.us.gel;
+  if(gelOut-gelIn>0.005 && gelReimbTotal>0){
+    const excess=Math.min(gelOut-gelIn, gelReimbTotal);
+    for(const w of ['devi','guja','us']){
+      if(!(reimb[w].gel>0)) continue;
+      const cut=excess*reimb[w].gel/gelReimbTotal;
+      people[w].gel-=cut; people[w].eur+=cut/r.eurToGel;
+    }
+    reimbMoved.gel={ gel:excess, eur:excess/r.eurToGel };
+  }
+  const eurIn=(m.shEur||0)+(m.fsEur||0)+((m.shUsd||0)+(m.fsUsd||0))*r.usdToEur;
+  const eurOut=people.devi.eur+people.guja.eur+people.us.eur;
+  const eurReimbTotal=reimb.devi.eur+reimb.guja.eur+reimb.us.eur;
+  if(eurOut-eurIn>0.005 && eurReimbTotal>0){
+    const excess=Math.min(eurOut-eurIn, eurReimbTotal);
+    for(const w of ['devi','guja','us']){
+      if(!(reimb[w].eur>0)) continue;
+      const cut=excess*reimb[w].eur/eurReimbTotal;
+      people[w].eur-=cut; people[w].gel+=cut/r.gelToEur;
+    }
+    reimbMoved.eur={ eur:excess, gel:excess/r.gelToEur };
+  }
+
   // Advances/adjustments: deduct from recipient, credit source (Business credits nobody).
   // If recipient's native currency is short, pay the deficit by converting the OTHER bucket;
   // source receives in the bucket actually used to pay.
@@ -671,6 +699,8 @@ function doCalc(key, saveSnap){
     if(reimb.guja.eur>0||reimb.guja.gel>0) addR('Guja reimbursed (fronted cash)', eg(reimb.guja.eur, reimb.guja.gel, 'pos'));
     if(reimb.devi.eur>0||reimb.devi.gel>0) addR('Devi reimbursed (fronted cash)', eg(reimb.devi.eur, reimb.devi.gel, 'pos'));
     if(reimb.us.eur>0||reimb.us.gel>0) addR('We reimbursed (fronted cash)', eg(reimb.us.eur, reimb.us.gel, 'pos'));
+    if(reimbMoved.gel) addNote(`Not enough GEL came in — ${fgel(reimbMoved.gel.gel)} of reimbursements paid as ${feur(reimbMoved.gel.eur)} instead (at 1€=${r.eurToGel}₾)`);
+    if(reimbMoved.eur) addNote(`Not enough EUR came in — ${feur(reimbMoved.eur.eur)} of reimbursements paid as ${fgel(reimbMoved.eur.gel)} instead (at 1₾=${r.gelToEur}€)`);
     for(const a of advLog){
       const nm={devi:'Devi',guja:'Guja',us:'Us',business:'Business'}[a.recipient];
       const srcNm={devi:'Devi',guja:'Guja',us:'Us',business:'Business'}[a.source];
@@ -700,6 +730,8 @@ function doCalc(key, saveSnap){
   if(reimb.guja.eur||reimb.guja.gel) t+='Guja reimbursed: '+fmt(reimb.guja)+'\n';
   if(reimb.devi.eur||reimb.devi.gel) t+='Devi reimbursed: '+fmt(reimb.devi)+'\n';
   if(reimb.us.eur||reimb.us.gel) t+='We reimbursed: '+fmt(reimb.us)+'\n';
+  if(reimbMoved.gel) t+=`  Not enough GEL came in — ${fgel(reimbMoved.gel.gel)} of reimbursements paid as ${feur(reimbMoved.gel.eur)} instead (at 1€=${r.eurToGel}₾)\n`;
+  if(reimbMoved.eur) t+=`  Not enough EUR came in — ${feur(reimbMoved.eur.eur)} of reimbursements paid as ${fgel(reimbMoved.eur.gel)} instead (at 1₾=${r.gelToEur}€)\n`;
   if((m.advances||[]).length){
     t+='\nADJUSTMENTS:\n';
     for(const a of m.advances){
