@@ -16,11 +16,16 @@ const DRY = process.env.DRY_RUN === '1';
 
 // The monitor's own state is private: it asks with the service account. (The code itself is still readable without.)
 let signedIn = null;
+// the secret is stored base64-encoded (like for the other jobs); plain JSON is accepted too
+function serviceAccount() {
+  const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT).trim();
+  return JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8'));
+}
 async function authHeaders() {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT) return {};
   if (!signedIn) {
     const admin = require('firebase-admin');
-    const credential = admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT));
+    const credential = admin.credential.cert(serviceAccount());
     signedIn = credential.getAccessToken().then(t => ({ Authorization: `Bearer ${t.access_token}` }));
   }
   return signedIn;
@@ -57,7 +62,7 @@ async function queuePush(title, body) {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT) { console.log('No FIREBASE_SERVICE_ACCOUNT, push skipped'); return; }
   const admin = require('firebase-admin');
   if (!admin.apps.length) {
-    admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+    admin.initializeApp({ credential: admin.credential.cert(serviceAccount()) });
   }
   await admin.firestore().collection('elevator_alerts').add({ title, body, createdAt: new Date().toISOString() });
   console.log('Push queued');
