@@ -206,7 +206,7 @@ test('findMostRecentOwnerMessage', async (t) => {
   });
 });
 
-test('isNonTextPlaceholderOnly — the Roman Lartsev incident replay (Sep 22)', async (t) => {
+test('isNonTextPlaceholderOnly — the Marco Fictive incident replay (Sep 22)', async (t) => {
   await t.test('each classifyIncomingContent placeholder type qualifies on its own', () => {
     assert.equal(isNonTextPlaceholderOnly('[image]'), true);
     assert.equal(isNonTextPlaceholderOnly('[video]'), true);

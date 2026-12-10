@@ -80,10 +80,10 @@ test('shouldNotifyNow: one owner notification per error type per 30 minutes', ()
 
 test('normal reply: humanize, pre-send check, send, store, finish; no alerts', async () => {
   const f = fakeDeps();
-  const r = await deliverReply(parseAiReply('Sure, the wifi is maxela62'), WHO, f.deps);
+  const r = await deliverReply(parseAiReply('Sure, the wifi is example-wifi-10'), WHO, f.deps);
   assert.equal(r.outcome, 'sent');
   assert.deepEqual(f.names(), ['humanize', 'preSendCheck', 'sendText', 'storeAssistant', 'finishPending']);
-  assert.deepEqual(f.calls.find((c) => c[0] === 'storeAssistant'), ['storeAssistant', 'Sure, the wifi is maxela62']);
+  assert.deepEqual(f.calls.find((c) => c[0] === 'storeAssistant'), ['storeAssistant', 'Sure, the wifi is example-wifi-10']);
 });
 
 test('empty reply after removing tags', async (t) => {
@@ -480,7 +480,7 @@ test('findForbiddenCode: door / lock codes blocked, the bag storage code and nor
     'Check-in starts at 3pm, checkout is before 12:00.',
     'If this is urgent please call the night contact number: +995555123456',
     'Could you send me your full name and your Booking.com confirmation number?',
-    'WiFi network "maxela 6-2", password "maxela62".',
+    'WiFi network "maxela 6-2", password "example-wifi-10".',
     'Room 30 GEL, Apartment 50 GEL, 3 Bedroom Apartment 70 GEL.',
   ]) assert.equal(findForbiddenCode(t), false, t);
 });

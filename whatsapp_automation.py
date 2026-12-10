@@ -179,7 +179,7 @@ def job_checkin_reminder(db):
         phone    = (r.get('phone') or '').strip()
         status   = (r.get('status') or '').upper()
         source   = (r.get('source') or '').lower()
-        label    = f"{rn} / {guest} / {room} / {checkin}"
+        label    = f"{rn} / {room} / {checkin}"
 
         if status in ('CL', 'CANCELLED'):
             print(f"  SKIP (cancelled): {label}")
@@ -214,7 +214,7 @@ def job_checkin_reminder(db):
             continue
 
         room_desc = get_room_description(room)
-        print(f"  Sending checkin_reminder → {phone}  [{label}]")
+        print(f"  Sending checkin_reminder  [{label}]")
 
         result = send_whatsapp(phone, 'checkin_reminder', [first, room_desc])
 
@@ -259,7 +259,7 @@ def job_midstay(db):
         name  = (g.get('name') or 'Guest').strip()
         phone = (g.get('contact') or '').strip()
         rn    = str(g.get('matchedReservationId') or '')
-        label = f"{rn} / {name}"
+        label = f"{rn}"
 
         if not phone:
             print(f"  SKIP (no phone): {label}")
@@ -271,7 +271,7 @@ def job_midstay(db):
             skipped += 1
             continue
 
-        print(f"  Sending midstay_checkin → {phone}  [{label}]")
+        print(f"  Sending midstay_checkin  [{label}]")
         result = send_whatsapp(phone, 'midstay_checkin', [name])
 
         if result:
@@ -309,7 +309,7 @@ def job_checkout(db):
         guest  = r.get('guest', '')
         room   = r.get('roomCode', '')
         status = (r.get('status') or '').upper()
-        label  = f"{rn} / {guest} / {room}"
+        label  = f"{rn} / {room}"
 
         if status in ('CL', 'CANCELLED'):
             print(f"  SKIP (cancelled): {label}")
@@ -343,7 +343,7 @@ def job_checkout(db):
             skipped += 1
             continue
 
-        print(f"  Sending checkout_reminder → {phone}  [{label}]")
+        print(f"  Sending checkout_reminder  [{label}]")
         result = send_whatsapp(phone, 'checkout_reminder', [name])
 
         if result:

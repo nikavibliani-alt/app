@@ -111,7 +111,7 @@ npm test
 npm run emulator:setup
 ```
 
-Expected: `npm test` reports **49 pass**. `emulator:setup` creates `.secret.local` with `ADMIN_ACTION_PASSWORD=maxela2026` (same as admin sandbox password).
+Expected: `npm test` reports **49 pass**. `emulator:setup` creates `.secret.local` with `ADMIN_ACTION_PASSWORD=<removed>` (same as admin sandbox password).
 
 ### Start emulator
 

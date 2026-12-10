@@ -104,7 +104,7 @@ There are therefore **three parallel "drawer" implementations** in this file: th
 
 | Function | Does | Reads | Writes | Notes |
 |---|---|---|---|---|
-| `window.adminUnlock()` | Checks entered password against `_ADMIN_PWD='maxela2026'` (hardcoded plaintext), sets a localStorage token | — | `localStorage['maxela_admin_authed']` | **⚠ Security: not real auth** — client-side-only password check, password visible in page source, no server-side rule enforcement implied by this code path |
+| `window.adminUnlock()` | Checks entered password against `_ADMIN_PWD='<removed>'` (hardcoded plaintext), sets a localStorage token | — | `localStorage['maxela_admin_authed']` | **⚠ Security: not real auth** — client-side-only password check, password visible in page source, no server-side rule enforcement implied by this code path |
 | `window.adminSignOut()` | Clears the auth token, reloads | — | `localStorage` | |
 | `window.toggleSidebar()` / `window.toggleMobileSidebar()` | Collapse/expand sidebar (desktop) or open/close as overlay (mobile) | — | `localStorage['adminSidebarCollapsed']` (desktop only) | |
 | `render()` | Dispatches to the correct tab renderer based on `currentTab` | `currentTab` | — | |
@@ -135,7 +135,7 @@ There are therefore **three parallel "drawer" implementations** in this file: th
 | `window.viewGuest(guestId)` | Opens the shared `.drawer`; branches into single-room vs. merged multi-room layout via `_guestGroup()`/`_siblingRes()` | `guestData`, `_resCache`, `APARTMENTS` | — | **The actual "multi-room drawer"** — see §6.3 |
 | `window.moveGuest` / `window.moveRoomInGroup` | Room reassignment (single vs. multi-room drawer variants) | — | `checkin_guests`, `reservations` (sets `manualRoom:true`) | **HIGH RISK** — see §6.4 |
 | `window.deleteOrphanRes` | Deletes a stray `reservations` doc | — | `reservations` (`deleteDoc`) | **HIGH RISK** — irreversible, used to clean up duplicate/stale reservation docs surfaced in the multi-room drawer |
-| `window.fixNasirMultiRoom()` | One-time hardcoded utility to backfill a missing 6-4 form for a specific named guest ("Nasir Mammadov") | `checkin_guests`, `_resCache` | `checkin_guests` (new doc) | **Dead/fragile code** — hardcoded guest name string match, console-only entry point, should be deleted before a rebuild |
+| `window.fixNasirMultiRoom()` | One-time hardcoded utility to backfill a missing 6-4 form for a specific named guest ("Lena Mockson") | `checkin_guests`, `_resCache` | `checkin_guests` (new doc) | **Dead/fragile code** — hardcoded guest name string match, console-only entry point, should be deleted before a rebuild |
 | `window.unlockGuest` / `window.lockGuest` / `window.lockRoomDrawer` / `window.unlockRoomDrawer` | Toggle `manualUnlock` | — | `checkin_guests` | |
 | `window.approvePassport` / `window.rejectPassport` / `window.passportActionInDrawer` | Admin override of AI passport-scan result | — | `checkin_guests.passportScanResult.*` | |
 | `window.blockGuest` / `window.unblockGuest` | Revoke/restore guest access | — | `checkin_guests.blocked` | |
@@ -185,7 +185,7 @@ None found — `grep -n "TODO\|FIXME\|HACK\|XXX" checkin-admin.html` returns zer
 ### 4.2 Recent fix history (`git log --oneline -20 -- checkin-admin.html`)
 
 ```
-6779671 Add room-fix controls to multi-room guest drawer (fixes Amnah Ateen / Moris Torunyan case)
+6779671 Add room-fix controls to multi-room guest drawer (fixes Maria Example / Peter Placeholder case)
 ce5e671 Use form aptId (not reservation roomCode) for guest card room display
 b39e3f3 Fix relocated-guest 'No Form' false negative (3 fixes)
 7c17733 Fix elevator QR pre-fill: fall back to RTDB qr_code when Firestore wins
@@ -199,7 +199,7 @@ a12c18c WhatsApp button: pre-fill check-in message when guest has NO FORM
 c363f5c Fix multi-room drawer merging and activeReservation past-date selection
 15739ee Merge multi-room guests by name stripping and reservationNumber matching
 f36071d Admin Guests tab: restore Delete button, add merged multi-room drawer view
-80971e2 Multi-room booking: save all rooms on registration, cross-match in admin, Nasir fix utility
+80971e2 Multi-room booking: save all rooms on registration, cross-match in admin, Lena fix utility
 8406930 Room reassignment: aggressive correction on load, real-time listener, admin Move Guest
 320bcc8 Fix View Page button to open in preview mode
 9b9908c Fix Arabic name matching, store nameRoman, use it in admin display
@@ -213,7 +213,7 @@ d70c1da Fix Arabic name display, add Refresh button to Guest Operations
 
 | Value | Location | Should be |
 |---|---|---|
-| `_ADMIN_PWD='maxela2026'` | line 561 | Server-side auth (Firebase Auth / Cloud Function) — plaintext client-side password is a real security hole |
+| `_ADMIN_PWD='<removed>'` | line 561 | Server-side auth (Firebase Auth / Cloud Function) — plaintext client-side password is a real security hole |
 | `nikavibliani@gmail.com` | `window.alertPassport` | Configurable notification recipient |
 | `http://localhost:3000` (Tuya proxy) | `window.testTuyaDevice` | Environment-configurable proxy URL; currently dead in any deployed (non-localhost) admin session |
 | `checkin_apartments/'0-4'` Tuya ID `'bf9f9b096af5eb1043fik2'` | `checkin_apartments` `onSnapshot` handler | Should not be a hardcoded self-healing write inside a read listener at all |
@@ -223,7 +223,7 @@ d70c1da Fix Arabic name display, add Refresh button to Guest Operations
 
 ### 4.4 Dead / one-off code
 
-- `window.fixNasirMultiRoom()` (lines 2157-2188) — explicitly commented `// ── ONE-TIME UTILITY: fix Nasir Mammadov missing 6-4 form ─────────────────` — hardcoded guest-name string match, console-only, should be deleted.
+- `window.fixNasirMultiRoom()` (lines 2157-2188) — explicitly commented `// ── ONE-TIME UTILITY: fix Lena Mockson missing 6-4 form ─────────────────` — hardcoded guest-name string match, console-only, should be deleted.
 - `window.testTuyaDevice` — non-functional outside localhost, effectively dead in production use.
 
 ### 4.5 Duplicate component implementations within this single file
@@ -354,7 +354,7 @@ No third-party analytics, error-tracking, or A/B-testing scripts were found in t
 
 ## 9. WHAT WORKS BADLY — REBUILD TARGETS
 
-- **Hardcoded plaintext admin password in client JS** (`_ADMIN_PWD='maxela2026'`) — no real authentication; must move to Firebase Auth or a server-checked token before any public exposure of this admin.
+- **Hardcoded plaintext admin password in client JS** (`_ADMIN_PWD='<removed>'`) — no real authentication; must move to Firebase Auth or a server-checked token before any public exposure of this admin.
 - **Three independent visual design systems in one file** (base `--*`, `--apt-*`, `--gs-*`) plus a fourth unstyled component set (`.go-*`, raw hex, no CSS custom properties at all) — a rebuild should unify onto one token system.
 - **Three parallel drawer/modal implementations** (`.drawer`, `.gs-drawer`, inline `openAptDrawer`) and **two toggle-switch component classes** (`.switch`/`.slider` vs `.gs-toggle`) — pure duplication with no shared component.
 - **`renderRequests()` and `_loadResCache()` are one-shot fetches, not listeners** — Requests and reservation data can go stale for an admin who leaves the tab open, unlike every other tab which is fully live.

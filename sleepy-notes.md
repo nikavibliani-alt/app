@@ -60,7 +60,7 @@ One document per booked room (multi-room bookings are split into separate docs).
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `guest` | string | Full name, e.g. `"Marta Piergianni"` |
+| `guest` | string | Full name, e.g. `"Nina Demo"` |
 | `checkin` | string | ISO date `"2026-05-07"` |
 | `checkout` | string | ISO date `"2026-05-10"` |
 | `nights` | number | |
@@ -109,7 +109,7 @@ PIN codes for HK team login.
 ```
 hk_pins/shartava → { pin: "1234" }
 hk_pins/centre   → { pin: "5678" }
-hk_pins/admin    → { pin: "0000" }
+hk_pins/admin    → { pin: "<removed>" }
 ```
 
 ### `settings`

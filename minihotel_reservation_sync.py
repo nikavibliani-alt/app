@@ -137,7 +137,7 @@ def login_minihotel():
     # Verify we landed on the dashboard
     if 'login' in resp.url.lower() or 'dashboard' not in resp.url.lower():
         print(f"[AUTH] Login FAILED — still on {resp.url}")
-        print(f"[AUTH] Response snippet: {resp.text[:400]}")
+        # (the page is not printed: these logs are public)
         raise RuntimeError(f"MiniHotel login failed — ended up at {resp.url}. Check credentials.")
 
     if 'ASP.NET_SessionId' not in {c.name for c in session.cookies}:
@@ -167,7 +167,7 @@ def fetch_reservations(session, from_date, to_date):
 
     if r.status_code != 200:
         print(f"ERROR: API returned {r.status_code}")
-        print(r.text[:500])
+        print(f"({len(r.text)} bytes of reply, not printed: these logs are public)")
         sys.exit(1)
 
     data = r.json()
@@ -398,7 +398,7 @@ def auto_release_conflicting_manualroom(db, api_reservations, from_date, to_date
             'manualRoom': False,
             'syncedAt': firestore.SERVER_TIMESTAMP,
         })
-        print(f"  Auto-released manualRoom ({reason}): {doc_id} ({guest}) → {live_room}")
+        print(f"  Auto-released manualRoom ({reason}): {doc_id} → {live_room}")
     batch.commit()
 
     for doc_id, rn, live_room, _frozen, _guest, _reason in releases:
@@ -427,8 +427,7 @@ def propagate_room_change(db, reservation_doc_id, reservation_number, new_room):
             old_apt = d.get('aptId', '')
             if old_apt != new_room:
                 snap.reference.update({'aptId': new_room})
-                name = d.get('name') or d.get('nameRoman') or '?'
-                print(f"  [propagate] {snap.id} | {name} | aptId: '{old_apt}' → '{new_room}'")
+                print(f"  [propagate] check-in record moved: '{old_apt}' → '{new_room}'")
                 updated += 1
     return updated
 
@@ -502,7 +501,7 @@ def sync_to_firestore(db, reservations):
                 # diverged from the frozen value, this doc will silently show the WRONG room
                 # forever unless a human notices. Surface it loudly every run instead of
                 # letting it drift unseen.
-                print(f"  ⚠️  MANUALROOM DRIFT: {doc_id} ({doc.get('guest')}) is frozen at "
+                print(f"  ⚠️  MANUALROOM DRIFT: {doc_id} is frozen at "
                       f"roomCode='{frozen_room}' but MiniHotel now shows '{live_room}'. "
                       f"If this is stale, clear manualRoom or update roomCode by hand.")
             # Keep minihotelRoom updating so admin can see live PMS room vs pinned roomCode.
@@ -512,7 +511,7 @@ def sync_to_firestore(db, reservations):
         count += 1
 
         if is_multi_room:
-            print(f"  Multi-room: {doc_id} → {doc.get('roomCode')} ({doc.get('guest')})")
+            print(f"  Multi-room: {doc_id} → {doc.get('roomCode')}")
 
         if count % 450 == 0:
             batch.commit()
@@ -607,7 +606,7 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
                 op_count += 1
                 checkin = data.get('checkin', '')
                 room_code = data.get('roomCode', '')
-                print(f"  Cancelled: {data.get('guest')} | {room_code} | {data.get('checkout')}")
+                print(f"  Cancelled: {doc.id} | {room_code} | {data.get('checkout')}")
 
                 # Track near-term cancellations for urgent repricing
                 prop_type = ROOM_TO_PROPERTY.get(room_code)
@@ -628,7 +627,7 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
                     batch.delete(doc.reference)
                     stale_deleted += 1
                     op_count += 1
-                    print(f"  Stale orphan deleted: {doc_id} | {data.get('guest')} | {data.get('roomCode')}")
+                    print(f"  Stale orphan deleted: {doc_id} | {data.get('roomCode')}")
             elif doc_id == rn:
                 # BUG FIX: plain (non-suffixed) docs — the normal case for a single-room
                 # reservation, e.g. Juan's doc "007005004" — were previously EXEMPT from
@@ -653,7 +652,7 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
                         })
                         op_count += 1
                         self_heal_propagations.append((doc_id, rn, correct_room))
-                        print(f"  Self-healed stale roomCode: {doc_id} | {data.get('guest')} | "
+                        print(f"  Self-healed stale roomCode: {doc_id} | "
                               f"{stored_room} → {correct_room}")
 
         if op_count > 0 and op_count % 450 == 0:
@@ -700,7 +699,7 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
         if key not in active_checkin_keys:
             batch2.delete(doc.reference)
             deleted += 1
-            print(f"  Deleted old doc (no API match): {doc.id} | {d.get('guest')} | {d.get('roomCode')} | {d.get('checkin')}→{d.get('checkout')}")
+            print(f"  Deleted old doc (no API match): {doc.id} | {d.get('roomCode')} | {d.get('checkin')}→{d.get('checkout')}")
 
     if deleted > 0:
         batch2.commit()
@@ -885,7 +884,7 @@ def fetch_guest_details(session, db, reservations):
             if update:
                 for d in docs:
                     d.reference.set(update, merge=True)
-                print(f"  {doc_id}: phone={phone or '—'} email={email or '—'} country={country or '—'}")
+                print(f"  {doc_id}: contact details saved (phone: {'yes' if phone else 'no'}, email: {'yes' if email else 'no'})")
                 updated += 1
             else:
                 print(f"  {doc_id}: no contact details returned")

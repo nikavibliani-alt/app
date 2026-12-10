@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const {
   SEED, renderSystemPrompt, templatePaths, propertyIdForRoom, unitFactLines, loadUnitWifi, readKnowledgeBase, loadKnowledgeBase, resetKnowledgeBaseCache, getPath,
 } = require('./knowledgeBase');
-const { SYSTEM_PROMPT_TEMPLATE, ORIGINAL_PROMPT_SHA256, ORIGINAL_PROMPT_LENGTH } = require('./promptTemplate');
+const { SYSTEM_PROMPT_TEMPLATE } = require('./promptTemplate');
 const { NOT_MATCHED_NOTE } = require('../bookingLookup');
 
 // Rule (not fact) changes made since the knowledge-base split, word for word.
@@ -51,9 +51,9 @@ const DECISION_CHANGES_2026_10_17 = [
    "Reply briefly and warmly that we'll sort it out, and ask once for their full name exactly as on the booking and their Booking.com (or Expedia) confirmation number. Reply: No worries, we'll sort this out. Could you send me your full name exactly as on the booking and your Booking.com (or Expedia) confirmation number? [ESCALATE]\nAsk this even if the issue was already escalated, as long as you have not asked for these details yet in this conversation.\nUse this scenario only when the guest says or shows that the check-in page could not find or verify their booking, never for other access problems.\n"],
   // WiFi only from the check-in page data (no pattern)
   ["Use only the \"This guest's WiFi\" line in the guest context: give that network name and password exactly as written there (same capital letters, spaces and dashes). Several units share one network, so never work a name or password out from the unit number, and never use another unit's WiFi.\nIf there is no \"This guest's WiFi\" line, never guess: if Room/apartment type is unknown, ask for the name on the booking (see \"Guest's booking not matched\"); otherwise Reply: Let me check on that and get back to you shortly. [ESCALATE]\nIf the guest can't find that network or the password does not work, use the WiFi not working scenario.",
-   "For rooms 0-1 through 0-5: the network is always \"Superior Apartments\" and the password is always \"maxela03\" — fixed and identical for every 0-x room.\nFor 6-x and 7-x apartments: the network name is \"maxela [unit]\" (e.g. \"maxela 6-2\") and the password is \"maxela\" followed by the unit number with no space and no dash, lowercase (e.g. unit 6-2 -> password \"maxela62\", unit 7-4 -> password \"maxela74\").\nIf the guest can't find their network or is confused about the password, explain the pattern using their own unit as the example."],
+   "For rooms 0-1 through 0-5: the network is always \"Superior Apartments\" and the password is always \"example-wifi-9\" — fixed and identical for every 0-x room.\nFor 6-x and 7-x apartments: the network name is \"maxela [unit]\" (e.g. \"maxela 6-2\") and the password is \"maxela\" followed by the unit number with no space and no dash, lowercase (e.g. unit 6-2 -> password \"example-wifi-10\", unit 7-4 -> password \"example-wifi-5\").\nIf the guest can't find their network or is confused about the password, explain the pattern using their own unit as the example."],
   ["15. WiFi tone (see the WiFi scenario above for the actual logic; the name and password come only from \"This guest's WiFi\"): ვაიფაის სახელია [network name], ხოლო პაროლია [password].",
-   "15. WiFi tone (see the WiFi scenario above for the actual logic): ვაიფაის სახელი და პაროლი თითქმის ერთნაირია, მაგალითად, ბინა maxela 6-2-ის ვაიფაის სახელია maxela 6-2, ხოლო პაროლია maxela62, პატარა ასოებით, გამოტოვების და მინუსის გარეშე."],
+   "15. WiFi tone (see the WiFi scenario above for the actual logic): ვაიფაის სახელი და პაროლი თითქმის ერთნაირია, მაგალითად, ბინა maxela 6-2-ის ვაიფაის სახელია maxela 6-2, ხოლო პაროლია example-wifi-10, პატარა ასოებით, გამოტოვების და მინუსის გარეშე."],
   ["Parking question (only for a Shartava booking; if Room/apartment type is unknown, use \"Guest's booking not matched\" instead):",
    "Parking question:"],
   ["Bag storage before check-in (only for a Shartava booking; if Room/apartment type is unknown, use \"Guest's booking not matched\" instead):",
@@ -281,8 +281,9 @@ const withoutRuleChanges = (p) => {
 
 test('the prompt rendered from the seed equals the pre-knowledge-base prompt apart from the listed rule changes and owner decisions (nothing else changed)', () => {
   const p = withoutRuleChanges(renderSystemPrompt(SEED));
-  assert.equal(p.length, ORIGINAL_PROMPT_LENGTH);
-  assert.equal(crypto.createHash('sha256').update(p).digest('hex'), ORIGINAL_PROMPT_SHA256);
+  // the old prompt quoted a real WiFi password; the test now uses example values, so it has its own fingerprint
+  assert.equal(p.length, 39750);
+  assert.equal(crypto.createHash('sha256').update(p).digest('hex'), 'bc8f4e556ccb6df41b361694024565d089cc3e18107e2b70cbf1eb4186d1e810');
   assert.doesNotMatch(p, /\{\{/, 'no placeholder left');
 });
 
@@ -294,7 +295,7 @@ test('every placeholder resolves to text in the seed', () => {
 
 test('the rules template itself holds no addresses, prices, links or WiFi passwords', () => {
   const t = SYSTEM_PROMPT_TEMPLATE;
-  for (const fact of ['Zhiuli Shartava', 'maps.app.goo.gl', 'maxela03', 'maxela62', '15 GEL', '30 GEL', 'booking.com/Share', '13 24 13#', 'app.maxelaapartments.com', '975338858914982']) {
+  for (const fact of ['Zhiuli Shartava', 'maps.app.goo.gl', 'example-wifi-9', 'example-wifi-10', '15 GEL', '30 GEL', 'booking.com/Share', '13 24 13#', 'app.maxelaapartments.com', '975338858914982']) {
     assert.ok(!t.includes(fact), `"${fact}" should live in the knowledge base`);
   }
 });
@@ -335,7 +336,7 @@ test('unitFactLines: the unit\'s own facts, only where the bot answers', () => {
 
 test('WiFi has no pattern rule and no copy in the knowledge base (the check-in page data is the only source)', () => {
   const p = renderSystemPrompt(SEED);
-  assert.doesNotMatch(p, /maxela03|maxela62|"maxela \[unit\]"|explain the pattern/);
+  assert.doesNotMatch(p, /example-wifi-9|example-wifi-10|"maxela \[unit\]"|explain the pattern/);
   for (const [code, unit] of Object.entries(SEED.units)) assert.equal(unit.wifi, undefined, code);
   assert.match(p, /never work a name or password out from the unit number/);
 });

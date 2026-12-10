@@ -27,7 +27,7 @@ function makeDb({ ownerPhone = '995555000111', existing = new Set() } = {}) {
     },
   };
 }
-const doc = (o = {}) => ({ reservationNumber: '007004955', guest: 'Yanping Wang', roomCode: 'tab-2', checkin: '2026-10-04', checkout: '2026-10-07', hotelCollect: true, ...o });
+const doc = (o = {}) => ({ reservationNumber: '007004955', guest: 'Sofia Dummy', roomCode: 'tab-2', checkin: '2026-10-04', checkout: '2026-10-07', hotelCollect: true, ...o });
 
 function deps(db, over = {}) {
   const calls = { push: [], wa: [] };
@@ -49,7 +49,7 @@ test('new Hotel Collect booking fires push + WhatsApp once', async () => {
   assert.equal(calls.push.length, 1);
   assert.equal(calls.push[0].url, '/checkin-admin?hc=007004955');
   assert.equal(calls.push[0].tag, 'hc-007004955');
-  assert.match(calls.push[0].body, /Yanping Wang · tab-2 · 2026-10-04–2026-10-07 · #007004955 — check if real/);
+  assert.match(calls.push[0].body, /Sofia Dummy · tab-2 · 2026-10-04–2026-10-07 · #007004955 — check if real/);
   assert.equal(calls.wa.length, 1);
   assert.match(calls.wa[0][1], /checkin-admin\?hc=007004955/);
   assert.equal(db.alerts.get('007004955').whatsapp, 'sent');

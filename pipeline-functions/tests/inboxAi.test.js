@@ -27,7 +27,7 @@ test('scan: finds money, promises, codes, phone numbers and foreign links; ordin
   assert.ok(A.scanAiReply('We will refund you for the night.').some(f => /refund/.test(f)));
   assert.ok(A.scanAiReply('We can give you a discount.').some(f => /discount/.test(f)));
   assert.ok(A.scanAiReply('The door code is 4821.').some(f => /code/.test(f)));
-  assert.ok(A.scanAiReply('The Wi-Fi password is maxela2026').some(f => /code/.test(f)));
+  assert.ok(A.scanAiReply('The Wi-Fi password is Example2026pass').some(f => /code/.test(f)));
   assert.ok(A.scanAiReply('Call us on +995 555 12 34 56').includes('a phone number'));
   assert.ok(A.scanAiReply('See https://example.com/x').includes('a link that is not ours'));
   assert.ok(A.scanAiReply('see www.evil.com').includes('a link that is not ours'));

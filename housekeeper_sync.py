@@ -1,11 +1,12 @@
+import os
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
 import json, base64, time, math, hashlib
 
-HOTEL_CODE = 'freedo45'
-USERNAME   = 'komp'
-PASSWORD   = 'Katleti1'
+HOTEL_CODE = os.environ.get('MINIHOTEL_HOTEL', '')
+USERNAME   = os.environ.get('MINIHOTEL_USER', '')
+PASSWORD   = os.environ.get('MINIHOTEL_PASS', '')
 SA_FILE    = '/tmp/service_account.json'
 PROJECT_ID = 'sleepy-5c962'
 FIREBASE_URL = f'https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents'

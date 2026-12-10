@@ -21,10 +21,10 @@ test('the shared file and the server copy hold the same rule', () => {
 });
 
 test('names: case, extra spaces and the room tag do not matter', () => {
-  assert.equal(S.stayName({ guest: 'Emma 01 Bonfiglio' }), 'emma bonfiglio');
-  assert.equal(S.stayName({ guest: '  EMMA   Bonfiglio ' }), 'emma bonfiglio');
-  assert.equal(S.stayName({ guest: 'Emma Bonfiglio 02' }), 'emma bonfiglio');
-  assert.equal(S.stayName({ firstName: 'Emma', lastName: 'Bonfiglio' }), 'emma bonfiglio');
+  assert.equal(S.stayName({ guest: 'Jonas 01 Testman' }), 'jonas testman');
+  assert.equal(S.stayName({ guest: '  JONAS   Testman ' }), 'jonas testman');
+  assert.equal(S.stayName({ guest: 'Jonas Testman 02' }), 'jonas testman');
+  assert.equal(S.stayName({ firstName: 'Jonas', lastName: 'Testman' }), 'jonas testman');
 });
 
 test('how a booking follows another one', () => {
@@ -144,13 +144,13 @@ test('the booking that is current at a moment, and when a pending extension take
 // this rule must give the same chain as the bot's stayChain.
 const B2B = [
   { reservationNumber: 'R0', roomCode: '7-2', checkin: '2026-11-08', checkout: '2026-11-12', status: 'OK2', guest: 'Someone Else' },
-  { reservationNumber: 'R1', roomCode: '7-2', checkin: '2026-11-12', checkout: '2026-11-14', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R2', roomCode: '7-2', checkin: '2026-11-14', checkout: '2026-11-21', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R3', roomCode: '7-2', checkin: '2026-11-21', checkout: '2026-11-24', status: 'OK2', guest: 'Akbar  Nikbakht' },
-  { reservationNumber: 'R4', roomCode: '7-2', checkin: '2026-11-24', checkout: '2026-11-27', status: 'OK2', firstName: 'Akbar', lastName: 'Nikbakht' },
-  { reservationNumber: 'R5', roomCode: '7-2', checkin: '2026-11-27', checkout: '2026-12-06', status: 'OK2', guest: 'AKBAR NIKBAKHT' },
-  { reservationNumber: 'R6', roomCode: '7-2', checkin: '2026-12-30', checkout: '2027-01-05', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R7', roomCode: '7-2', checkin: '2026-12-06', checkout: '2026-12-09', status: 'CL', guest: 'Akbar Nikbakht' },
+  { reservationNumber: 'R1', roomCode: '7-2', checkin: '2026-11-12', checkout: '2026-11-14', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R2', roomCode: '7-2', checkin: '2026-11-14', checkout: '2026-11-21', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R3', roomCode: '7-2', checkin: '2026-11-21', checkout: '2026-11-24', status: 'OK2', guest: 'Alex  Sample' },
+  { reservationNumber: 'R4', roomCode: '7-2', checkin: '2026-11-24', checkout: '2026-11-27', status: 'OK2', firstName: 'Alex', lastName: 'Sample' },
+  { reservationNumber: 'R5', roomCode: '7-2', checkin: '2026-11-27', checkout: '2026-12-06', status: 'OK2', guest: 'ALEX SAMPLE' },
+  { reservationNumber: 'R6', roomCode: '7-2', checkin: '2026-12-30', checkout: '2027-01-05', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R7', roomCode: '7-2', checkin: '2026-12-06', checkout: '2026-12-09', status: 'CL', guest: 'Alex Sample' },
 ];
 const GAP = [
   { reservationNumber: 'A', roomCode: '6-2', checkin: '2026-11-01', checkout: '2026-11-05', guest: 'Ann Lee' },

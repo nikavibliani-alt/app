@@ -138,7 +138,7 @@ def main():
         guest  = r.get('guest', '')
         room   = r.get('roomCode', '')
         status = (r.get('status') or '').upper()
-        label  = f'{rn} / {guest} / {room}'
+        label  = f'{rn} / {room}'
 
         if status in ('CL', 'CANCELLED'):
             print(f'  SKIP (cancelled): {label}')
@@ -191,7 +191,7 @@ def main():
             skipped += 1
             continue
 
-        print(f'  Sending room_ready → {phone}  [{label}]')
+        print(f'  Sending room_ready  [{label}]')
         result = send_whatsapp_text(phone, ROOM_READY_MESSAGE)
 
         if result and result.get('messages'):

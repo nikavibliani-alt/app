@@ -169,13 +169,13 @@ test('findCurrentGuestForm (Firestore path)', async (t) => {
 // as new reservations, with no form and no phone. Another guest had 7-2 before.
 const B2B = [
   { reservationNumber: 'R0', roomCode: '7-2', checkin: '2026-11-08', checkout: '2026-11-12', status: 'OK2', guest: 'Someone Else' },
-  { reservationNumber: 'R1', roomCode: '7-2', checkin: '2026-11-12', checkout: '2026-11-14', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R2', roomCode: '7-2', checkin: '2026-11-14', checkout: '2026-11-21', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R3', roomCode: '7-2', checkin: '2026-11-21', checkout: '2026-11-24', status: 'OK2', guest: 'Akbar  Nikbakht' },
-  { reservationNumber: 'R4', roomCode: '7-2', checkin: '2026-11-24', checkout: '2026-11-27', status: 'OK2', firstName: 'Akbar', lastName: 'Nikbakht' },
-  { reservationNumber: 'R5', roomCode: '7-2', checkin: '2026-11-27', checkout: '2026-12-06', status: 'OK2', guest: 'AKBAR NIKBAKHT' },
-  { reservationNumber: 'R6', roomCode: '7-2', checkin: '2026-12-30', checkout: '2027-01-05', status: 'OK2', guest: 'Akbar Nikbakht' },
-  { reservationNumber: 'R7', roomCode: '7-2', checkin: '2026-12-06', checkout: '2026-12-09', status: 'CL', guest: 'Akbar Nikbakht' },
+  { reservationNumber: 'R1', roomCode: '7-2', checkin: '2026-11-12', checkout: '2026-11-14', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R2', roomCode: '7-2', checkin: '2026-11-14', checkout: '2026-11-21', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R3', roomCode: '7-2', checkin: '2026-11-21', checkout: '2026-11-24', status: 'OK2', guest: 'Alex  Sample' },
+  { reservationNumber: 'R4', roomCode: '7-2', checkin: '2026-11-24', checkout: '2026-11-27', status: 'OK2', firstName: 'Alex', lastName: 'Sample' },
+  { reservationNumber: 'R5', roomCode: '7-2', checkin: '2026-11-27', checkout: '2026-12-06', status: 'OK2', guest: 'ALEX SAMPLE' },
+  { reservationNumber: 'R6', roomCode: '7-2', checkin: '2026-12-30', checkout: '2027-01-05', status: 'OK2', guest: 'Alex Sample' },
+  { reservationNumber: 'R7', roomCode: '7-2', checkin: '2026-12-06', checkout: '2026-12-09', status: 'CL', guest: 'Alex Sample' },
 ];
 
 test('stayChain: back-to-back bookings of the same guest in the same room are one stay', async (t) => {
@@ -201,11 +201,11 @@ test('stayChain: back-to-back bookings of the same guest in the same room are on
 
 test('findCurrentGuestForm: a form for an earlier booking of a back-to-back stay still finds the current booking', async (t) => {
   const forms = [
-    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-12', matchedReservationId: 'R1', name: 'Akbar Nikbakht', aptId: '7-2' },
-    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-14', matchedReservationId: 'R2', name: 'Akbar Nikbakht', aptId: '7-2' },
-    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-01', matchedReservationId: 'P1', name: 'Akbar Nikbakht', aptId: '0-3' },
+    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-12', matchedReservationId: 'R1', name: 'Alex Sample', aptId: '7-2' },
+    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-14', matchedReservationId: 'R2', name: 'Alex Sample', aptId: '7-2' },
+    { contactType: 'wa', contact: '+995555123456', arrivalDate: '2026-11-01', matchedReservationId: 'P1', name: 'Alex Sample', aptId: '0-3' },
   ];
-  const reservations = [...B2B, { reservationNumber: 'P1', roomCode: '0-3', checkin: '2026-11-01', checkout: '2026-11-04', status: 'OK2', guest: 'Akbar Nikbakht' }];
+  const reservations = [...B2B, { reservationNumber: 'P1', roomCode: '0-3', checkin: '2026-11-01', checkout: '2026-11-04', status: 'OK2', guest: 'Alex Sample' }];
   await t.test('24 Nov, 10:39 (the changeover day): the booking starting today, whole stay 12 Nov - 6 Dec', async () => {
     const m = await findCurrentGuestForm(fakeDb({ forms, reservations }), WA, Date.UTC(2026, 10, 24, 6, 39));
     assert.equal(m.reservation.reservationNumber, 'R4');

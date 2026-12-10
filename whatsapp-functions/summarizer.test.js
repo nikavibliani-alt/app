@@ -256,9 +256,9 @@ test('no messages in the stay: marked done, nothing written to the guest', async
 test('Rule A: back-to-back bookings are one stay, summarized once after the real final checkout', async (t) => {
   // 7-2: 1-4 Nov, 4-8 Nov (form), 8-24 Nov (no form), same guest; another guest from 24 Nov.
   const room = [
-    { reservationNumber: 'B1', roomCode: '7-2', checkin: '2026-11-01', checkout: '2026-11-04', status: 'OK2', guest: 'Akbar Nikbakht' },
-    { reservationNumber: 'B2', roomCode: '7-2', checkin: '2026-11-04', checkout: '2026-11-08', status: 'OK2', guest: 'Akbar Nikbakht' },
-    { reservationNumber: 'B3', roomCode: '7-2', checkin: '2026-11-08', checkout: '2026-11-24', status: 'OK2', guest: 'Akbar Nikbakht' },
+    { reservationNumber: 'B1', roomCode: '7-2', checkin: '2026-11-01', checkout: '2026-11-04', status: 'OK2', guest: 'Alex Sample' },
+    { reservationNumber: 'B2', roomCode: '7-2', checkin: '2026-11-04', checkout: '2026-11-08', status: 'OK2', guest: 'Alex Sample' },
+    { reservationNumber: 'B3', roomCode: '7-2', checkin: '2026-11-08', checkout: '2026-11-24', status: 'OK2', guest: 'Alex Sample' },
     { reservationNumber: 'X1', roomCode: '7-2', checkin: '2026-11-24', checkout: '2026-11-26', status: 'OK2', guest: 'Someone Else' },
   ];
   const endOf = (day) => checkoutCutoffMs(day);

@@ -176,7 +176,7 @@ guest.expectedCheckInWindow  →  mapped label
 - HK PINs
 - Feature flags (WhatsApp when Meta ready)
 
-Replace `maxela2026` in source code.
+Replace `<removed>` in source code.
 
 ---
 
