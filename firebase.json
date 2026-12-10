@@ -1,6 +1,13 @@
 {
   "firestore": {
+    "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "database": {
+    "rules": "database.rules.json"
   },
   "hosting": {
     "public": ".",
@@ -163,7 +170,13 @@
       "calm_settings.json",
       "calm_pricing/**",
       "sim/**",
-      "tests/**"
+      "tests/**",
+      "docs/**",
+      "**/*.md",
+      "*.sh",
+      "*.rules",
+      "database.rules.json",
+      "firestore.indexes.json"
     ]
   },
   "functions": [

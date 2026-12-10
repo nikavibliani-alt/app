@@ -1,0 +1,45 @@
+rules_version = '2';
+// Nothing is open to the public. The admin and pricing pages sign in with Google; the guest and cleaner pages
+// ask server functions (guestFind, guestStay, guestData, staffData); jobs and functions use service accounts.
+// The admin list is repeated in shared/admin-auth.js and pipeline-functions/lib/adminAccess.js.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(emails) {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in emails;
+    }
+    function isOwner() { return signedInAs(['nikavibliani@gmail.com']); }
+    // People who run the Booking.com guest inbox.
+    function isInboxUser() { return signedInAs(['nikavibliani@gmail.com', 'nutsamargiani@gmail.com']); }
+    // Written only by server code (which these rules do not apply to).
+    function serverOnly(c) { return c.matches('whatsapp_.*') || c.matches('inbox_.*'); }
+
+    // Guest inbox: inbox users may read, and may change only done / doneAt on a conversation.
+    match /inbox_conversations/{conv} {
+      allow read: if isInboxUser();
+      allow update: if isInboxUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
+      match /messages/{msg} {
+        allow read: if isInboxUser();
+      }
+    }
+    match /inbox_review/{item} {
+      allow read: if isInboxUser();
+    }
+    match /globals/config {
+      allow read: if isInboxUser();
+    }
+
+    // The elevator phone app cannot sign in yet: it may write this one document, with these fields only,
+    // and cannot read anything. Remove once the app signs in.
+    match /globals/elevator_code {
+      allow create, update: if request.resource.data.keys().hasOnly(
+        ['code', 'display_code', 'qr_code', 'qrCode', 'lastCode', 'source', 'updatedAt', 'expires_at', 'reconciledBy', 'reconciledAt']);
+    }
+
+    match /{col}/{doc=**} {
+      allow read, write: if isOwner() && !serverOnly(col);
+    }
+  }
+}

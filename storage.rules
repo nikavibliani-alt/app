@@ -1,0 +1,32 @@
+rules_version = '2';
+// Passport photos: anyone may add one (the guest check-in), only the admin may open one. Nothing can be listed,
+// changed or deleted from a browser. Room photos (hk_damage, hk_ready) hold no guest documents.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['nikavibliani@gmail.com'];
+    }
+    match /passport_uploads/{allPaths=**} {
+      allow get: if isOwner();
+      allow list: if false;
+      allow create: if request.resource.size < 15 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+    match /hk_damage/{reportId}/{file} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.size < 50 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+    match /hk_ready/{folder}/{file} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.size < 50 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+  }
+}
