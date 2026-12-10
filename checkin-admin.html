@@ -855,7 +855,7 @@ html.inbox-typing #main-nav{display:none}
         <div class="app-header__titles">
           <div class="app-header__row" style="margin:0;padding:0;border:none">
             <div class="app-title" id="header-title">Stay</div>
-            <span class="app-badge" id="app-version-badge">Build 1020 · Live</span>
+            <span class="app-badge" id="app-version-badge">Build 1021 · Live</span>
           </div>
           <div class="app-sub" id="header-sub">Schedule &amp; guests</div>
         </div>
@@ -7123,7 +7123,7 @@ function hkGuestArrivalMinutes(form,nextRes){
 /** Lower score = clean first (urgency + guest arrival + clean duration). */
 function hkSortScore(room,dateStr){
   const key=room.code+'_'+dateStr;
-  if(hkStatusData[key]?.done)return 1e9;
+  if(hkIsDone(hkStatusData[key]))return 1e9;
   const priority=hkGetPriority(room.code,dateStr);
   const pBase={red:0,yellow:1000,green:2000}[priority];
   const nextRes=hkGetNextCheckin(room.code,dateStr);
@@ -7190,6 +7190,15 @@ function hkDayTabLabel(offset,dateStr){
   if(offset===1)return 'Tomorrow';
   return new Date(dateStr+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric'});
 }
+/* Done also writes done:true on the NEXT guest's arrival day (the room-ready WhatsApp and the guest unlock read it).
+ * That copy is flagged arrivalMirror: it is not a task and never shows as Done. */
+function hkIsDone(st){return st?.done===true&&st.arrivalMirror!==true;}
+function hkIsBareMirror(st){return st?.arrivalMirror===true&&!st.manuallyAdded&&!st.movedFrom;}
+/** Flags for the arrival-day write: none when it is the cleaned day itself or already a real Done there. */
+function hkMirrorFlags(arrivalKey,key,dateStr){
+  if(arrivalKey===key||hkIsDone(hkStatusData[arrivalKey]))return {};
+  return {arrivalMirror:true,mirroredFrom:dateStr};
+}
 const HK_OVERDUE_DAYS=3;   // a room that left up to this many days ago and was never marked Done stays on today's board
 /** Checkout date C of the last stay that left this room (before today, within HK_OVERDUE_DAYS) and still needs cleaning, else null.
  *  ignoreDone=true only finds the departure (used to label a card that has just been marked Done). */
@@ -7203,7 +7212,7 @@ function hkOverdueFrom(roomCode,dateStr,ignoreDone){
   if(res.some(r=>r.checkin&&r.checkin>=C&&r.checkin<dateStr))return null;      // a guest already arrived since: in-house, not pending
   const dismissed=hkStatusData[roomCode+'_'+C];
   if(dismissed&&(dismissed.removed===true||dismissed.movedTo))return null;     // removed / moved on purpose
-  if(!ignoreDone){for(const v of Object.values(hkStatusData)){if(v&&v.roomCode===roomCode&&v.done===true&&v.date>=C&&v.date<=dateStr)return null;}}
+  if(!ignoreDone){for(const v of Object.values(hkStatusData)){if(v&&v.roomCode===roomCode&&v.done===true&&v.date>=C&&v.date<=dateStr&&(!v.arrivalMirror||v.mirroredFrom>=C))return null;}}
   return C;
 }
 function hkTaskRooms(dateStr){
@@ -7222,7 +7231,7 @@ function hkTaskRooms(dateStr){
   for(const key of Object.keys(hkStatusData)){
     if(!key.endsWith('_'+dateStr))continue;
     const roomCode=key.slice(0,-(dateStr.length+1));
-    if(seen.has(roomCode)||movedAway(roomCode))continue;
+    if(seen.has(roomCode)||movedAway(roomCode)||hkIsBareMirror(hkStatusData[key]))continue;
     const room=hkRoomsForRole().find(r=>r.code===roomCode);
     if(room){const od=hkGetCheckout(roomCode,dateStr)?null:hkOverdueFrom(roomCode,dateStr,true);manual.push(od?{...room,overdueFrom:od}:room);seen.add(roomCode);}
   }
@@ -7266,7 +7275,7 @@ async function renderHk(){
   function hkBuildCard(room){
     const key=room.code+'_'+dateStr;
     const st=hkStatusData[key]||{};
-    const done=!!st.done;
+    const done=hkIsDone(st);
     const coDate=room.overdueFrom||dateStr;   // overdue rooms show the stay that already left
     const co=hkGetCheckout(room.code,coDate);
     const nextRes=hkGetNextCheckin(room.code,dateStr);
@@ -7396,18 +7405,20 @@ window.hkMoveRoom=async function(roomCode,fromDate,toDate){
   if(fromDate===toDate)return;
   const key=roomCode+'_'+fromDate;
   const toKey=roomCode+'_'+toDate;
-  const {movedTo:_mt,movedAt:_ma,movedFrom:_mf,...base}=hkStatusData[key]||{};
+  const {movedTo:_mt,movedAt:_ma,movedFrom:_mf,arrivalMirror:_am,mirroredFrom:_amf,...base}=hkStatusData[key]||{};
   const st={...base,roomCode,date:fromDate};
+  if(_am)st.done=false;
   const hasRealCheckout=!!hkGetCheckout(roomCode,fromDate);
   try{
     const newDoc={
       ...st,roomCode,date:toDate,manuallyAdded:true,movedFrom:fromDate,updatedAt:serverTimestamp(),
     };
+    if(hkStatusData[toKey]?.arrivalMirror){newDoc.arrivalMirror=false;newDoc.done=st.done===true;}   // the target was only a next-arrival marker
     // Moving back to a day it was moved away from: clear the marker there
     if(hkStatusData[toKey]?.movedTo){newDoc.movedTo=deleteField();newDoc.movedAt=deleteField();}
     await setDoc(doc(db,'hk_status',toKey),newDoc,{merge:true});
     const {movedTo:_x,movedAt:_y,...toLocal}=hkStatusData[toKey]||{};
-    hkStatusData[toKey]={...toLocal,...st,date:toDate,manuallyAdded:true,movedFrom:fromDate};
+    hkStatusData[toKey]={...toLocal,...st,date:toDate,manuallyAdded:true,movedFrom:fromDate,...(newDoc.arrivalMirror===false?{arrivalMirror:false,done:newDoc.done}:{})};
     if(hasRealCheckout){
       await setDoc(doc(db,'hk_status',key),{movedTo:toDate,movedAt:serverTimestamp()},{merge:true});
       hkStatusData[key]={...(hkStatusData[key]||{}),movedTo:toDate};
@@ -7449,13 +7460,13 @@ window.hkSaveAdminModal=async function(){
       if(!roomCode)return;
       const dateStr=_hkAdminModal.dateStr;
       const addKey=roomCode+'_'+dateStr;
-      const addDoc={roomCode,date:dateStr,done:false,manuallyAdded:true,updatedAt:serverTimestamp()};
+      const addDoc={roomCode,date:dateStr,done:false,manuallyAdded:true,arrivalMirror:false,updatedAt:serverTimestamp()};
       if(hkStatusData[addKey]?.removed||hkStatusData[addKey]?.movedTo){
         addDoc.removed=deleteField();addDoc.removedAt=deleteField();addDoc.movedTo=deleteField();addDoc.movedAt=deleteField();
       }
       await setDoc(doc(db,'hk_status',addKey),addDoc,{merge:true});
       const {removed:_r,removedAt:_ra,movedTo:_mt,movedAt:_ma,...addLocal}=hkStatusData[addKey]||{};
-      hkStatusData[addKey]={...addLocal,roomCode,date:dateStr,done:false,manuallyAdded:true};
+      hkStatusData[addKey]={...addLocal,roomCode,date:dateStr,done:false,manuallyAdded:true,arrivalMirror:false};
       toast('Room added');
     }else if(_hkAdminModal.mode==='edit'){
       const {roomCode,dateStr}=_hkAdminModal;
@@ -7481,16 +7492,17 @@ window.hkSaveAdminModal=async function(){
 
 window.toggleHkDone=async function(roomCode,dateStr){
   const key=roomCode+'_'+dateStr;
-  const cur=!!(hkStatusData[key]?.done);
+  const cur=hkIsDone(hkStatusData[key]);
   const next=!cur;
   const nextRes=hkGetNextCheckin(roomCode,dateStr);
   try{
-    await setDoc(doc(db,'hk_status',key),{done:next,roomCode,date:dateStr,updatedAt:serverTimestamp()},{merge:true});
-    hkStatusData[key]={...(hkStatusData[key]||{}),done:next,roomCode,date:dateStr};
+    await setDoc(doc(db,'hk_status',key),{done:next,roomCode,date:dateStr,updatedAt:serverTimestamp(),arrivalMirror:false},{merge:true});
+    hkStatusData[key]={...(hkStatusData[key]||{}),done:next,roomCode,date:dateStr,arrivalMirror:false};
     if(nextRes?.checkin&&nextRes.checkin>=dateStr){
       const arrivalKey=roomCode+'_'+nextRes.checkin;
-      await setDoc(doc(db,'hk_status',arrivalKey),{done:next,roomCode,date:nextRes.checkin,updatedAt:serverTimestamp()},{merge:true});
-      hkStatusData[arrivalKey]={...(hkStatusData[arrivalKey]||{}),done:next,roomCode,date:nextRes.checkin};
+      const mirror=hkMirrorFlags(arrivalKey,key,dateStr);
+      await setDoc(doc(db,'hk_status',arrivalKey),{done:next,roomCode,date:nextRes.checkin,updatedAt:serverTimestamp(),...mirror},{merge:true});
+      hkStatusData[arrivalKey]={...(hkStatusData[arrivalKey]||{}),done:next,roomCode,date:nextRes.checkin,...mirror};
     }
     if(next){
       const unlockIds=new Set();

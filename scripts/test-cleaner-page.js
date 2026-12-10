@@ -6,8 +6,8 @@
  *
  *   node scripts/test-cleaner-page.js
  *
- * Covers: Done parity with the admin toggleHkDone, and "Done only on the day" (future cards locked,
- * date rollover unlocks, guard inside toggleHkDone).
+ * Covers: Done parity with the admin toggleHkDone, "Done only on the day" (future cards locked,
+ * date rollover unlocks, guard inside toggleHkDone), and the next-arrival marker (arrivalMirror) on both boards.
  */
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +28,7 @@ const addD = (base, n) => { const d = new Date(base + 'T12:00:00Z'); d.setUTCDat
 const atTbilisi = (date, hh, mm, ss = 0) => Date.parse(`${date}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}+04:00`);
 
 function loadShared(file, exportsList) {
-  const s = fs.readFileSync(path.join(ROOT, 'shared', file), 'utf8').replace(/^export\s+(async\s+)?(const|function)/gm, '$1$2');
+  const s = fs.readFileSync(path.join(ROOT, 'shared', file), 'utf8').replace(/^export\s+(async\s+)?(const|function)/gm, '$1$2').replace(/^export\s*\{[^}]*\};?/gm, '');
   return new Function(s + ';return {' + exportsList + '};')();
 }
 
@@ -73,6 +73,7 @@ function mkMock(init) {
     'guest-unlock.js': { normalizeStayDate: (v) => (typeof v === 'string' ? ((v.match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '') : '') },
     'hk-bedding.js': loadShared('hk-bedding.js', 'hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON'),
     'room-registry.js': loadShared('room-registry.js', 'roomsSorted'),
+    'stay-chain.js': loadShared('stay-chain.js', 'stayLinkStatus'),
     'hk-damage.js': loadShared('hk-damage.js', 'DAMAGE_CATEGORIES,makeReportId,tbilisiIsoNow,readPhotoMeta,fileExt,uploadOriginal,pickDepartingReservation'),
   };
   return { M, store, log, listeners };
@@ -124,7 +125,11 @@ const hasBtn = (html, room, date) => new RegExp(`data-act="done" data-room="${ro
 /* ─────────── Done parity with the admin toggleHkDone ─────────── */
 function adminToggleSource() {
   const a = adminSrc.indexOf('window.toggleHkDone=async');
-  return adminSrc.slice(a, adminSrc.indexOf('/* ── Elevator', a));
+  return adminHelpers() + adminSrc.slice(a, adminSrc.indexOf('/* ── Elevator', a));
+}
+function adminHelpers() {
+  const a = adminSrc.indexOf('function hkIsDone(st)');
+  return adminSrc.slice(a, adminSrc.indexOf('const HK_OVERDUE_DAYS', a));
 }
 
 for (const [label, room, scenario] of [
@@ -173,6 +178,10 @@ for (const [label, room, scenario] of [
       else assert.deepStrictEqual(extra, [], 'no extra fields on ' + w[1]);
       for (const k of Object.keys(aw[2])) assert.deepStrictEqual(w[2][k], aw[2][k], 'field ' + k);
     });
+    assert.strictEqual(clWrites[0][2].arrivalMirror, false, 'checkout-day write clears the marker flag');
+    const arrival = clWrites.filter((w) => w[1].startsWith('hk_status/')).slice(1);
+    if (scenario === 'two') assert(arrival[0][2].arrivalMirror === true && arrival[0][2].mirroredFrom === T && arrival[0][2].done === true, 'arrival-day copy is flagged');
+    if (scenario === 'same') assert(arrival.every((w) => !('arrivalMirror' in w[2])), 'same-day turnover: the cleaned day is never flagged');
     if (scenario === 'same') assert(clWrites.some((w) => w[1] === 'checkin_guests/f61' && w[2].manualUnlock === true), 'arriving guest unlocked');
     if (scenario === 'two') assert(clWrites.some((w) => w[1] === `hk_status/6-2_${addD(T, 2)}`), 'arrival-day doc written');
     // undo
@@ -278,6 +287,126 @@ test('Done only on the day: date rollover unlocks tomorrow (timer and visibility
   // cards that are in the past relative to the new day stay pressable (yesterday tab)
   b.api.setDay(-1);
   assert(!/donebtn locked/.test(b.api.html), 'yesterday tab never locked');
+});
+
+/* ─────────── next-arrival marker (arrivalMirror) ─────────── */
+function mirrorInit(T, extra = {}) {
+  const init = baseInit(T);
+  init['reservations/o'] = { roomCode: '6-2', checkin: addD(T, -2), checkout: T, status: 'CONFIRMED', guest: 'Out', guests: 1 };
+  init['reservations/i'] = { roomCode: '6-2', checkin: addD(T, 2), checkout: addD(T, 5), status: 'CONFIRMED', guest: 'In', guests: 2 };
+  return Object.assign(init, extra);
+}
+/** The admin board: the real hkOverdueFrom + hkTaskRooms from checkin-admin.html. */
+function adminBoard(store, T) {
+  const rooms = [{ code: '6-1' }, { code: '6-2' }, { code: '7-1' }];
+  const res = Object.entries(store).filter(([k]) => k.startsWith('reservations/')).map(([k, v]) => ({ id: k.split('/')[1], ...v }));
+  const hk = {};
+  Object.entries(store).filter(([k]) => k.startsWith('hk_status/')).forEach(([k, v]) => { hk[k.split('/')[1]] = v; });
+  const a = adminSrc.indexOf('function hkIsDone(st)');
+  const code = adminSrc.slice(a, adminSrc.indexOf('async function renderHk()', a));
+  const env = {
+    hkStatusData: hk, _resCache: res, tbilisiToday: () => T, hkAddDays: (n) => addD(T, n),
+    hkNotCancelled: (r) => String(r.status || '').toUpperCase() !== 'CANCELLED',
+    hkRoomsForRole: () => rooms,
+    hkGetCheckout: (room, d) => res.find((r) => r.roomCode === room && r.checkout === d) || null,
+  };
+  const f = new Function(...Object.keys(env), code + ';return {hkTaskRooms,hkIsDone};')(...Object.values(env));
+  return { codes: (d) => f.hkTaskRooms(d).map((r) => r.code).sort(), done: (room, d) => f.hkIsDone(hk[`${room}_${d}`]) };
+}
+const cardOf = (html, room) => { const i = html.indexOf(`>${room}<`); if (i < 0) return null; const j = html.indexOf('<div class="card ', i); return html.slice(i, j < 0 ? html.length : j); };
+
+test('mirror: the arrival-day copy is not a task on either board, but the doc stays done for WhatsApp/unlock', async () => {
+  const T = tbToday();
+  clock = atTbilisi(T, 10, 0);
+  const b = await boot({ init: mirrorInit(T) });
+  await b.api.toggleHkDone('6-2', T);
+  const arrival = b.store[`hk_status/6-2_${addD(T, 2)}`];
+  assert(arrival.done === true && arrival.arrivalMirror === true && arrival.mirroredFrom === T);
+  assert.deepStrictEqual(b.api.hkTaskRooms(addD(T, 2)).map((r) => r.code), [], 'cleaner board');
+  b.api.setDay(2);
+  assert(!b.api.html.includes('>6-2<'), 'no card');
+  assert.deepStrictEqual(adminBoard(b.store, T).codes(addD(T, 2)), [], 'admin board');
+  // the cleaned day itself still shows Done on both
+  b.api.setDay(0);
+  assert(/pill-ok/.test(cardOf(b.api.html, '6-2')));
+  assert(adminBoard(b.store, T).done('6-2', T));
+});
+
+test('mirror: on a real checkout day it shows the normal not-done card, and a real Done clears it', async () => {
+  const T = tbToday();
+  clock = atTbilisi(T, 10, 0);
+  // a stale marker written two days ago sits on today, which is now a real checkout day
+  const b = await boot({ init: mirrorInit(T, { [`hk_status/6-2_${T}`]: { roomCode: '6-2', date: T, done: true, arrivalMirror: true, mirroredFrom: addD(T, -4) } }) });
+  b.api.setDay(0);
+  const card = cardOf(b.api.html, '6-2');
+  assert(card && /pill-wait/.test(card) && !/pill-ok/.test(card), 'cleaner: not done');
+  assert(hasBtn(b.api.html, '6-2', T) && !/Undo/.test(card), 'Done button, not Undo');
+  const ab = adminBoard(b.store, T);
+  assert(ab.codes(T).includes('6-2') && !ab.done('6-2', T), 'admin: listed, not done');
+  b.log.writes.length = 0;
+  await b.api.toggleHkDone('6-2', T);
+  assert.strictEqual(b.log.writes[0][2].done, true, 'pressing Done marks done (not undo)');
+  assert.strictEqual(b.store[`hk_status/6-2_${T}`].arrivalMirror, false, 'real Done clears the marker');
+  assert(adminBoard(b.store, T).done('6-2', T));
+});
+
+test('mirror: a stale marker does not hide an un-cleaned room (overdue), a fresh one does not create one', async () => {
+  const T = tbToday();
+  clock = atTbilisi(T, 10, 0);
+  const left = { ['reservations/y']: { roomCode: '6-1', checkin: addD(T, -4), checkout: addD(T, -1), status: 'CONFIRMED', guest: 'Y', guests: 1 } };
+  const stale = await boot({ init: Object.assign(baseInit(T), left, { [`hk_status/6-1_${T}`]: { roomCode: '6-1', date: T, done: true, arrivalMirror: true, mirroredFrom: addD(T, -6) } }) });
+  assert.deepStrictEqual(stale.api.hkTaskRooms(T).map((r) => r.code), ['6-1'], 'cleaned before this stay: still to clean');
+  assert.deepStrictEqual(adminBoard(stale.store, T).codes(T), ['6-1']);
+  const fresh = await boot({ init: Object.assign(baseInit(T), left, { [`hk_status/6-1_${T}`]: { roomCode: '6-1', date: T, done: true, arrivalMirror: true, mirroredFrom: addD(T, -1) } }) });
+  assert.deepStrictEqual(fresh.api.hkTaskRooms(T).map((r) => r.code), [], 'cleaned after this stay: nothing to do');
+  assert.deepStrictEqual(adminBoard(fresh.store, T).codes(T), []);
+});
+
+test('mirror: Done on one day never turns a real Done on the arrival day into a marker; undo keeps the copy a marker', async () => {
+  const T = tbToday();
+  clock = atTbilisi(T, 10, 0);
+  const real = { roomCode: '6-2', date: addD(T, 2), done: true, arrivalMirror: false, doneBy: 'x' };
+  const b = await boot({ init: mirrorInit(T, { [`hk_status/6-2_${addD(T, 2)}`]: real }) });
+  await b.api.toggleHkDone('6-2', T);
+  assert.strictEqual(b.store[`hk_status/6-2_${addD(T, 2)}`].arrivalMirror, false);
+  const c = await boot({ init: mirrorInit(T) });
+  await c.api.toggleHkDone('6-2', T);
+  await c.api.toggleHkDone('6-2', T);   // undo
+  const copy = c.store[`hk_status/6-2_${addD(T, 2)}`];
+  assert(copy.done === false && copy.arrivalMirror === true);
+  assert.deepStrictEqual(c.api.hkTaskRooms(addD(T, 2)), [], 'an undone copy does not appear as a task');
+});
+
+test('mirror: admin Move day and + Add room onto a marker date make a real, not-done task', async () => {
+  const T = tbToday();
+  const slice = (a, b) => adminSrc.slice(adminSrc.indexOf(a), adminSrc.indexOf(b, adminSrc.indexOf(a)));
+  const code = slice('window.hkMoveRoom=async', 'window.hkRemoveRoom=async') + slice('window.hkSaveAdminModal=async', 'window.toggleHkDone=async');
+  const helpers = adminHelpers();
+  const DEL = '__del__';
+  const mirrorDoc = () => ({ roomCode: '6-2', date: addD(T, 2), done: true, arrivalMirror: true, mirroredFrom: addD(T, -1) });
+  const run = async (hk, modal, fn) => {
+    const store = JSON.parse(JSON.stringify(hk));
+    const env = {
+      hkStatusData: JSON.parse(JSON.stringify(hk)), window: {}, db: {}, doc: (_, c, id) => id,
+      setDoc: async (id, data) => { const n = { ...(store[id] || {}) }; for (const [k, v] of Object.entries(data)) { if (v === DEL) delete n[k]; else n[k] = v; } store[id] = n; },
+      deleteDoc: async (id) => { delete store[id]; }, deleteField: () => DEL, serverTimestamp: () => 'TS', hkGetCheckout: () => ({}),
+      toast() {}, hkCloseAdminModal() {}, renderHk() {}, _hkAdminModal: modal, document: { getElementById: () => ({ value: '6-2' }) },
+    };
+    const w = new Function(...Object.keys(env), helpers + code + ';return window;')(...Object.values(env));
+    await fn(w);
+    return { store, local: env.hkStatusData };
+  };
+  // move a task onto the marker date
+  let r = await run({ [`6-2_${T}`]: { roomCode: '6-2', date: T }, [`6-2_${addD(T, 2)}`]: mirrorDoc() }, null, (w) => w.hkMoveRoom('6-2', T, addD(T, 2)));
+  for (const d of [r.store[`6-2_${addD(T, 2)}`], r.local[`6-2_${addD(T, 2)}`]]) assert(d.done === false && d.arrivalMirror === false && d.manuallyAdded === true, JSON.stringify(d));
+  // moving away from a day that only had a marker (plus a real checkout) does not carry its done
+  r = await run({ [`6-2_${T}`]: { ...mirrorDoc(), date: T } }, null, (w) => w.hkMoveRoom('6-2', T, addD(T, 1)));
+  assert.strictEqual(r.store[`6-2_${addD(T, 1)}`].done, false);
+  assert(!r.store[`6-2_${addD(T, 1)}`].arrivalMirror);
+  // + Add room on the marker date
+  r = await run({ [`6-2_${addD(T, 2)}`]: mirrorDoc() }, { mode: 'add', dateStr: addD(T, 2) }, (w) => w.hkSaveAdminModal());
+  const added = r.store[`6-2_${addD(T, 2)}`];
+  assert(added.done === false && added.arrivalMirror === false && added.manuallyAdded === true);
 });
 
 (async () => {
