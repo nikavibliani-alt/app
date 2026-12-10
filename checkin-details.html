@@ -263,7 +263,7 @@ function fmtCheckinAvailable(){
   return`${parseInt(p[2])} ${months[parseInt(p[1])-1]||p[1]} at ${String(getCheckInHour()).padStart(2,'0')}:00`;
 }
 
-function isCloudinaryVideo(url){return url&&url.includes('cloudinary.com')&&(url.includes('/video/')||url.match(/\.(mp4|mov|webm|avi)/i));}
+function isCloudinaryVideo(url){return url&&((url.includes('cloudinary.com')&&(url.includes('/video/')||url.match(/\.(mp4|mov|webm|avi)/i)))||(url.includes('site_media')&&url.match(/\.(mp4|mov|webm|avi)\?/i)));}
 function ytEmbed(url){
   if(!url)return null;
   if(isCloudinaryVideo(url))return url;

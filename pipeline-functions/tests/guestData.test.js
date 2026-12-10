@@ -142,11 +142,11 @@ test('a back-to-back extension: the record may take the whole stay\'s check-out 
 test('only a real passport upload replaces the passport; a family link is set once', async () => {
   const d = seed();
   const before = d['checkin_guests/' + A].passportUrl;
-  for (const bad of ['on-file', 'javascript:alert(1)', 'https://evil.example/x']) {
+  for (const bad of ['on-file', 'javascript:alert(1)', 'https://evil.example/x', 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/passport_uploads%2Fa%2Fb?alt=media', 'passport_uploads/../x']) {
     await asA(d, { op: 'set', col: 'checkin_guests', id: A, merge: true, data: { passportUrl: bad } });
     assert.equal(d['checkin_guests/' + A].passportUrl, before, bad);
   }
-  const good = 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/passport_uploads%2Fa%2Fb?alt=media&token=n';
+  const good = 'passport_uploads/aaaaaaaa-1111/bbbbbbbb-2222';
   await asA(d, { op: 'set', col: 'checkin_guests', id: A, merge: true, data: { passportUrl: good, passportScanResult: {} } });
   assert.equal(d['checkin_guests/' + A].passportUrl, good);
   await asA(d, { op: 'set', col: 'checkin_guests', id: A, merge: true, data: { companionToken: 'g'.repeat(24) } });

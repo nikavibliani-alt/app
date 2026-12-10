@@ -39,6 +39,8 @@ const { registerCloudFunction: registerGuestData } = require('./controllers/gues
 exports.guestData = registerGuestData();   // the guest page's only way to the database
 const { registerCloudFunction: registerStaffData } = require('./controllers/staffData');
 exports.staffData = registerStaffData();   // the cleaner page's only way to the database
+const { registerCloudFunctions: registerPassport } = require('./controllers/passport');
+Object.assign(exports, registerPassport());   // passportUpload, passportLink, passportFile: passports are private
 
 const { pushOnFailedSearch, pushOnGuestCheckout, pushOnServiceRequest, pushOnHkDone, pushOnDamageReport, pushTestRequest, pushOnElevatorAlert } = registerPushNotifications();
 exports.pushTestRequest = pushTestRequest;

@@ -12,6 +12,7 @@
 
 const { generateGuestToken, buildGuestLink, isLikelyGuestToken } = require('../lib/guest-token');
 const { runGuestUnlock } = require('./guestUnlock');
+const { passportPath } = require('../lib/passport-path');
 const M = require('../lib/guest-match');
 const proofLib = require('../lib/guest-proof');
 
@@ -39,7 +40,7 @@ function pickProfile(payload) {
     nationality: p.nationality || '',
     contact: p.contact || '',
     contactType: p.contactType || '',
-    passportUrl: p.passportUrl || '',
+    passportUrl: passportPath(p.passportUrl),   // only a file uploaded through passportUpload; never a web address
     passportScanResult: {},   // only the admin's Approve/Reject ever sets this; the guest cannot send it
     passportSkipped: p.passportSkipped === true,
     skipReason: p.skipReason || '',

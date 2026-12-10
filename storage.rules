@@ -1,6 +1,5 @@
 rules_version = '2';
-// Passport photos: anyone may add one (the guest check-in), only the admin may open one. Nothing can be listed,
-// changed or deleted from a browser. Room photos (hk_damage, hk_ready) hold no guest documents.
+// Nothing can be listed, changed or deleted from a browser. Room photos (hk_damage, hk_ready, site_media) hold no guest documents.
 service firebase.storage {
   match /b/{bucket}/o {
     function isOwner() {
@@ -8,10 +7,17 @@ service firebase.storage {
         && request.auth.token.email_verified == true
         && request.auth.token.email in ['nikavibliani@gmail.com'];
     }
+    // Passports: no browser can read, list or write them, not even the admin's. Guests add one through
+    // passportUpload; the admin opens one through passportLink (a two-minute link). Both are recorded.
     match /passport_uploads/{allPaths=**} {
-      allow get: if isOwner();
+      allow read, write: if false;
+    }
+    // Apartment photos and videos: only the admin adds them; guests open them by link.
+    match /site_media/{allPaths=**} {
+      allow get: if true;
       allow list: if false;
-      allow create: if request.resource.size < 15 * 1024 * 1024;
+      allow create: if isOwner() && request.resource.size < 100 * 1024 * 1024
+                    && request.resource.contentType.matches('(image|video)/.*');
       allow update, delete: if false;
     }
     match /hk_damage/{reportId}/{file} {

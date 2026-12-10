@@ -1246,7 +1246,6 @@ body{padding-bottom:0;}
 import{initializeApp}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
 import*as FS from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import{createServerDb}from"./shared/server-db.js";
-import{getStorage,ref,uploadBytes}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
 import{getFunctions,httpsCallable,connectFunctionsEmulator}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import{isGuestUnlocked,tbilisiHour as sharedTbilisiHour}from"./shared/guest-unlock.js";
 import{createPipelineGuestClient}from"./shared/pipeline-guest.js";
@@ -1306,11 +1305,11 @@ async function uploadToFirebaseStorage(file){
   try{
     const compressed=await compressImage(file);
     if(compressed.size>PASSPORT_MAX_BYTES){const tl=new Error('passport too large');tl.code='passport/too-large';throw tl;}
-    const storage=getStorage();
-    const path='passport_uploads/'+_safeUUID()+'/'+_safeUUID();
-    const storageRef=ref(storage,path);
-    await uploadBytes(storageRef,compressed);
-    return path;   // the file is private: only its path is stored, and only the admin can open it
+    // The server stores it privately, for a guest of a current booking only. No browser can read it back or replace it.
+    const data=await new Promise((done,fail)=>{const r=new FileReader();r.onload=()=>done(String(r.result).split(',')[1]||'');r.onerror=()=>fail(r.error);r.readAsDataURL(compressed);});
+    const{data:saved}=await _passportUploadFn({data,proof:_findProof,guestToken:guestId||''});
+    if(!saved||!saved.ok){const no=new Error((saved&&saved.message)||'Upload failed');no.code=(saved&&saved.errorCode)||'passport/refused';throw no;}
+    return saved.path;
   }catch(err){
     console.log('Upload error:',err.code,err.message);
     throw err;
@@ -1344,6 +1343,7 @@ if(_isAdminPreview){
 }
 const GAPI=createGuestApi(guestFns,httpsCallable);
 const _guestDataFn=httpsCallable(guestFns,'guestData');
+const _passportUploadFn=httpsCallable(guestFns,'passportUpload');
 const{doc,setDoc,getDoc,getDocs,collection,addDoc,onSnapshot,serverTimestamp,query,where,limit}=GUEST_API
   // (reading a guest record presents that record's own id: on a return visit the id from the link is read before it is stored)
   ?createServerDb(async op=>(await _guestDataFn({...op,guestToken:op.op==='get'&&op.col==='checkin_guests'?op.id:(guestId||'')})).data)
@@ -2402,7 +2402,8 @@ function fmtCD(ms){
 }
 
 function isCloudinaryVideo(url){
-  return url&&url.includes('cloudinary.com')&&(url.includes('/video/')||url.match(/\.(mp4|mov|webm|avi)/i));
+  // a video file we can play directly: the old Cloudinary ones, and the ones in our own storage
+  return url&&((url.includes('cloudinary.com')&&(url.includes('/video/')||url.match(/\.(mp4|mov|webm|avi)/i)))||(url.includes('site_media')&&url.match(/\.(mp4|mov|webm|avi)\?/i)));
 }
 
 function ytEmbed(url){

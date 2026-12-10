@@ -14,6 +14,7 @@
 const M = require('../lib/guest-match');
 const { roomGroup } = require('../lib/room-group');
 const { redactGuest } = require('../lib/guest-redact');
+const { PASSPORT_PATH } = require('../lib/passport-path');
 const api = require('./guestApi');
 
 const PUBLIC_CONFIG = ['aptTypes', 'houseRules', 'laundryItems', 'locationInfo', 'parkingInfo', 'roomCategories',
@@ -25,7 +26,6 @@ const OWN_FIELDS = ['guestConfirmedCheckin', 'guestConfirmedCheckinAt', 'guestCo
   'agreementText', 'agreementRules', 'agreementPageLang'];
 const LINK_FIELDS = ['matchedReservationId', 'relatedReservationIds', 'primaryGuestId', 'aptId', 'companionGuest'];
 const ID = /^[A-Za-z0-9_-]{1,150}$/;
-const PASSPORT = /^(https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/sleepy-5c962[^/]*\/o\/passport_uploads%2F|passport_uploads\/)[^\s"'<>]{1,500}$/;
 
 const no = (errorCode = 'FORBIDDEN', message = 'Not allowed') => ({ ok: false, errorCode, message });
 const isCancelled = r => String(r.status || '').toUpperCase() === 'CANCELLED';
@@ -130,7 +130,7 @@ async function list(ctx, p, s) {
 /** What a guest may change on their own record. Anything else in the call is ignored. */
 async function ownPatch(ctx, s, data) {
   const patch = pick(data, OWN_FIELDS);
-  if (typeof data.passportUrl === 'string' && PASSPORT.test(data.passportUrl)) {
+  if (typeof data.passportUrl === 'string' && PASSPORT_PATH.test(data.passportUrl)) {
     patch.passportUrl = data.passportUrl;
     if (data.passportScanResult && Object.keys(data.passportScanResult).length === 0) patch.passportScanResult = {};
   }

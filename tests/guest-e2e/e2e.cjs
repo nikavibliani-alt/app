@@ -6,6 +6,7 @@ const api = require('../../pipeline-functions/controllers/guestApi.js');
 const regc = require('../../pipeline-functions/controllers/guestRegister.js');
 const gate = require('../../pipeline-functions/controllers/guestData.js');
 const staff = require('../../pipeline-functions/controllers/staffData.js');
+const passport = require('../../pipeline-functions/controllers/passport.js');
 const proof = require('../../pipeline-functions/lib/guest-proof.js');
 const SECRET = 'e2e-secret';
 const ROOT = require('path').join(__dirname, '../..');
@@ -118,6 +119,19 @@ async function open(browser, { apiOn, startIso, viewport }) {
       else if (name === 'guestStay') out = await api.runGuestStay(ctxFor(docs), data, meta);
       else if (name === 'guestData') out = await gate.runGuestData(dataCtx(docs), data, meta);
       else if (name === 'staffData') out = await staff.runStaffData(staffCtx(docs), data, meta);
+      else if (name === 'passportUpload') {
+        out = await passport.runPassportUpload({
+          ...dataCtx(docs), verifyProof: t => proof.verify(SECRET, t),
+          saveFile: async (path, buf, type) => page.evaluate(([p, size, t]) => window.__DB.uploads.push({ path: p, size, type: t }), [path, buf.length, type]),
+          addDocData: async () => 'log',
+        }, apiOn ? data : { ...data, proof: data.proof || proof.sign(SECRET, { bases: ['007004961'] }) }, meta);
+        // (?api=0 searches in the browser, so no server proof exists there; only these older screen tests use that mode)
+      } else if (name === 'passportLink') {   // only the admin page calls it; the real function checks the Google login
+        out = await passport.runPassportLink({
+          ...dataCtx(docs), fileInfo: async () => ({ contentType: 'image/jpeg' }), addDocData: async () => 'log',
+          linkSecret: SECRET, linkBase: 'https://files.test/passportFile',
+        }, data, { token: { email: 'nikavibliani@gmail.com', email_verified: true } }, meta);
+      }
       else if (name === 'guestRegister') out = await regc.runGuestRegister(regCtx(docs), data);
       else out = { __error: { code: 'not-found', message: 'unknown function ' + name } };
     } catch (e) { out = { __error: { code: 'internal', message: e.message } }; }

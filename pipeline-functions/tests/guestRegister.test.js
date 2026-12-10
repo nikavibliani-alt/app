@@ -81,7 +81,7 @@ test('register_primary creates guestToken doc with room from reservation', async
     guestLinkBase: 'https://example.com/guest.html',
     profile: {
       name: 'Anna Test',
-      passportUrl: 'https://storage/passport.jpg',
+      passportUrl: 'passport_uploads/aaaaaaaa-test/bbbbbbbb-test',
       arrivalDate: '2026-09-01',
     },
   });
@@ -111,7 +111,7 @@ test('register_primary reuses existing token for same reservation', async () => 
   const result = await runGuestRegister(ctx, {
     proof: proofFor(ctx),
     reservationId: 'res1',
-    profile: { name: 'Bob', passportUrl: 'https://p.jpg', arrivalDate: '2026-09-01' },
+    profile: { name: 'Bob', passportUrl: 'passport_uploads/aaaaaaaa-test/bbbbbbbb-test', arrivalDate: '2026-09-01' },
   });
 
   assert.equal(result.ok, true);
@@ -184,7 +184,7 @@ test('register_companion uses a random token doc id (not room_date)', async () =
   assert.equal(ctx.guests.get(result.data.guestToken).aptId, '6-2');
 });
 
-const REG = { mode: 'register_primary', reservationId: 'res1', profile: { name: 'X', passportUrl: 'https://storage/p.jpg' } };
+const REG = { mode: 'register_primary', reservationId: 'res1', profile: { name: 'X', passportUrl: 'passport_uploads/aaaaaaaa-test/bbbbbbbb-test' } };
 const mk = () => makeCtx({ reservations: {
   res1: { roomCode: '6-1', reservationNumber: '007004961_001', status: 'CONFIRMED' },
   res2: { roomCode: '6-2', reservationNumber: '009999999_001', status: 'CONFIRMED' },
