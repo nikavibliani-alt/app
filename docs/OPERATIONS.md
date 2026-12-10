@@ -4,6 +4,15 @@
 
 ---
 
+## Database access (since 11 Dec 2026) — read before changing any page
+
+- The database and passport storage are closed to the public. Rules live in `firestore.rules`, `storage.rules`, `database.rules.json`; deploy with `firebase deploy --only firestore:rules,storage,database` (test changes first; never reopen a collection to make a page work).
+- Guest pages must not read or write Firestore directly: they use guestFind / guestStay / guestData (`shared/server-db.js` gives the same getDoc / setDoc / onSnapshot calls). The cleaner page uses staffData. A new thing a page needs is a new rule in `pipeline-functions/controllers/guestData.js` or `staffData.js`, with a test.
+- Admin and pricing pages sign in with Google. Admin list: `shared/admin-auth.js`, `pipeline-functions/lib/adminAccess.js`, `firestore.rules`.
+- Passport photos are stored by path (`passport_uploads/...`) and opened with the admin login (`shared/passport-view.js`). Never create download links for them.
+- Scripts use the `FIREBASE_SERVICE_ACCOUNT` GitHub secret. The old local `serviceAccountKey.json` no longer works; on a Mac use `gcloud auth` instead of a key file.
+- This repo and its job logs are public: no secrets, no guest names, phones or codes in files or log lines.
+
 ## MiniHotel reservation sync
 
 ```
