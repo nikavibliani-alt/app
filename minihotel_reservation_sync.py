@@ -528,6 +528,26 @@ def sync_to_firestore(db, reservations):
     return count
 
 
+# Real cancellations arrive a few at a time. A short or damaged answer from MiniHotel (an outage, a restored backup)
+# must never empty the calendar: when this many bookings vanish at once, none of them is cancelled.
+MASS_CANCEL_MIN = 8
+MASS_CANCEL_SHARE = 0.15
+BLOCKED_CANCELLATIONS = 0   # how many were held back; main() then ends in failure so that it is noticed
+
+
+def mass_cancellation(docs, active_res_nums, today_iso):
+    """How many stored bookings would be cancelled, when that is too many to believe; otherwise 0."""
+    live, missing = set(), set()
+    for d in docs:
+        rn = str(d.get('reservationNumber') or '').strip()
+        if not rn or d.get('status') == 'CANCELLED' or str(d.get('checkout') or '') < today_iso:
+            continue
+        live.add(rn)
+        if rn not in active_res_nums:
+            missing.add(rn)
+    return len(missing) if len(missing) > max(MASS_CANCEL_MIN, int(len(live) * MASS_CANCEL_SHARE)) else 0
+
+
 def detect_cancellations(db, api_reservations, from_date, to_date):
     """Mark Firestore reservations as cancelled if they're not in the API response.
     Also deletes stale room-move orphan docs and old non-API docs with no API match.
@@ -582,6 +602,14 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
     today = datetime.datetime.utcnow().date()
     cutoff_14d = (today + datetime.timedelta(days=14)).strftime('%Y-%m-%d')
 
+    global BLOCKED_CANCELLATIONS
+    held = 0 if os.environ.get('ALLOW_MASS_CANCEL') == '1' else mass_cancellation(
+        [d.to_dict() for d in snap], active_res_nums, today.isoformat())
+    if held:
+        BLOCKED_CANCELLATIONS = held
+        print(f"::warning::{held} bookings are missing from MiniHotel's answer at once: none were cancelled. "
+              "Check MiniHotel; if they really are cancelled, the sync needs one run with ALLOW_MASS_CANCEL=1 set.")
+
     for doc in snap:
         data = doc.to_dict()
         rn = str(data.get('reservationNumber') or '').strip()
@@ -596,7 +624,7 @@ def detect_cancellations(db, api_reservations, from_date, to_date):
             if str(data.get('checkout') or '') < today.isoformat():
                 continue
             # Reservation is entirely gone from MiniHotel — true cancellation
-            if data.get('status') != 'CANCELLED':
+            if data.get('status') != 'CANCELLED' and not held:
                 batch.update(doc.reference, {
                     'status': 'CANCELLED',
                     'statusDescription': 'Cancelled (not in MiniHotel)',
@@ -1097,6 +1125,8 @@ def main():
     cleanup_old_duplicates(db)
 
     print(f"Done. {synced} reservations synced.")
+    if BLOCKED_CANCELLATIONS:
+        sys.exit(1)   # a red run: someone should look
 
 
 if __name__ == '__main__':
