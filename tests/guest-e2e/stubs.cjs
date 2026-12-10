@@ -32,16 +32,16 @@ const listDocs = q => { const pre=q.__col+'/'; let arr=Object.keys(S.docs).filte
   return arr; };
 const dsnap = ref => ({exists:()=>ref.path in S.docs, id:ref.id, ref, data:()=>clone(S.docs[ref.path])});
 const qsnap = q => { const docs=listDocs(q).map(x=>({id:x.id, ref:mkRef(x.path), data:()=>clone(x.d)})); return {docs, size:docs.length, empty:docs.length===0, forEach:f=>docs.forEach(f)}; };
-export const getDoc = async ref => dsnap(ref);
-export const getDocs = async q => qsnap(q);
+export const getDoc = async ref => { S.direct = (S.direct||0)+1; return dsnap(ref); };
+export const getDocs = async q => { S.direct = (S.direct||0)+1; return qsnap(q); };
 const notify = () => setTimeout(()=>S.listeners.forEach(fire),0);
-export const setDoc = async (ref, data, opts) => { S.calls.push({op:'setDoc', path:ref.path});
+export const setDoc = async (ref, data, opts) => { S.direct = (S.direct||0)+1; S.calls.push({op:'setDoc', path:ref.path});
   if (opts && opts.merge) S.docs[ref.path] = Object.assign({}, S.docs[ref.path]||{}, resolve(data, S.docs[ref.path]||{})); else S.docs[ref.path]=resolve(data,{}); notify(); };
 export const updateDoc = async (ref, upd) => { S.calls.push({op:'updateDoc', path:ref.path}); const cur=clone(S.docs[ref.path]||{}); for (const [k,v] of Object.entries(resolve(upd, cur))) { const parts=k.split('.'); let o=cur; for (const q of parts.slice(0,-1)) { if (!o[q]||typeof o[q]!=='object') o[q]={}; o=o[q]; } o[parts[parts.length-1]]=v; } S.docs[ref.path]=cur; notify(); };
-export const addDoc = async (c, data) => { const ref=doc({__col:c.__col}); S.calls.push({op:'addDoc', path:ref.path}); S.docs[ref.path]=resolve(data,{}); notify(); return ref; };
+export const addDoc = async (c, data) => { S.direct = (S.direct||0)+1; const ref=doc({__col:c.__col}); S.calls.push({op:'addDoc', path:ref.path}); S.docs[ref.path]=resolve(data,{}); notify(); return ref; };
 export const deleteDoc = async ref => { delete S.docs[ref.path]; notify(); };
 function fire(l) { const snap = l.ref.__doc ? dsnap(l.ref) : qsnap(l.ref); const sig = JSON.stringify(l.ref.__doc ? (snap.exists()?snap.data():null) : snap.docs.map(d=>[d.id,d.data()])); if (sig===l.last) return; l.last=sig; try { l.cb(snap); } catch(e) { console.error('snapshot cb', e); } }
-export const onSnapshot = (ref, cb) => { const l={ref, cb, last:null}; S.listeners.push(l); setTimeout(()=>fire(l),0); return ()=>{ S.listeners=S.listeners.filter(x=>x!==l); }; };
+export const onSnapshot = (ref, cb) => { S.direct = (S.direct||0)+1; const l={ref, cb, last:null}; S.listeners.push(l); setTimeout(()=>fire(l),0); return ()=>{ S.listeners=S.listeners.filter(x=>x!==l); }; };
 window.__DBAPI = { set:(p,d,m)=>{ S.docs[p]= m? Object.assign({}, S.docs[p]||{}, resolve(d,S.docs[p]||{})) : resolve(d,{}); notify(); } };
 `;
 // Google sign-in: signed in as the owner unless a test sets window.__AUTH_USER (null = nobody).
@@ -65,8 +65,9 @@ export const getStorage = () => ({});
 export const ref = (st, path) => ({path});
 export const uploadBytes = async (r, blob) => { S.uploads.push({path:r.path, size:blob.size, type:blob.type}); };
 export const getMetadata = async () => ({});
+export const getBlob = async r => { (S.blobReads = S.blobReads || []).push(r.path); return new Blob([new Uint8Array([255, 216, 255, 217])], { type: 'image/jpeg' }); };
 export const uploadBytesResumable = (r, blob) => { S.uploads.push({path:r.path, size:blob.size, type:blob.type}); return Object.assign(Promise.resolve({ref:r}), {on:(e,p,er,done)=>{ setTimeout(()=>done&&done(),0); }, snapshot:{ref:r}}); };
-export const getDownloadURL = async r => 'https://storage.test/' + r.path + '?token=t';
+export const getDownloadURL = async r => 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/' + encodeURIComponent(r.path) + '?alt=media&token=t';
 `;
 exports.FUNCTIONS = `
 export const getFunctions = () => ({});

@@ -14,8 +14,20 @@ const FROM = 'onboarding@resend.dev';
 const TO = 'nikavibliani@gmail.com';
 const DRY = process.env.DRY_RUN === '1';
 
+// The monitor's own state is private: it asks with the service account. (The code itself is still readable without.)
+let signedIn = null;
+async function authHeaders() {
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return {};
+  if (!signedIn) {
+    const admin = require('firebase-admin');
+    const credential = admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT));
+    signedIn = credential.getAccessToken().then(t => ({ Authorization: `Bearer ${t.access_token}` }));
+  }
+  return signedIn;
+}
+
 async function get(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: await authHeaders() });
   if (!res.ok) throw new Error(`GET ${url} -> ${res.status} ${res.statusText}`);
   return res.json();
 }
@@ -24,7 +36,7 @@ async function patchMonitor(values) {
   if (DRY) { console.log('[dry run] would save', JSON.stringify(values)); return; }
   const res = await fetch(MONITOR_URL, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
     body: JSON.stringify(values),
   });
   if (!res.ok) throw new Error(`PATCH ${MONITOR_URL} -> ${res.status} ${res.statusText}`);

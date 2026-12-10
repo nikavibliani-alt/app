@@ -18,7 +18,8 @@ const page = fs.readFileSync(path.join(ROOT, 'cleaner.html'), 'utf8');
 const adminSrc = fs.readFileSync(path.join(ROOT, 'checkin-admin.html'), 'utf8');
 let script = page.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
 script = script.replace(/^import\s*\{([^}]*)\}\s*from\s*"([^"]+)";?$/gm, (m, list, from) =>
-  `const {${list.split(',').map((x) => x.trim()).filter(Boolean).join(',')}}=M[${JSON.stringify(from.split('/').pop())}];`);
+  `const {${list.split(',').map((x) => x.trim()).filter(Boolean).join(',')}}=M[${JSON.stringify(from.split('/').pop())}];`)
+  .replace(/^import\s*\*\s*as\s+(\w+)\s+from\s*"([^"]+)";?$/gm, (m, name, from) => `const ${name}=M[${JSON.stringify(from.split('/').pop())}];`);
 
 const realNow = Date.now;
 let clock = null; // fixed fake time (ms) or null
@@ -54,6 +55,9 @@ function mkMock(init) {
   const clean = (d) => JSON.parse(JSON.stringify(d));
   const M = {
     'firebase-app.js': { initializeApp: () => ({}) },
+    'firebase-functions.js': { getFunctions: () => ({}), httpsCallable: () => async () => ({ data: { ok: false } }) },
+    // the server stand-in is answered by the same in-memory database (the server's own rules have their own tests)
+    'server-db.js': { createServerDb: () => M['firebase-firestore.js'] },
     'firebase-storage.js': { getStorage: () => ({}), ref: (_, p) => ({ path: p }), uploadBytesResumable() {}, getDownloadURL() {}, getMetadata() {} },
     'firebase-firestore.js': {
       getFirestore: () => ({}),

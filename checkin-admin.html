@@ -1101,7 +1101,8 @@ import{HR_LANGS,HR_GROUPS,ICON_CHOICES,NO_SMOKING_IMG,defaultHouseRules,resolveH
 import{createPipelineAdminClient}from"./shared/pipeline-admin.js";
 import{connectPipelineFunctionsEmulator,mountEmulatorBanner,shouldUseFunctionsEmulator}from"./shared/pipeline-emulator.js";
 import{featherIcon}from"./shared/feather-icons.js";
-import{getStorage,ref as stRef,uploadBytesResumable,getDownloadURL,getMetadata}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
+import{getStorage,ref as stRef,uploadBytesResumable,getDownloadURL,getMetadata,getBlob}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
+import{createPassportLoader}from"./shared/passport-view.js";
 import{tbilisiIsoNow,readPhotoMeta,fileExt,uploadOriginal,claimDeadline,daysLeft}from"./shared/hk-damage.js";
 
 const STANDALONE_HK=typeof window!=='undefined'&&(window.__STANDALONE_HK__===true||/(?:^|\/)HK\.html$/i.test(location.pathname)||/[?&]app=hk(?:&|$)/.test(location.search));
@@ -3616,6 +3617,7 @@ window.dmgSaveNote=function(){
   dmgUpdate({adminNotes:arrayUnion({text,at:tbilisiIsoNow(),by:'admin'})},'Note added');
 };
 const _dmgStorage=getStorage(fb);
+const passportSrc=createPassportLoader({storage:_dmgStorage,ref:stRef,getBlob});
 const _dmgStorageApi={ref:stRef,uploadBytesResumable,getDownloadURL,getMetadata};
 window.dmgAddPhotos=function(){document.getElementById('dmg-file').click();};
 document.getElementById('dmg-file')?.addEventListener('change',async ev=>{
@@ -4758,12 +4760,13 @@ function renderHistoryUI(){
 }
 window.renderHistoryUI = renderHistoryUI;
 window.setHistoryFilter=function(f){_historyFilter=f;renderHistoryUI();};
-window.openHistoryPassport=function(url){
+window.openHistoryPassport=async function(url){
   const ov=document.getElementById('history-photo-lightbox');
   const img=document.getElementById('history-photo-lightbox-img');
   if(!ov||!img)return;
-  img.src=url;
+  img.removeAttribute('src');
   ov.style.display='flex';
+  try{img.src=await passportSrc(url);}catch(e){console.warn('[passport]',e);ov.style.display='none';toast('Could not open the passport photo');}
 };
 window.closeHistoryPhoto=function(){
   document.getElementById('history-photo-lightbox').style.display='none';
@@ -5327,7 +5330,7 @@ window.openDetail=function(guestId){
       <button class="btn btn-primary" style="width:100%" onclick="window.showPassport()">Check passport</button>
     </div>
     <div class="passport-view" id="pp-view">
-      ${passportUrl?`<img src="${esc(passportUrl)}" alt="Passport">
+      ${passportUrl?`<img data-passport="${esc(passportUrl)}" alt="Passport">
       <div class="card__actions" style="margin-top:10px">
         <button class="btn btn-primary" onclick="window.approvePassport('${g.id}')">Approve ID</button>
         <button class="btn" onclick="window.rejectPassport('${g.id}')">Reject</button>
@@ -5361,7 +5364,13 @@ window.openDetail=function(guestId){
 };
 window.updateDetailRoomAction=updateDetailRoomAction;
 window.closeDetail=function(){document.getElementById('detail').classList.remove('open');};
-window.showPassport=function(){document.getElementById('pp-gate').style.display='none';document.getElementById('pp-view').classList.add('show');};
+window.showPassport=function(){
+  document.getElementById('pp-gate').style.display='none';
+  const view=document.getElementById('pp-view');view.classList.add('show');
+  view.querySelectorAll('img[data-passport]').forEach(async img=>{
+    try{img.src=await passportSrc(img.dataset.passport);}catch(e){console.warn('[passport]',e);toast('Could not open the passport photo');}
+  });
+};
 window.approvePassport=async function(guestId){
   if(!confirm('Approve this ID?'))return;
   try{await updateDoc(doc(db,'checkin_guests',guestId),{'passportScanResult.overrideByAdmin':true,'passportScanResult.valid':true});toast('ID approved');openDetail(guestId);}
@@ -5405,7 +5414,7 @@ window.openGenDocModal=function(guestId,type){
 // Dispute Evidence) for one guest, opened in a new tab via a blob: URL —
 // never touches Firestore, purely derived from already-loaded guestData/_resCache
 // plus the property/signatory fields collected by window.openGenDocModal.
-window.generateGuestDoc=function(guestId,type){
+window.generateGuestDoc=async function(guestId,type){
   const g=guestData.find(x=>x.id===guestId);
   if(!g){toast('Guest not found');return;}
 
@@ -5484,9 +5493,15 @@ window.generateGuestDoc=function(guestId,type){
       <div class="doc-status-item">Checkout confirmed by guest: <b>${checkoutConfirmed?'YES':'NO'}</b></div>
     </div>`;
 
-  const passportSection=(includePassport&&g.passportUrl)?`
+  // the window opens inside the click (so pop-up blockers allow it); the private photo is fetched after
+  const docWindow=window.open('about:blank','_blank');
+  let passportImage='';
+  if(includePassport&&g.passportUrl){
+    try{passportImage=await passportSrc(g.passportUrl);}catch(e){console.warn('[passport]',e);toast('The passport photo could not be added');}
+  }
+  const passportSection=passportImage?`
   <div class="doc-section-title">Identity Verification</div>
-  <img src="${esc(g.passportUrl)}" alt="Passport photo on file" class="doc-passport-img">`:'';
+  <img src="${esc(passportImage)}" alt="Passport photo on file" class="doc-passport-img">`:'';
 
   const now=new Date();
   const docId=`DOC-${now.getFullYear()}-${Array.from({length:6},()=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random()*36)]).join('')}`;
@@ -5562,7 +5577,7 @@ window.generateGuestDoc=function(guestId,type){
   document.getElementById('gendoc-modal-overlay')?.remove();
   const blob=new Blob([docHtml],{type:'text/html'});
   const url=URL.createObjectURL(blob);
-  window.open(url,'_blank');
+  if(docWindow)docWindow.location=url;else window.open(url,'_blank');
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 };
 

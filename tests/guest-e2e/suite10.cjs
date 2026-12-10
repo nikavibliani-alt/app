@@ -42,6 +42,7 @@ async function check(env, who) {
   for (const room of ['7-1', '6-2', '7-2', '7-4']) assert.ok(!SAME.test(c[room]), who + ' ' + room + ' must have no label: ' + c[room]);
   ok(who + ': "Same guest continues" only on the linked changeover; the task list is unchanged');
   await env.page.evaluate(() => window.__DBAPI.set('stay_links/W1__W2', { kind: 'extension', status: 'confirmed', prevId: 'W1', nextId: 'W2', unit: '7-1', nextCheckin: '2026-10-13' }));
+  await env.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));   // server mode: re-read when the page comes back
   await env.page.waitForTimeout(1500);
   c = await cards(env.page);
   assert.match(c['7-1'], SAME, who + ' 7-1 after confirm');

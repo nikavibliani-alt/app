@@ -35,6 +35,10 @@ exports.guestRegister = registerGuestRegister();
 const { guestFind, guestStay } = registerGuestApi();
 exports.guestFind = guestFind;
 exports.guestStay = guestStay;
+const { registerCloudFunction: registerGuestData } = require('./controllers/guestData');
+exports.guestData = registerGuestData();   // the guest page's only way to the database
+const { registerCloudFunction: registerStaffData } = require('./controllers/staffData');
+exports.staffData = registerStaffData();   // the cleaner page's only way to the database
 
 const { pushOnFailedSearch, pushOnGuestCheckout, pushOnServiceRequest, pushOnHkDone, pushOnDamageReport, pushTestRequest, pushOnElevatorAlert } = registerPushNotifications();
 exports.pushTestRequest = pushTestRequest;

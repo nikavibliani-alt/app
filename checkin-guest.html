@@ -1244,8 +1244,9 @@ body{padding-bottom:0;}
 
 <script type="module">
 import{initializeApp}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
-import{getFirestore,doc,setDoc,getDoc,getDocs,collection,addDoc,onSnapshot,serverTimestamp,query,where,limit}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import{getStorage,ref,uploadBytes,getDownloadURL}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
+import*as FS from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import{createServerDb}from"./shared/server-db.js";
+import{getStorage,ref,uploadBytes}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
 import{getFunctions,httpsCallable,connectFunctionsEmulator}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import{isGuestUnlocked,tbilisiHour as sharedTbilisiHour}from"./shared/guest-unlock.js";
 import{createPipelineGuestClient}from"./shared/pipeline-guest.js";
@@ -1309,7 +1310,7 @@ async function uploadToFirebaseStorage(file){
     const path='passport_uploads/'+_safeUUID()+'/'+_safeUUID();
     const storageRef=ref(storage,path);
     await uploadBytes(storageRef,compressed);
-    return await getDownloadURL(storageRef);
+    return path;   // the file is private: only its path is stored, and only the admin can open it
   }catch(err){
     console.log('Upload error:',err.code,err.message);
     throw err;
@@ -1324,17 +1325,29 @@ const fb=initializeApp({
   messagingSenderId:"152940098906",
   appId:"1:152940098906:web:bf245230d705c0a62c2f63"
 });
-const db=getFirestore(fb);
+const db=FS.getFirestore(fb);
 const guestFns=getFunctions(fb,'europe-west1');
 const _usingPipelineEmulator=connectPipelineFunctionsEmulator(guestFns,connectFunctionsEmulator);
 if(_usingPipelineEmulator){mountEmulatorBanner();console.info('[sandbox] pipeline functions → emulator 127.0.0.1:5001');}
 const pipelineGuest=createPipelineGuestClient(guestFns,httpsCallable);
-// true = the guest page asks the guest functions (guestFind, guestStay) instead of reading
-// reservations, apartments and the elevator code straight from the database.
-// ?api=1 forces it on, ?api=0 forces it off (for testing and for going back).
-const GUEST_API_DEFAULT=false;
-const GUEST_API=guestApiEnabled(window.location.search,GUEST_API_DEFAULT);
+// true = the guest page never touches the database itself: search and the stay come from guestFind / guestStay,
+// everything else goes through guestData, which only lets a guest see and change their own things.
+// ?api=1 forces it on, ?api=0 forces it off (for testing; the database refuses the direct way once its rules are closed).
+const GUEST_API_DEFAULT=true;
+// Previews are opened from the admin page, which is signed in with Google on this same site: they read as the admin
+// (so the layout shows placeholders where codes go). Without that login the database refuses them.
+const _isAdminPreview=(()=>{const p=new URLSearchParams(window.location.search);return p.get('preview')==='true'||p.get('adminPreview')==='1';})();
+const GUEST_API=!_isAdminPreview&&guestApiEnabled(window.location.search,GUEST_API_DEFAULT);
+if(_isAdminPreview){
+  const{getAuth,onAuthStateChanged}=await import('https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js');
+  await new Promise(done=>{onAuthStateChanged(getAuth(fb),()=>done());});
+}
 const GAPI=createGuestApi(guestFns,httpsCallable);
+const _guestDataFn=httpsCallable(guestFns,'guestData');
+const{doc,setDoc,getDoc,getDocs,collection,addDoc,onSnapshot,serverTimestamp,query,where,limit}=GUEST_API
+  // (reading a guest record presents that record's own id: on a return visit the id from the link is read before it is stored)
+  ?createServerDb(async op=>(await _guestDataFn({...op,guestToken:op.op==='get'&&op.col==='checkin_guests'?op.id:(guestId||'')})).data)
+  :FS;
 let _findProof='';   // signed proof from a successful booking search (needed to look up an existing guest record)
 
 
@@ -1457,6 +1470,7 @@ async function _withStays(list){
 }
 // The unit's bookings and the owner's answers, live. handle() runs once both are known, and again on every change.
 function _watchRoomStays(room,handle){
+  if(GUEST_API)return;   // the server sends the whole stay with guestStay
   let raw=null,linksSeen=false;
   const run=()=>{if(raw&&linksSeen)handle(raw);};
   _homeSnaps.push(onSnapshot(query(collection(db,'stay_links'),where('unit','==',room)),
@@ -2248,6 +2262,7 @@ let _hkTodayData=null; // null = not yet fetched
 let _hkYesterdayData=null; // null = not yet fetched
 let _hkDataRoom=''; // room the cached HK data belongs to — never reuse HK data from another room
 let _hkFetching=false;
+let _hkLastTry=0;
 let _unlockPollTimer=null; // 30s lightweight time-only re-check
 let _hkPollTimer=null;    // 60s Firestore HK fetch
 let _homeSnaps=[];        // unsubscribe fns for onSnapshot listeners registered in showHome()
@@ -2256,7 +2271,7 @@ let _homeLoading=false;   // guard: prevents concurrent showHome() invocations
 
 async function refreshHkToday(){
   if(_hkFetching||!aptId)return;
-  _hkFetching=true;
+  _hkFetching=true;_hkLastTry=Date.now();
   const room=aptId;
   const today=tbilisiToday();
   const yesterday=new Date(new Date(today+'T00:00:00Z').getTime()-86400000).toISOString().slice(0,10);
@@ -3055,9 +3070,9 @@ async function finishRegistration_(bestRes,formData,opts){
       usedPipeline=true;
     }
   }catch(pipeErr){
-    if(_usingPipelineEmulator||shouldUseFunctionsEmulator()){
-      console.error('[finishRegistration_] pipeline (emulator, no fallback):',pipeErr);
-      toast('Pipeline registration failed: '+(pipeErr.message||pipeErr));
+    if(GUEST_API||_usingPipelineEmulator||shouldUseFunctionsEmulator()){
+      console.error('[finishRegistration_] registration failed:',pipeErr);
+      toast('Could not complete check-in. Please try again.');
       const _sb=document.getElementById('passport-continue-btn');const _st=document.getElementById('t-passport-submit-btn');
       if(_sb)_sb.disabled=false;if(_st)_st.textContent='Continue to your stay';
       return;
@@ -3672,7 +3687,8 @@ function renderTiles(){
   _rtTimer=setTimeout(_renderTilesNow,50);
 }
 function _renderTilesNow(){
-  if(_hkTodayData===null&&!_hkFetching)refreshHkToday(); // kick off first fetch if not started
+  // kick off the first fetch for this room; a room with no cleaning record must not be asked again on every redraw
+  if(_hkDataRoom!==aptId&&!_hkFetching&&Date.now()-_hkLastTry>15000)refreshHkToday();
   _renderHeroContent(); // sandbox: keep hero daily key (door/elevator/wifi/floor) in sync with same data tiles used
   if(_stayPendingNow())return;
   const u=isUnlocked();
@@ -5303,7 +5319,7 @@ const _typeCodes={};
 function _loadTypeCode(g){
   if(_typeCodes[g]!==undefined)return;
   _typeCodes[g]='';
-  getDoc(doc(db,'checkin_type_codes',g)).then(s=>{_typeCodes[g]=s.exists()?String(s.data().entranceCode||'').trim():'';const l=document.getElementById('hero-walkthrough-list');if(l)l.dataset.wtKey='';try{_renderWalkthrough();_renderBuildingCard();}catch(e){}}).catch(()=>{delete _typeCodes[g];});
+  getDoc(doc(db,'checkin_type_codes',g)).then(s=>{if(!s.exists()&&GUEST_API){setTimeout(()=>{delete _typeCodes[g];},30000);return;}_typeCodes[g]=s.exists()?String(s.data().entranceCode||'').trim():'';const l=document.getElementById('hero-walkthrough-list');if(l)l.dataset.wtKey='';try{_renderWalkthrough();_renderBuildingCard();}catch(e){}}).catch(()=>{delete _typeCodes[g];});
 }
 function _entranceCodeForGuest(){
   if(isPreviewMode())return'0000';

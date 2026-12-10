@@ -4,6 +4,8 @@ const assert = require('assert');
 const stubs = require('./stubs.cjs');
 const api = require('../../pipeline-functions/controllers/guestApi.js');
 const regc = require('../../pipeline-functions/controllers/guestRegister.js');
+const gate = require('../../pipeline-functions/controllers/guestData.js');
+const staff = require('../../pipeline-functions/controllers/staffData.js');
 const proof = require('../../pipeline-functions/lib/guest-proof.js');
 const SECRET = 'e2e-secret';
 const ROOT = require('path').join(__dirname, '../..');
@@ -81,6 +83,32 @@ async function open(browser, { apiOn, startIso, viewport }) {
       runGuestUnlock: async () => ({ ok: true }), logRun: async () => {},
     };
   };
+  const writer = (path, data, merge) => page.evaluate(([p, d, m]) => window.__DBAPI.set(p, d, m), [path, data, merge]);
+  const dataCtx = docs => {
+    const base = ctxFor(docs);
+    const col = c => Object.keys(docs).filter(k => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/')).map(k => ({ id: k.slice(c.length + 1), ...docs[k] }));
+    return {
+      ...base,
+      getDocData: async (c, id) => (docs[c + '/' + id] ? { ...docs[c + '/' + id] } : null),
+      queryDocs: async (c, f, v, max) => col(c).filter(d => d[f] === v).slice(0, max),
+      writeDoc: async (c, id, data, merge) => writer(c + '/' + id, data, merge),
+      addDocData: async (c, data) => { const id = 'auto' + Math.random().toString(36).slice(2, 10); await writer(c + '/' + id, data, false); return id; },
+      serverTimestamp: () => ({ __s: 'ts' }),
+    };
+  };
+  const staffCtx = docs => {
+    const base = dataCtx(docs);
+    const col = c => Object.keys(docs).filter(k => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/')).map(k => ({ id: k.slice(c.length + 1), ...docs[k] }));
+    const ops = { '==': (a, b) => a === b, '>=': (a, b) => a !== undefined && a >= b, '<=': (a, b) => a !== undefined && a <= b };
+    return {
+      ...base,
+      queryWhere: async (c, filters) => col(c).filter(d => filters.every(([f, op, v]) => ops[op](d[f], v))),
+      listDocs: async c => col(c),
+      arrayUnion: items => ({ __s: 'union', items }),
+      increment: n => ({ __s: 'inc', n }),
+      pseudonym: p => '1' + String([...p].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 1e9, 7)).padStart(11, '0'),
+    };
+  };
   await page.exposeFunction('__callFn', async (name, data) => {
     const docs = await page.evaluate(() => JSON.parse(JSON.stringify(window.__DB.docs)));
     const meta = { ip: '9.9.9.9' };
@@ -88,6 +116,8 @@ async function open(browser, { apiOn, startIso, viewport }) {
     try {
       if (name === 'guestFind') out = await api.runGuestFind(ctxFor(docs), data, meta);
       else if (name === 'guestStay') out = await api.runGuestStay(ctxFor(docs), data, meta);
+      else if (name === 'guestData') out = await gate.runGuestData(dataCtx(docs), data, meta);
+      else if (name === 'staffData') out = await staff.runStaffData(staffCtx(docs), data, meta);
       else if (name === 'guestRegister') out = await regc.runGuestRegister(regCtx(docs), data);
       else out = { __error: { code: 'not-found', message: 'unknown function ' + name } };
     } catch (e) { out = { __error: { code: 'internal', message: e.message } }; }

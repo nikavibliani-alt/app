@@ -134,7 +134,9 @@ button{font-family:inherit;touch-action:manipulation;}
 
 <script type="module">
 import{initializeApp}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
-import{getFirestore,collection,doc,setDoc,updateDoc,onSnapshot,serverTimestamp,getDocs,getDoc,query,where,arrayUnion,increment}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import*as FS from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import{getFunctions,httpsCallable}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
+import{createServerDb}from"/shared/server-db.js";
 import{getStorage,ref,uploadBytesResumable,getDownloadURL,getMetadata}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
 import{normalizeStayDate}from"/shared/guest-unlock.js";
 import{stayLinkStatus}from"/shared/stay-chain.js";
@@ -245,7 +247,12 @@ const fb=initializeApp({
   messagingSenderId:"152940098906",
   appId:"1:152940098906:web:bf245230d705c0a62c2f63"
 });
-const db=getFirestore(fb);
+// The board never touches the database itself: staffData answers with what this staff link may see.
+// ?api=0 goes back to the direct way (refused once the database rules are closed).
+const _staffFn=httpsCallable(getFunctions(fb,'europe-west1'),'staffData');
+const{collection,doc,setDoc,updateDoc,onSnapshot,serverTimestamp,getDocs,getDoc,query,where,arrayUnion,increment}=
+  new URLSearchParams(location.search).get('api')==='0'?FS:createServerDb(async op=>(await _staffFn({...op,staffToken:token})).data);
+const db=new URLSearchParams(location.search).get('api')==='0'?FS.getFirestore(fb):{};
 
 // Damage reporting + ready photos are hidden for now (cleaners send photos via WhatsApp). Code and data are kept; set true to bring it back.
 const HK_DAMAGE_ENABLED = false;

@@ -28,7 +28,7 @@ const dbDocs = env => env.page.evaluate(() => JSON.parse(JSON.stringify(window._
     if (apiOn) {
       // the admin presses Reject: the guest gets the red banner; uploading a new photo clears it
       await env.page.evaluate(g => window.__DBAPI.set('checkin_guests/' + g, { passportScanResult: { overrideByAdmin: false, valid: false } }, true), guestId);
-      await env.page.waitForSelector('#passport-warning-banner', { timeout: 20000 });
+      await env.page.waitForSelector('#passport-warning-banner', { timeout: 45000 });   // server mode re-reads every 30 s
       const bannerText = await env.page.evaluate(() => document.getElementById('passport-warning-banner').innerText);
       assert.ok(/wasn't verified/.test(bannerText));
       ok('after Reject the guest sees the red banner');

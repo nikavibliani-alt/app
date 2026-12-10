@@ -140,6 +140,8 @@ const home = (page) => page.evaluate(() => ({ door: document.getElementById('her
       window.__DBAPI.set('reservations/007004961_001', { roomCode: '6-2', tuyaPassword: '777111' }, true);
     });
     await env.page.waitForFunction(() => /wifi2pass/.test(document.getElementById('hero-wifi-pass')?.textContent || '') || /6-2/.test(document.body.innerText), null, { timeout: 20000 });
+    // the record is saved through the server, a moment after the screen changes
+    await env.page.waitForFunction(() => Object.entries(window.__DB.docs).some(([k, v]) => k.startsWith('checkin_guests/') && v.aptId === '6-2'), null, { timeout: 10000 });
     const moved = await env.page.evaluate(() => ({ text: document.body.innerText, guest: Object.entries(window.__DB.docs).filter(([k]) => k.startsWith('checkin_guests/')).map(([k, v]) => v.aptId) }));
     assert.ok(/Maxela 6-2/.test(moved.text), 'new room shown');
     assert.ok(moved.guest.includes('6-2'), 'guest record follows the move');

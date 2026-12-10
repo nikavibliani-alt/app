@@ -15,6 +15,7 @@ const M = require('../lib/guest-match');
 const S = require('../lib/stay-chain');
 const { computeGuestUnlock, parseCheckInHour, tbilisiToday, normalizeStayDate } = require('../lib/guest-unlock');
 const { isLikelyGuestToken } = require('../lib/guest-token');
+const { redactGuest } = require('../lib/guest-redact');
 
 const PUBLIC_RES_FIELDS = ['reservationNumber', 'roomCode', 'checkin', 'checkIn', 'checkout', 'checkOut', 'status', 'guest', 'guestName', 'source'];
 const APT_ALWAYS_REMOVE = ['tuyaDeviceId', 'updatedAt'];
@@ -192,7 +193,7 @@ async function runGuestFind(ctx, params, meta = {}) {
   return {
     ok: true, found: true, score: bestScore,
     best: pubRes(best), group: group.map(pubRes), relatedIds,
-    existing: existing ? plain(existing) : null, proof,
+    existing: existing ? redactGuest(plain(existing)) : null, proof,
   };
 }
 
@@ -202,7 +203,7 @@ async function runExisting(ctx, params, meta) {
   const base = M.reservationBaseNum(str(params.reservationNumber, 60) || str(params.reservationId, 60));
   if (!payload || !base || !(payload.bases || []).includes(base)) return bad('FORBIDDEN', 'Booking not verified');
   const existing = await findExistingPrimaryGuest(ctx, str(params.reservationId, 60), str(params.reservationNumber, 60));
-  return { ok: true, existing: existing ? plain(existing) : null };
+  return { ok: true, existing: existing ? redactGuest(plain(existing)) : null };
 }
 
 /** A guest may only ask about their own bookings (matched booking plus the related ones saved on their record). */
@@ -356,7 +357,10 @@ async function runGuestStay(ctx, params, meta = {}) {
   const minutes = clock.hour != null ? clock.hour * 60 + (clock.minute || 0) : tbilisiMinutes();
   const checkOutMinutes = S.stayMinutes(apt && apt.checkOutTime);
   const waiting = !!(picked && guest.guestConfirmedCheckout !== true && S.stayPendingDue(picked, today, minutes, checkOutMinutes));
-  const unlock = waiting ? { unlocked: false, state: 'locked', reason: 'extension_pending' } : computeGuestUnlock({
+  // The guest has bookings but none is running or coming in this room: the stay is over, whatever the record says.
+  const stayOver = all.length > 0 && !ownCancelled && !picked;
+  const unlock = stayOver ? { unlocked: false, state: 'locked', reason: 'stay_ended' }
+    : waiting ? { unlocked: false, state: 'locked', reason: 'extension_pending' } : computeGuestUnlock({
     guest,
     arrivalDate: normalizeStayDate((picked && (picked.checkin || picked.checkIn)) || guest.arrivalDate || ''),
     checkInHour: parseCheckInHour(apt && apt.checkInTime),
@@ -400,6 +404,12 @@ function buildLiveCtx(secrets = {}) {
   const salt = () => secrets.proofSecret || 'unset';
 
   return {
+    // plain document access for the guest and staff gateways (they decide what is allowed)
+    getDocData: async (c, id) => { const s = await db.collection(c).doc(id).get(); return s.exists ? s.data() : null; },
+    queryDocs: async (c, field, value, max) => rows(await db.collection(c).where(field, '==', value).limit(max).get()),
+    writeDoc: async (c, id, data, merge) => { await db.collection(c).doc(id).set(data, { merge: !!merge }); },
+    addDocData: async (c, data) => (await db.collection(c).add(data)).id,
+    serverTimestamp: () => FieldValue.serverTimestamp(),
     getReservation: async id => { const s = await db.collection('reservations').doc(String(id)).get(); return s.exists ? { id: s.id, ...s.data() } : null; },
     listReservationsByCheckin: async date => rows(await db.collection('reservations').where('checkin', '==', date).get()),
     listReservationsByBookingIds: async ids => rows(await db.collection('reservations').where('bookingId', 'in', ids.slice(0, 30)).get()),
@@ -469,5 +479,5 @@ function registerCloudFunctions() {
 
 module.exports = {
   runGuestFind, runGuestStay, registerCloudFunctions, buildLiveCtx,
-  filterApt, pubRes, plain, maskDigits, findLaterRelated,
+  filterApt, pubRes, plain, maskDigits, findLaterRelated, ownBases, loadSiblings, clientIp, limited, withStays,
 };
