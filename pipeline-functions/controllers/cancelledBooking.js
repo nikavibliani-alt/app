@@ -104,8 +104,9 @@ function buildLiveCtx() {
     },
     updateGuest: (id, data) => db.collection('checkin_guests').doc(id).update(data),
     deleteTuyaPassword: async reservationId => {
+      // the lock function only answers the owner or this server (internal key from Secret Manager)
       const res = await fetch(TUYA_DELETE_URL, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-maxela-internal': String(process.env.INTERNAL_CALL_KEY || '') },
         body: JSON.stringify({ data: { reservationId } }),
       });
       const j = await res.json().catch(() => ({}));
@@ -120,7 +121,7 @@ function buildLiveCtx() {
 
 function registerCloudFunction() {
   const { onDocumentWritten } = require('firebase-functions/v2/firestore');
-  return onDocumentWritten({ document: 'reservations/{id}', region: 'europe-west1', timeoutSeconds: 60 }, async event => {
+  return onDocumentWritten({ document: 'reservations/{id}', region: 'europe-west1', timeoutSeconds: 60, secrets: ['INTERNAL_CALL_KEY'] }, async event => {
     const before = event.data.before && event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after && event.data.after.exists ? event.data.after.data() : null;
     if (transition(before, after) === 'none') return;
