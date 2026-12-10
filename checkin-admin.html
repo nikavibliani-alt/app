@@ -776,36 +776,6 @@ html.inbox-typing #main-nav{display:none}
   }catch(e){}
 })();
 </script>
-<script>
-(function(){
-  var PWD='maxela2026',KEY='maxela_admin_authed';
-  function unlock(){
-    var inp=document.getElementById('lock-input'),err=document.getElementById('lock-error');
-    if(!inp)return;
-    var val=(inp.value||'').trim();
-    if(val===PWD){
-      try{localStorage.setItem(KEY,'yes_'+Date.now());}catch(e){}
-      document.documentElement.classList.add('admin-authed');
-      var lock=document.getElementById('lock-screen');
-      if(lock)lock.style.display='none';
-      var loading=document.getElementById('loading');
-      if(loading)loading.style.display='none';
-    }else{
-      inp.classList.add('shake');
-      setTimeout(function(){inp.classList.remove('shake');},300);
-      inp.value='';
-      if(err){err.textContent='Incorrect password';setTimeout(function(){err.textContent='';},2500);}
-      inp.focus();
-    }
-  }
-  window.adminUnlock=unlock;
-  try{
-    var t=localStorage.getItem(KEY);
-    if(t&&t.indexOf('yes_')===0&&Date.now()-parseInt(t.slice(4),10)<90*24*3600*1000)
-      document.documentElement.classList.add('admin-authed');
-  }catch(e){}
-})();
-</script>
 </head>
 <body>
 <div id="loading"><div class="spinner"></div><div style="font-size:13px;color:var(--muted)">Loading admin…</div></div>
@@ -840,10 +810,8 @@ html.inbox-typing #main-nav{display:none}
 <div id="lock-screen">
   <div class="lock-brand"><span>Maxela</span> Admin</div>
   <div class="lock-sub">Property operations</div>
-  <form id="lock-form" onsubmit="event.preventDefault();adminUnlock();return false;">
-  <input class="lock-input" type="password" id="lock-input" placeholder="Password" autocomplete="current-password">
-  <button class="lock-btn" type="submit">Enter</button>
-  </form>
+  <div class="lock-sub" id="lock-note">Checking your sign-in…</div>
+  <button class="lock-btn" type="button" id="admin-signin" style="display:none">Sign in with Google</button>
   <div class="lock-err" id="lock-error"></div>
 </div>
 <div id="app">
@@ -1102,8 +1070,6 @@ html.inbox-typing #main-nav{display:none}
  * Nav: switchTab() + localStorage tab; goBack() / header ← for More sub-pages & overlays
  * Data: one onSnapshot per collection → render*() for active tab only
  */
-const _ADMIN_PWD='maxela2026';
-const _ADMIN_KEY='maxela_admin_authed';
 const ADMIN_BUILD='20260831g';
 (function migrateAdminBuild(){
   try{
@@ -1120,31 +1086,12 @@ const RTDB_URL='https://sleepy-5c962-default-rtdb.europe-west1.firebasedatabase.
 const CLOUD='dlkjizhya';
 const PRESET='maxela_uploads';
 
-(function(){
-  const t=localStorage.getItem(_ADMIN_KEY);
-  if(t&&t.startsWith('yes_')&&Date.now()-parseInt(t.slice(4),10)<90*24*3600*1000)
-    document.documentElement.classList.add('admin-authed');
-})();
-window.adminUnlock=function(){
-  const inp=document.getElementById('lock-input'),err=document.getElementById('lock-error');
-  const val=(inp?.value||'').trim();
-  if(val===_ADMIN_PWD){
-    localStorage.setItem(_ADMIN_KEY,'yes_'+Date.now());
-    document.documentElement.classList.add('admin-authed');
-    document.getElementById('lock-screen').style.display='none';
-    document.getElementById('loading').style.display='none';
-    window.subscribeToPush(true);
-  }else{
-    inp.classList.add('shake');setTimeout(()=>inp.classList.remove('shake'),300);
-    inp.value='';err.textContent='Incorrect password';setTimeout(()=>err.textContent='',2500);
-    inp.focus();
-  }
-};
-window.adminSignOut=function(){localStorage.removeItem(_ADMIN_KEY);location.reload();};
 
 import{initializeApp}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
 import{getFirestore,collection,doc,setDoc,updateDoc,deleteDoc,deleteField,onSnapshot,serverTimestamp,getDocs,getDoc,query,where,orderBy,limit,runTransaction,arrayUnion,increment}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import{getFunctions,httpsCallable,connectFunctionsEmulator}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
+import{getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,onAuthStateChanged,signOut}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+import{requireAdmin}from"./shared/admin-auth.js";
 import{computeGuestUnlock,tbilisiToday as unlockToday,tbilisiHour,normalizeStayDate}from"./shared/guest-unlock.js";
 import{stayLinkStatus,stayMovingTo,stayChainOf}from"./shared/stay-chain.js";
 import{hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON,hkPropertyGroupForRoom}from"./shared/hk-bedding.js";
@@ -1170,6 +1117,11 @@ const fb=initializeApp({
   appId:"1:152940098906:web:bf245230d705c0a62c2f63"
 });
 const db=getFirestore(fb);
+// Nothing below runs, and nothing is read from the database, until an admin is signed in with Google.
+const auth=getAuth(fb);
+window.adminSignOut=async function(){try{await signOut(auth);}catch(e){}location.reload();};
+const adminUser=await requireAdmin({auth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,onAuthStateChanged,signOut});
+document.documentElement.classList.add('admin-authed');
 
 // ── Push notifications (admin PWA only) ─────────────────────────────────────
 function urlBase64ToUint8Array(base64String){
@@ -4973,7 +4925,7 @@ window.switchTab=function(tab){
 window.unlockGuest=async function(guestId){
   if(!confirm('Grant access for this guest now?'))return;
   try{
-    const r=await pipelineAdmin({password:_ADMIN_PWD,actionType:'force_unlock',payload:{guestId},actor:'admin'});
+    const r=await pipelineAdmin({actionType:'force_unlock',payload:{guestId},actor:'admin'});
     if(!r.ok){toast(r.message||'Failed');return;}
     const g=guestData.find(x=>x.id===guestId);
     if(g){g.manualUnlock=true;g.unlockedAt=g.unlockedAt||new Date();}
@@ -4997,7 +4949,7 @@ window.toggleGuestAccess=async function(guestId,want){   // want: 'on' = always 
   if(has&&want!=='on'){openRemoveAccessSheet(guestId,whoRoom);return;}
   if(!confirm('Turn ON door access for '+whoRoom+'?'))return;
   try{
-    const r=await pipelineAdmin({password:_ADMIN_PWD,actionType:'force_unlock',payload:{guestId},actor:'admin'});
+    const r=await pipelineAdmin({actionType:'force_unlock',payload:{guestId},actor:'admin'});
     if(!r.ok){toast(r.message||'Failed');return;}
     await updateDoc(doc(db,'checkin_guests',guestId),{
       accessDisabledUntil:null,
@@ -5121,7 +5073,6 @@ async function swapGuestsLocal(resA,resB){
 }
 async function swapGuestsPipeline(resIdA,resIdB){
   return pipelineAdmin({
-    password:_ADMIN_PWD,
     actionType:'swap_guests',
     payload:{reservationId:resIdA,otherReservationId:resIdB},
     actor:'admin',
@@ -5173,7 +5124,6 @@ window.moveGuestPipeline=async function(guestId,resDocId){
   }
   try{
     const r=await pipelineAdmin({
-      password:_ADMIN_PWD,
       actionType:'move_guest',
       payload:{reservationId:res.id,toRoom:newRoom},
       actor:'admin',
@@ -5242,7 +5192,6 @@ window.swapGuestPipeline=async function(guestId,resDocId){
   if(!confirm(`Swap rooms with ${otherName}?\n\n${selfName} moves to ${newRoom}\n${otherName} moves to ${fromRoom}`))return;
   try{
     const r=await pipelineAdmin({
-      password:_ADMIN_PWD,
       actionType:'swap_guests',
       payload:{reservationId:resId,otherReservationId:otherResId},
       actor:'admin',
@@ -5278,7 +5227,6 @@ window.releaseToMinihotel=async function(guestId){
   if(!confirm('Release this booking back to MiniHotel room control?'))return;
   try{
     const r=await pipelineAdmin({
-      password:_ADMIN_PWD,
       actionType:'release_to_minihotel',
       payload:{reservationId:resId},
       actor:'admin',

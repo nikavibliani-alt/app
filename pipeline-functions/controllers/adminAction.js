@@ -6,9 +6,10 @@
  * Logs every admin intent to system_logs before delegating.
  *
  * Auth v1: same password as admin HTML apps, supplied per call and checked
- * against Firebase secret ADMIN_ACTION_PASSWORD.
+ * .
  */
 
+const { isAdmin } = require('../lib/adminAccess');
 const { runRoomAssignment, buildLiveCtx: buildRoomCtx } = require('./roomAssignment');
 const { runGuestUnlock, buildLiveCtx: buildGuestUnlockCtx } = require('./guestUnlock');
 const crypto = require('crypto');
@@ -232,12 +233,11 @@ function buildLiveCtx() {
 function registerCloudFunction() {
   const { onCall, HttpsError } = require('firebase-functions/v2/https');
 
-  return onCall({ region: 'europe-west1', secrets: ['ADMIN_ACTION_PASSWORD'] }, async (request) => {
-    const { password, actionType, payload, actor } = request.data || {};
-    const expected = process.env.ADMIN_ACTION_PASSWORD;
-    if (!expected || password !== expected) {
-      throw new HttpsError('permission-denied', 'Incorrect admin password');
+  return onCall({ region: 'europe-west1' }, async (request) => {
+    if (!isAdmin(request.auth)) {
+      throw new HttpsError('permission-denied', 'Sign in with the admin Google account');
     }
+    const { actionType, payload, actor } = request.data || {};
 
     const ctx = buildLiveCtx();
     try {

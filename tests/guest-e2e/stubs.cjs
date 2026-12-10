@@ -44,6 +44,21 @@ function fire(l) { const snap = l.ref.__doc ? dsnap(l.ref) : qsnap(l.ref); const
 export const onSnapshot = (ref, cb) => { const l={ref, cb, last:null}; S.listeners.push(l); setTimeout(()=>fire(l),0); return ()=>{ S.listeners=S.listeners.filter(x=>x!==l); }; };
 window.__DBAPI = { set:(p,d,m)=>{ S.docs[p]= m? Object.assign({}, S.docs[p]||{}, resolve(d,S.docs[p]||{})) : resolve(d,{}); notify(); } };
 `;
+// Google sign-in: signed in as the owner unless a test sets window.__AUTH_USER (null = nobody).
+exports.AUTH = `
+const owner = { uid: 'owner', email: 'nikavibliani@gmail.com', emailVerified: true };
+const who = () => (window.__AUTH_USER === undefined ? owner : window.__AUTH_USER);
+let listeners = [];
+export const getAuth = () => ({ get currentUser() { return who(); } });
+export const GoogleAuthProvider = function () { this.setCustomParameters = () => {}; };
+export const onAuthStateChanged = (auth, cb) => { listeners.push(cb); setTimeout(() => cb(who()), 0); return () => {}; };
+export const signInWithPopup = async () => { window.__AUTH_USER = window.__AUTH_NEXT === undefined ? owner : window.__AUTH_NEXT; listeners.forEach(cb => cb(who())); return { user: who() }; };
+export const signInWithRedirect = async () => {};
+export const getRedirectResult = async () => null;
+export const signOut = async () => { window.__AUTH_USER = null; listeners.forEach(cb => cb(null)); };
+export const setPersistence = async () => {};
+export const browserLocalPersistence = {};
+`;
 exports.STORAGE = `
 const S = (window.__DB = window.__DB || {docs:{}, listeners:[], calls:[], uploads:[]});
 export const getStorage = () => ({});

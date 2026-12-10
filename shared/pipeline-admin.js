@@ -15,12 +15,11 @@ export function createPipelineAdminClient(functions, httpsCallable) {
   const fn = httpsCallable(functions, pipelineCallableName(PIPELINE_EXPORT));
 
   /**
-   * @param {{password:string, actionType:string, payload:object, actor?:string}} req
+   * @param {{actionType:string, payload:object, actor?:string}} req (the signed-in Google account is the permission)
    * @returns {Promise<{ok:boolean, errorCode:string, message:string, data?:object}>}
    */
   return async function callAdminAction(req) {
     const { data } = await fn({
-      password: req.password,
       actionType: req.actionType,
       payload: req.payload || {},
       actor: req.actor || 'admin-sandbox',

@@ -33,7 +33,7 @@ async function open(browser, { apiOn, startIso, viewport }) {
   await page.route(/^https?:\/\/(?!test\.local)/, r => {
     const u = r.request().url();
     if (u.includes('gstatic.com/firebasejs')) {
-      const body = u.includes('firebase-firestore') ? stubs.FS : u.includes('firebase-storage') ? stubs.STORAGE : u.includes('firebase-functions') ? stubs.FUNCTIONS : u.includes('firebase-app') ? stubs.APP : null;
+      const body = u.includes('firebase-firestore') ? stubs.FS : u.includes('firebase-storage') ? stubs.STORAGE : u.includes('firebase-functions') ? stubs.FUNCTIONS : u.includes('firebase-auth') ? stubs.AUTH : u.includes('firebase-app') ? stubs.APP : null;
       if (body) return r.fulfill({ contentType: 'text/javascript', body });
     }
     blocked.push(u); return r.abort();
