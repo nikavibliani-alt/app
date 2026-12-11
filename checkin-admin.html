@@ -303,6 +303,9 @@ html.standalone-hk.hk-authed #hk-pin-screen{display:none!important;}
 .detail-body,.apt-ed-body{padding:14px;padding-bottom:80px;}
 .passport-gate{padding:16px;border:1.5px dashed var(--line);border-radius:var(--r);text-align:center;margin-bottom:14px;background:var(--surface);}
 .passport-gate p{font-size:13px;color:var(--muted);margin-bottom:12px;}
+.passport-note{font-size:12px;color:var(--muted);margin:-4px 0 14px;line-height:1.45;}
+.passport-note p{margin-bottom:4px;}
+.passport-note .btn{margin-top:6px;}
 .passport-view{display:none;margin-bottom:14px;}
 .passport-view.show{display:block;}
 .passport-view img{width:100%;border-radius:var(--r);border:1px solid var(--line);max-height:320px;object-fit:contain;background:#111;}
@@ -1100,7 +1103,7 @@ import{createPipelineAdminClient}from"./shared/pipeline-admin.js";
 import{connectPipelineFunctionsEmulator,mountEmulatorBanner,shouldUseFunctionsEmulator}from"./shared/pipeline-emulator.js";
 import{featherIcon}from"./shared/feather-icons.js";
 import{getStorage,ref as stRef,uploadBytesResumable,getDownloadURL,getMetadata}from"https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
-import{createPassportLoader}from"./shared/passport-view.js";
+import{createPassportViewer}from"./shared/passport-view.js";
 import{tbilisiIsoNow,readPhotoMeta,fileExt,uploadOriginal,claimDeadline,daysLeft}from"./shared/hk-damage.js";
 
 const STANDALONE_HK=typeof window!=='undefined'&&(window.__STANDALONE_HK__===true||/(?:^|\/)HK\.html$/i.test(location.pathname)||/[?&]app=hk(?:&|$)/.test(location.search));
@@ -3615,8 +3618,10 @@ window.dmgSaveNote=function(){
   dmgUpdate({adminNotes:arrayUnion({text,at:tbilisiIsoNow(),by:'admin'})},'Note added');
 };
 const _dmgStorage=getStorage(fb);
-const _passportLinkFn=httpsCallable(fns,'passportLink');
-const passportLink=createPassportLoader({link:async what=>(await _passportLinkFn(what)).data});
+const _passportInfoFn=httpsCallable(fns,'passportInfo'),_passportDeleteFn=httpsCallable(fns,'passportDelete');
+const passports=createPassportViewer({token:()=>auth.currentUser.getIdToken(),info:async d=>(await _passportInfoFn(d)).data,remove:async d=>(await _passportDeleteFn(d)).data});
+let _openPhoto=null;
+const dropPhoto=()=>{if(_openPhoto){_openPhoto.close();_openPhoto=null;}};
 const _dmgStorageApi={ref:stRef,uploadBytesResumable,getDownloadURL,getMetadata};
 window.dmgAddPhotos=function(){document.getElementById('dmg-file').click();};
 document.getElementById('dmg-file')?.addEventListener('change',async ev=>{
@@ -4767,12 +4772,15 @@ window.openHistoryPassport=async function(url){
   img.removeAttribute('src');
   ov.style.display='flex';
   try{
-    const file=await passportLink(url);
-    if(file.pdf){ov.style.display='none';toast('This passport is a PDF: open it from the guest card');}else img.src=file.url;
-  }catch(e){console.warn('[passport]',e);ov.style.display='none';toast('Could not open the passport photo');}
+    const file=await passports.open(url);
+    if(file.pdf){file.close();ov.style.display='none';toast('This passport is a PDF: open it from the guest card');}
+    else{dropPhoto();_openPhoto=file;img.src=file.url;}
+  }catch(e){console.warn('[passport]',e);ov.style.display='none';toast(e.message||'Could not open the passport photo');}
 };
 window.closeHistoryPhoto=function(){
   document.getElementById('history-photo-lightbox').style.display='none';
+  document.getElementById('history-photo-lightbox-img').removeAttribute('src');
+  dropPhoto();
 };
 
 /* ---------- Inbox inside the admin: /inbox?embed=1 in a frame, created on the first visit and kept loaded ---------- */
@@ -5328,17 +5336,19 @@ window.openDetail=function(guestId){
   const bookingRef=reservationBaseNum(g.matchedReservationId)||g.matchedReservationId||'';
   document.getElementById('detail-body').innerHTML=`
     <div style="margin-bottom:12px"><span class="pill ${st.cls}">${st.label}</span>${isMulti?' <span class="pill pill-multi">MULTI · '+sibs.length+' rooms</span>':''}${g.blocked===true?' <span class="pill pill-cancelled">BLOCKED</span>':''}${sourceBadgeHtml(door?.source||sibs[0]?.source||'')}</div>
-    <div class="passport-gate" id="pp-gate">
-      <p>Passport / ID is hidden until you need it.</p>
-      <button class="btn btn-primary" style="width:100%" onclick="window.showPassport()">Check passport</button>
+    ${passportUrl?`<div class="passport-gate" id="pp-gate">
+      <p>${featherIcon('lock',16,2)} Passport / ID is locked. Nothing loads until you tap.</p>
+      <button type="button" class="btn btn-primary" id="pp-show" style="width:100%" onclick="window.showPassport()">Show photo</button>
     </div>
     <div class="passport-view" id="pp-view">
-      ${passportUrl?`<img data-passport="${esc(passportUrl)}" data-guest="${esc(g.id)}" alt="Passport">
+      <div id="pp-frame" data-passport="${esc(passportUrl)}" data-guest="${esc(g.id)}"></div>
       <div class="card__actions" style="margin-top:10px">
+        <button type="button" class="btn" style="color:var(--ink)" onclick="window.hidePassport()">Hide photo</button>
         <button class="btn btn-primary" onclick="window.approvePassport('${g.id}')">Approve ID</button>
         <button class="btn" onclick="window.rejectPassport('${g.id}')">Reject</button>
-      </div>`:passportSkipped?(g.skipReason==='airbnb'||(reservationForGuest(g)?.source||'').toLowerCase()==='airbnb'?'<p style="font-size:13px;margin-bottom:10px;color:var(--muted)">Not required (Airbnb)</p>':'<p style="font-size:13px;margin-bottom:10px;"><span class="pill pill-pending" style="margin-right:6px;">SKIPPED</span>Guest skipped passport upload</p>'):'<p style="color:var(--muted);font-size:13px;margin-bottom:10px;">No passport submitted yet.</p>'}
+      </div>
     </div>
+    <div class="passport-note" id="pp-note" data-passport="${esc(passportUrl)}"></div>`:g.passportDeletedAt?`<p class="passport-note">The passport photo was deleted on ${esc(fmtDate(g.passportDeletedAt))}.</p>`:passportSkipped?(g.skipReason==='airbnb'||(reservationForGuest(g)?.source||'').toLowerCase()==='airbnb'?'<p style="font-size:13px;margin-bottom:10px;color:var(--muted)">Not required (Airbnb)</p>':'<p style="font-size:13px;margin-bottom:10px;"><span class="pill pill-pending" style="margin-right:6px;">SKIPPED</span>Guest skipped passport upload</p>'):'<p style="color:var(--muted);font-size:13px;margin-bottom:10px;">No passport submitted yet.</p>'}
     ${hcPanelHtml(reservationBaseNum(g.matchedReservationId)||'')}
     ${roomBlocks}
     ${(isMulti?sibs:[door]).map(stayDetailHtml).join('')}
@@ -5360,26 +5370,59 @@ window.openDetail=function(guestId){
     <button class="btn" style="width:100%;margin-top:12px" onclick="window.openAptEditor('${g.aptId||''}')">Edit apartment instructions</button>
   `;
   document.getElementById('detail').classList.add('open');
+  dropPhoto();
+  renderPassportNote();
   if(g.matchedReservationId){
     if(isMulti)sibs.forEach(res=>updateDetailRoomAction(g.id,res.id));
     else updateDetailRoomAction(g.id);
   }
 };
 window.updateDetailRoomAction=updateDetailRoomAction;
-window.closeDetail=function(){document.getElementById('detail').classList.remove('open');};
-window.showPassport=function(){
-  document.getElementById('pp-gate').style.display='none';
-  const view=document.getElementById('pp-view');view.classList.add('show');
-  view.querySelectorAll('img[data-passport]').forEach(async img=>{
-    try{
-      const file=await passportLink(img.dataset.passport,img.dataset.guest);
-      if(file.pdf){
-        const a=document.createElement('a');
-        a.className='btn';a.href=file.url;a.target='_blank';a.rel='noopener';a.textContent='Open the PDF';a.style.color='var(--ink)';
-        img.replaceWith(a);
-      }else img.src=file.url;
-    }catch(e){console.warn('[passport]',e);toast('Could not open the passport photo');}
-  });
+window.closeDetail=function(){window.hidePassport();document.getElementById('detail').classList.remove('open');};
+window.showPassport=async function(){
+  const frame=document.getElementById('pp-frame'),button=document.getElementById('pp-show');
+  if(!frame||button.disabled)return;
+  button.disabled=true;button.textContent='Opening';
+  try{
+    const file=await passports.open(frame.dataset.passport,frame.dataset.guest);
+    if(frame!==document.getElementById('pp-frame')){file.close();return;}   // another guest was opened meanwhile
+    dropPhoto();_openPhoto=file;
+    const el=document.createElement(file.pdf?'a':'img');
+    if(file.pdf){el.className='btn';el.href=file.url;el.target='_blank';el.rel='noopener';el.textContent='Open the PDF';el.style.color='var(--ink)';}
+    else{el.src=file.url;el.alt='Passport';}
+    frame.replaceChildren(el);
+    document.getElementById('pp-gate').style.display='none';
+    document.getElementById('pp-view').classList.add('show');
+    renderPassportNote();
+  }catch(e){console.warn('[passport]',e);toast(e.message||'Could not open the passport photo');}
+  button.disabled=false;button.textContent='Show photo';
+};
+window.hidePassport=function(){
+  dropPhoto();
+  document.getElementById('pp-frame')?.replaceChildren();
+  const gate=document.getElementById('pp-gate');if(gate)gate.style.display='';
+  document.getElementById('pp-view')?.classList.remove('show');
+};
+// Under each photo: how often it was opened and until when it is kept. Asking for this is not an opening.
+async function renderPassportNote(){
+  const note=document.getElementById('pp-note');
+  if(!note)return;
+  try{
+    const info=await passports.info(note.dataset.passport);
+    if(!info||note!==document.getElementById('pp-note'))return;
+    const last=info.opened?new Date(info.lastMs).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tbilisi'}):'';
+    const opened=info.opened?`Opened ${info.opened} time${info.opened===1?'':'s'} · last ${last}`:'Not opened yet';
+    const full=info.until?new Date(info.until+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'';
+    const until=info.held?'On hold: it is not deleted until the hold is lifted.':full?`Kept for card chargebacks until ${full}, then deleted.`:'Its check-out date is not known, so it is not deleted automatically.';
+    note.innerHTML=`<p>${esc(opened)}</p><p>${featherIcon('lock',12,2)} Locked and seen only by the owner. ${esc(until)} Every opening is recorded.</p>`+
+      (info.due?'<button type="button" class="btn" style="color:var(--red);border-color:var(--red)" onclick="window.deletePassport()">Delete photo now</button>':'');
+  }catch(e){console.warn('[passport]',e);note.textContent='Could not load the opening record for this photo.';}
+}
+window.deletePassport=async function(){
+  const note=document.getElementById('pp-note');
+  if(!note||!confirm('Delete this passport photo for good? This cannot be undone.'))return;
+  try{await passports.remove(note.dataset.passport);window.hidePassport();note.textContent='The passport photo has been deleted.';document.getElementById('pp-gate')?.remove();}
+  catch(e){toast(e.message);}
 };
 window.approvePassport=async function(guestId){
   if(!confirm('Approve this ID?'))return;
@@ -5507,10 +5550,10 @@ window.generateGuestDoc=async function(guestId,type){
   const docWindow=window.open('about:blank','_blank');
   let passportImage='';
   if(includePassport&&g.passportUrl){
-    try{
-      const file=await passportLink(g.passportUrl,g.id);
-      if(file.pdf)toast('The passport is a PDF: add it to this document by hand');else passportImage=file.url;
-    }catch(e){console.warn('[passport]',e);toast('The passport photo could not be added');}
+    try{   // an opening like any other: recorded, reported and watermarked
+      const file=await passports.open(g.passportUrl,g.id);
+      if(file.pdf){file.close();toast('The passport is a PDF: add it to this document by hand');}else passportImage=file.url;
+    }catch(e){console.warn('[passport]',e);toast(e.message||'The passport photo could not be added');}
   }
   const passportSection=passportImage?`
   <div class="doc-section-title">Identity Verification</div>

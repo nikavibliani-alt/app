@@ -11,7 +11,7 @@ const OLD = 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasest
   const saved = await env.page.evaluate(() => Object.entries(window.__DB.docs).filter(([k]) => k.startsWith('checkin_guests/')).map(([, v]) => v.passportUrl));
   assert.match(saved[0], /^passport_uploads\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/);
   const sent = await env.page.evaluate(() => window.__DB.uploads);
-  assert.ok(sent.length === 1 && sent[0].type === 'image/jpeg', 'stored once, by the server');
+  assert.ok(sent.length === 1 && sent[0].type === 'image/jpeg' && sent[0].sealed === 'v1', 'stored once, encrypted, by the server');
   ok('check-in stores the private file path, not a link');
   await env.ctx.close();
 
@@ -24,16 +24,25 @@ const OLD = 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasest
   await env.page.goto('http://test.local/checkin-admin.html');
   await env.page.waitForFunction(() => typeof window.openDetail === 'function' && typeof window.showPassport === 'function', null, { timeout: 20000 });
   await env.page.waitForTimeout(1500);
-  const links = () => env.calls.filter(c => c.name === 'passportLink');
+  const views = () => env.calls.filter(c => c.name === 'passportView');
+  const shown = () => env.page.evaluate(() => document.querySelector('#pp-frame img')?.getAttribute('src') || '');
+  const note = () => env.page.evaluate(() => document.getElementById('pp-note')?.innerText || '');
   for (const [id, path, n] of [['a', 'passport_uploads/new11111/file1111', 1], ['b', 'passport_uploads/old11111/file1111', 2]]) {
     await env.page.evaluate(g => window.openDetail(g), id.repeat(32));
-    await env.page.waitForTimeout(600);
-    assert.equal(links().length, n - 1, 'no link is asked for until "Check passport"');
-    await env.page.evaluate(() => window.showPassport());
-    await env.page.waitForFunction(() => /^https:\/\/files\.test\/passportFile\?t=/.test(document.querySelector('#pp-view img')?.getAttribute('src') || ''), null, { timeout: 10000 });
-    assert.deepEqual([links().at(-1).data.path, links().at(-1).data.guestId], [path, id.repeat(32)]);
+    await env.page.waitForFunction(() => /Not opened yet/.test(document.getElementById('pp-note')?.innerText || ''), null, { timeout: 10000 });
+    assert.equal(views().length, n - 1, 'nothing is fetched before "Show photo"');
+    assert.equal(await shown(), '');
+    assert.match(await note(), /Locked and seen only by the owner\. Kept for card chargebacks until 12 Feb 2027, then deleted\. Every opening is recorded\./);
+    await env.page.click('#pp-show');
+    await env.page.waitForFunction(() => (document.querySelector('#pp-frame img')?.src || '').startsWith('blob:'), null, { timeout: 10000 });
+    assert.deepEqual([views().at(-1).data.path, views().at(-1).data.guestId, views().at(-1).auth], [path, id.repeat(32), 'Bearer owner-token']);
+    assert.match(views().at(-1).data.device, /^[0-9a-f]{32}$/);
+    await env.page.waitForFunction(() => /Opened 1 time /.test(document.getElementById('pp-note')?.innerText || ''), null, { timeout: 10000 });
+    await env.page.evaluate(() => window.hidePassport());
+    assert.equal(await shown(), '', '"Hide photo" removes the picture');
+    assert.ok(await env.page.isVisible('#pp-show'));
   }
-  ok('admin: "Check passport" asks the server for a short link, for new paths and old links alike');
+  ok('admin: locked until "Show photo", fetched with the owner\'s sign-in, counted, and closed by "Hide photo"');
 
   await env.page.evaluate(() => window.atUnitStepPhoto('6-1', 'step1', { files: [new File([new Uint8Array([255, 216, 255])], 'door.jpg', { type: 'image/jpeg' })] }));
   await env.page.waitForTimeout(800);

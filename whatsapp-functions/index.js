@@ -26,6 +26,7 @@ const { findCurrentGuestForm } = require('./guestLookup');
 const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom, propertyForRoom, returningGuestLines, stayLabel, stayLengthLines, stayTiming, stayTimingContextLines } = require('./stayRules');
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
+const { checkIdPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
 const { sendOwnerAlert, ownerAlertGuest, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
 const { urgentPushPayload, sendOwnerPush } = require('./ownerPush');
 const { mediaFor, checkMediaLink, capMediaResend } = require('./videos');
@@ -904,10 +905,18 @@ exports.whatsappBotWorker = onRequest(
       // Photos in the guest's unanswered batch go to Claude as images (newest 4;
       // older photos stay "[image]" text in the history). Downloaded from Meta
       // now, passed through, never stored. A failed download keeps "[image]".
+      // A passport or ID is never passed through (idPhoto.js): the guest is
+      // asked to upload it on their check-in page.
       const photos = photosToAttach(prepared.unanswered);
       const downloads = new Map();
+      let idSent = namesIdDocument(combinedGuestText);
       for (const p of photos) {
-        const d = await downloadMetaMedia({ mediaId: p.mediaId, accessToken: process.env.META_ACCESS_TOKEN });
+        let d = await downloadMetaMedia({ mediaId: p.mediaId, accessToken: process.env.META_ACCESS_TOKEN });
+        if (d.ok) {
+          const seen = await checkIdPhoto({ base64: d.base64 });
+          if (!seen.ok) d = { ok: false, reason: seen.reason };
+          else if (seen.identity) { idSent = true; d = { ok: false, reason: 'identity document, not passed on' }; }
+        }
         downloads.set(p.index, d);
         if (d.ok) console.log(`whatsappBotWorker: photo ${p.mediaId} attached (${d.mimeType}, ${d.bytes} bytes) for`, phone);
         else console.warn(`whatsappBotWorker: photo ${p.mediaId} not attached, using "[image]" text — ${d.reason} — for`, phone);
@@ -946,6 +955,7 @@ exports.whatsappBotWorker = onRequest(
         ...stayLengthLines({ checkin: stayStart, checkout: stayEnd }, Number(kb.policies?.longStay?.overNights) || 5),
         ...unitFactLines(kb, bookingRoom, wifi),
         ...languageHintLines(combinedGuestText),
+        ...(idSent ? [ID_CONTEXT_LINE] : []),
         ...bookingLookupLines(lookup, kb.properties?.[propertyIdForRoom(kb, lookup?.roomCode)]?.name),
         ...liveContextLines(live),
       ].join('\n') + memoryContext;
@@ -1069,7 +1079,7 @@ exports.whatsappBotWorker = onRequest(
       // that reply leaks too, plan.leak makes deliverReply send nothing and
       // alert the owner with the guest's message.
       let usedRaw = aiReply; // the model reply the plan comes from (for bot_decisions)
-      const { plan, retried, firstLeak } = await planWithLeakRetry(aiReply, toPlan, async () => {
+      const { plan: planned, retried, firstLeak } = await planWithLeakRetry(aiReply, toPlan, async () => {
         const retrySystem = buildCachedSystem(renderSystemPrompt(kb), `${guestContext}\n\n${modeContext}\n\n${LEAK_RETRY_NOTE}`);
         const again = await askClaude(retrySystem);
         if (!again.ok) return null;
@@ -1077,6 +1087,7 @@ exports.whatsappBotWorker = onRequest(
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
       });
+      const plan = idSent ? askForUpload(planned, combinedGuestText) : planned;
       if (retried) console.error(`whatsappBotWorker: reply leaked reasoning (${firstLeak}), called Claude again: ${plan.leak ? `still leaked (${plan.leak}), nothing will be sent` : 'clean reply'}, for`, phone);
       if (plan.videoCapped) console.log('whatsappBotWorker: video/photos already sent twice in this conversation, not sending them again; escalating, for', phone);
       rec.set({

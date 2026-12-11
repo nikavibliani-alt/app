@@ -1,80 +1,29 @@
-# Data Retention Policy — Passport / ID Documents
+# Data retention: passport / ID photos
 
-## Policy
+## The rule
 
-Guest passport/ID photos and their verification results are retained for a
-**minimum of 1 month (30 days) after checkout** before any deletion.
+A passport photo is kept for **120 days after check-out** (cancelled and no-show bookings too), then deleted.
+Where no booking is known for a file, the 120 days count from the day it was uploaded. A photo whose date cannot be
+worked out is never deleted automatically.
 
-## Why
-
-- **Chargeback protection.** If a guest disputes a charge, the passport/ID
-  photo captured at check-in is the primary evidence tying the booking to a
-  specific, verified individual. Deleting it too early removes that evidence
-  before a chargeback window can reasonably close.
-- **Legal requirement in Georgia.** Accommodation providers are required to
-  retain guest identification records for a minimum retention period under
-  Georgian regulations governing hotel/short-term-rental guest registration.
-  (Confirm the exact statutory period with legal counsel if this policy is
-  ever revisited — 30 days is treated here as a floor, not a ceiling.)
+It is kept for card chargebacks: if a payment is disputed, the photo taken at check-in ties the booking to a person.
+(Georgian guest-registration rules may also ask for a minimum period. Confirm that with a lawyer before ever
+shortening this.)
 
 ## What is covered
 
-| Location | Contents | Minimum retention |
-|---|---|---|
-| Firebase Storage: `passport_uploads/` | The uploaded passport/ID photo (JPEG/PNG) | Checkout date + 30 days |
-| Firestore: `checkin_guests/{id}.passportUrl` | The private file's path (never a web link) | Checkout date + 30 days |
-| Firestore: `checkin_guests/{id}.passportScanResult` | AI document-verification result (valid/confidence/reason) tied to the photo | Checkout date + 30 days |
+| Where | What |
+|---|---|
+| Storage `passport_uploads/` | the encrypted photo or PDF |
+| `checkin_guests/{id}.passportUrl` | its private path (never a web link); cleared when the file is deleted, with `passportDeletedAt` |
+| `passport_log` | one line per upload, opening, refusal and deletion; never edited; removed after 1 year |
 
-Deleting the Firestore fields without deleting the Storage object (or vice
-versa) still breaks the chargeback record — treat these as one unit.
+## Who deletes
 
-## Guests who skip upload
+- `passportCleanup`, once a day. **Deletion is switched off** (`DELETE_ENABLED` in
+  `pipeline-functions/controllers/passport.js`): the job only counts, in `passport_cleanup`. It is switched on only
+  after the owner has seen the count.
+- `passportDelete`, on request from the admin page, only once the date has passed.
 
-`checkin_guests/{id}.passportSkipped: true` means no photo was ever
-collected for that guest — there is nothing to retain, and the field itself
-should be kept for the same 30-day floor as a record that upload was
-offered and declined/failed.
-
-## Current enforcement status
-
-As of 2026-09-05, there is **no automated deletion job** for passport data
-in this codebase (no scheduled Cloud Function, cron, or pipeline script
-targets `checkin_guests` or `passport_uploads/` on a schedule) — nothing is
-currently at risk of running for you. The one **manual, admin-triggered**
-bulk-delete found (`window.deleteOldGuests()` in `checkin-admin-backup.html`,
-a file excluded from Hosting deploy but still present in the repo and
-runnable locally against production Firestore) previously purged
-`checkin_guests` docs older than 7 days by `submittedAt` — well inside the
-30-day floor. It has been disabled and left in place only as reference; do
-not re-enable it without rechecking this policy first.
-
-Separately, guest-facing copy in `checkin-guest.html` (and its sandbox
-variants) tells guests their document is "Used once to verify, then
-auto-deleted after check-out." No such auto-deletion exists today, and even
-if it did, it would need to happen no sooner than checkout + 30 days to
-satisfy this policy — so that copy currently promises guests something the
-system does not do, and should not do as literally worded. Flagged here,
-not changed, since it's guest-facing/legal language outside the scope of
-this doc.
-
-## Automatic deletion: planned, NOT switched on (11 Dec 2026)
-
-The guest page now says "Kept for 30 days after check-out". Nothing deletes yet. Do not switch anything on
-until the owner (and their lawyer) say so.
-
-What the job will do, once a day:
-
-1. Take a passport whose booking's check-out (the later of the record's and the reservation's) is more than 30 days ago.
-2. Skip it if it is on hold (`passportHold: true` on the guest record: a dispute, a claim, or a legal matter).
-3. Delete the file, clear `passportUrl`, and write `passportDeletedAt` so the record still shows one was checked.
-4. Treat files that no record points to as due 30 days after upload.
-5. Record every deletion in `passport_views` (action `delete`).
-
-How it is switched on, in this order:
-
-- A setting `globals/config.passportAutoDelete`: `off` (default), `report` (only counts what it would delete), `on`.
-- Run `report` for a week and check the counts.
-- Put holds in place first.
-- Deleted files stay recoverable for 7 days (the bucket's soft delete), then they are gone for good.
-
-Rule for any cleanup code: file and record fields are removed together, never sooner than check-out + 30 days.
+A guest record with `passportHold: true` (a dispute, a claim, a legal matter) keeps its photo whatever the date.
+Deleted files stay recoverable for 7 days (the bucket's soft delete), then they are gone for good.

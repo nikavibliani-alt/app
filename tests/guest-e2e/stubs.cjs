@@ -46,7 +46,7 @@ window.__DBAPI = { set:(p,d,m)=>{ S.docs[p]= m? Object.assign({}, S.docs[p]||{},
 `;
 // Google sign-in: signed in as the owner unless a test sets window.__AUTH_USER (null = nobody).
 exports.AUTH = `
-const owner = { uid: 'owner', email: 'nikavibliani@gmail.com', emailVerified: true };
+const owner = { uid: 'owner', getIdToken: async () => 'owner-token', email: 'nikavibliani@gmail.com', emailVerified: true };
 const who = () => (window.__AUTH_USER === undefined ? owner : window.__AUTH_USER);
 let listeners = [];
 export const getAuth = () => ({ get currentUser() { return who(); } });

@@ -20,6 +20,7 @@ const SEED = () => ({
   'globals/elevator_code': { code: '2468', updatedAt: { seconds: 1760245200, nanoseconds: 0 } },
   'checkin_admin/config': {},
 });
+const PHOTO_KEY = require('crypto').randomBytes(32);
 const SECRET_STRINGS = ['4321', 'MaxelaWifi', 'secretwifi', '482913', 'DEV123', '2468', '5555', '135790', 'Maria', 'ahmed@example.com', '555 111'];
 // a tiny valid JPEG
 const TINY_JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
@@ -40,6 +41,13 @@ async function open(browser, { apiOn, startIso, viewport }) {
       if (body) return r.fulfill({ contentType: 'text/javascript', body });
     }
     blocked.push(u); return r.abort();
+  });
+  // the one viewing address: records what was asked and answers with a picture
+  await page.route('https://europe-west1-sleepy-5c962.cloudfunctions.net/passportView', r => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    calls.push({ name: 'passportView', data: JSON.parse(r.request().postData() || '{}'), auth: r.request().headers().authorization });
+    return r.fulfill({ status: 200, headers: cors, contentType: 'image/jpeg', body: TINY_JPG });
   });
   await page.route('http://test.local/**', r => {
     const p = new URL(r.request().url()).pathname;
@@ -122,15 +130,13 @@ async function open(browser, { apiOn, startIso, viewport }) {
       else if (name === 'passportUpload') {
         out = await passport.runPassportUpload({
           ...dataCtx(docs), verifyProof: t => proof.verify(SECRET, t),
-          saveFile: async (path, buf, type) => page.evaluate(([p, size, t]) => window.__DB.uploads.push({ path: p, size, type: t }), [path, buf.length, type]),
+          today: () => state.clock.today, now: () => Date.now(), photoKey: () => PHOTO_KEY, clean: async (buf, type) => ({ data: buf, type }),
+          saveFile: async (path, buf, meta) => page.evaluate(([p, size, t, sealed]) => window.__DB.uploads.push({ path: p, size, type: t, sealed }), [path, buf.length, meta.origType, meta.sealed]),
           addDocData: async () => 'log',
         }, apiOn ? data : { ...data, proof: data.proof || proof.sign(SECRET, { bases: ['007004961'] }) }, meta);
         // (?api=0 searches in the browser, so no server proof exists there; only these older screen tests use that mode)
-      } else if (name === 'passportLink') {   // only the admin page calls it; the real function checks the Google login
-        out = await passport.runPassportLink({
-          ...dataCtx(docs), fileInfo: async () => ({ contentType: 'image/jpeg' }), addDocData: async () => 'log',
-          linkSecret: SECRET, linkBase: 'https://files.test/passportFile',
-        }, data, { token: { email: 'nikavibliani@gmail.com', email_verified: true } }, meta);
+      } else if (name === 'passportInfo') {   // only the admin page calls it; the real function checks the Google login
+        out = { ok: true, photos: Object.fromEntries(data.paths.map(p => [p, { exists: true, opened: calls.filter(c => c.name === 'passportView' && c.data.path === p).length, lastMs: Date.now(), until: '2027-02-12', due: false }])) };
       }
       else if (name === 'guestRegister') out = await regc.runGuestRegister(regCtx(docs), data);
       else out = { __error: { code: 'not-found', message: 'unknown function ' + name } };
