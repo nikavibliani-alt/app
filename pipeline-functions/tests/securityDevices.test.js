@@ -22,6 +22,7 @@ function world() {
     send: async (sub, text) => { reached.push([sub.endpoint.split('/').pop(), JSON.parse(text).title]); },
   });
   const ctx = {
+    ownerPin: '',
     now: () => Date.parse('2026-10-12T08:00:00Z'),
     entry: (request, page) => ({ page }),
     record: async line => { records.push(line); },

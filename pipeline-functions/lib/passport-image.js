@@ -10,10 +10,27 @@ const MAX_PIXELS = 80e6;
 const MAX_PDF_PAGES = 20;
 const VIEW_EDGE = 2400;
 
-async function toRaster(buf, type) {
-  if (type !== 'image/heic') return buf;
-  const heic = require('heic-convert');
-  return Buffer.from(await heic({ buffer: buf, format: 'JPEG', quality: 0.92 }));
+let loaded = null;
+function sharpLib() {
+  if (!loaded) {
+    loaded = require('sharp');
+    loaded.cache(false);      // keeping past pictures in memory is what ran a long run out of it
+    loaded.concurrency(1);
+  }
+  return loaded;
+}
+
+/**
+ * A sharp image from the stored bytes. HEIC (iPhone) is decoded straight to pixels: going through a JPEG written in
+ * JavaScript took several times the memory.
+ */
+async function picture(buf, type, failOn) {
+  const sharp = sharpLib();
+  if (type !== 'image/heic') return sharp(buf, { limitInputPixels: MAX_PIXELS, failOn });
+  const decode = require('heic-decode');
+  const { width, height, data } = await decode({ buffer: buf });
+  if (width * height > MAX_PIXELS) throw new Error('Picture too large');
+  return sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 }, limitInputPixels: MAX_PIXELS });
 }
 
 /** A PDF rebuilt from its pages only: no document information, XMP data, attachments or scripts. */
@@ -30,8 +47,7 @@ async function cleanPdf(buf) {
 /** What gets stored for an upload: a picture becomes an upright JPEG without any metadata; a PDF is rebuilt. */
 async function cleanUpload(buf, type) {
   if (type === 'application/pdf') return { data: await cleanPdf(buf), type };
-  const sharp = require('sharp');
-  const data = await sharp(await toRaster(buf, type), { limitInputPixels: MAX_PIXELS, failOn: 'error' })
+  const data = await (await picture(buf, type, 'error'))
     .rotate()                                  // turn it upright using the camera's note, before that note is dropped
     .flatten({ background: '#ffffff' })
     .jpeg({ quality: JPEG_QUALITY })           // sharp writes no EXIF, GPS or other metadata unless asked to
@@ -42,10 +58,11 @@ async function cleanUpload(buf, type) {
 const escapeText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 async function watermarkPicture(buf, type, label) {
-  const sharp = require('sharp');
+  const sharp = sharpLib();
   const font = path.join(path.dirname(require.resolve('dejavu-fonts-ttf/package.json')), 'ttf', 'DejaVuSans.ttf');
   const clear = { r: 0, g: 0, b: 0, alpha: 0 };
-  const base = await sharp(await toRaster(buf, type), { limitInputPixels: MAX_PIXELS, failOn: 'error' })
+  // showing a stored photo must not fail over a camera's small file faults (uploads stay strict)
+  const base = await (await picture(buf, type, 'none'))
     .rotate().flatten({ background: '#ffffff' })
     .resize({ width: VIEW_EDGE, height: VIEW_EDGE, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 95 }).toBuffer({ resolveWithObject: true });

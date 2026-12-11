@@ -92,7 +92,7 @@ async function runPassportUpload(ctx, params, meta = {}) {
   }
   const path = `passport_uploads/${crypto.randomUUID()}/${crypto.randomUUID()}`;
   await ctx.saveFile(path, seals.seal(key, clean.data, base, KIND), {
-    sealed: seals.SEALED, keyName: seals.keyName(key), bookingId: base, kind: KIND, origType: clean.type,
+    sealed: seals.SEALED, keyName: seals.keyName(key), bookingId: base, kind: KIND, origType: clean.type, uploadedAt: new Date(ctx.now()).toISOString(),
   });
   await ctx.addDocData(LOG, { action: 'upload', ms: ctx.now(), booking: base, photo: photoId(path), path, ip: meta.ip || '' });
   return { ok: true, path };
@@ -160,7 +160,7 @@ async function runPassportView(ctx, req) {
   const who = await whoIs(ctx, req.token);
   const path = passportPath(req.path);
   const base = logEntry(ctx, who, req, path);
-  if (!owner.isPassportOwner(who)) {
+  if (!owner.isPassportOwner(who, ctx.ownerPin)) {
     if (isProbe(ctx.photoKey(), req.probe, base.ms)) return { status: 401 };
     await refused(ctx, base, !req.token ? 'no sign-in' : !who ? 'sign-in not valid' : 'not the owner account');
     return { status: who ? 403 : 401 };
@@ -201,7 +201,7 @@ async function untilFor(ctx, info, linked, cache = new Map()) {
   const bases = new Set([meta.bookingId, ...linked.map(g => M.reservationBaseNum(g.matchedReservationId || ''))].filter(Boolean));
   const checkouts = linked.map(g => g.checkoutDate || '');
   for (const base of bases) checkouts.push(...await bookingCheckouts(ctx, base, cache));
-  return keep.keepUntil({ checkouts, uploaded: meta.cloudinaryUploaded || info.timeCreated });
+  return keep.keepUntil({ checkouts, uploaded: meta.cloudinaryUploaded || meta.uploadedAt || info.timeCreated });
 }
 
 // A hold (a dispute, a claim, a legal matter) keeps a photo whatever its date: a booking record marked passportHold
@@ -211,7 +211,7 @@ const onHold = (info, linked, bookings) => (info.metadata || {}).hold === 'true'
 
 async function requireOwner(ctx, auth, meta) {
   const who = auth && auth.token;
-  if (owner.isPassportOwner(who)) return who;
+  if (owner.isPassportOwner(who, ctx.ownerPin)) return who;
   await refused(ctx, logEntry(ctx, who, meta, ''), who ? 'not the owner account' : 'no sign-in');
   throw Object.assign(new Error('Only the owner can do this'), { code: 'permission-denied' });
 }
@@ -409,7 +409,7 @@ function registerCloudFunctions() {
   const { onSchedule } = require('firebase-functions/v2/scheduler');
   const vault = vaultOptions();
 
-  const passportUpload = onCall({ ...vault.options, timeoutSeconds: 60, memory: '1GiB', concurrency: 4 }, async request => {
+  const passportUpload = onCall({ ...vault.options, timeoutSeconds: 60, memory: '2GiB', concurrency: 2 }, async request => {
     try {
       return await runPassportUpload(vault.ctx(), request.data || {}, { ip: api.clientIp(request) });
     } catch (err) {
@@ -418,7 +418,7 @@ function registerCloudFunctions() {
     }
   });
 
-  const passportView = onRequest({ ...vault.options, invoker: 'public', cors: ADMIN_ORIGINS, timeoutSeconds: 60, memory: '1GiB', concurrency: 4 }, async (req, res) => {
+  const passportView = onRequest({ ...vault.options, invoker: 'public', cors: ADMIN_ORIGINS, timeoutSeconds: 60, memory: '2GiB', concurrency: 2 }, async (req, res) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' });
     if (req.method !== 'POST') { res.status(405).send(''); return; }
     const auth = String(req.get('authorization') || '');

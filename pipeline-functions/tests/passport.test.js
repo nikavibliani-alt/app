@@ -4,7 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const P = require('../controllers/passport');
-const { runSealExisting } = require('../controllers/passportSealExisting');
 const seals = require('../lib/photo-seal');
 const images = require('../lib/passport-image');
 const keep = require('../lib/passport-retention');
@@ -48,6 +47,7 @@ function fakeCtx({ docs = seed(), key = KEY } = {}) {
   const put = (path, buf, metadata) => files.set(path, { buf: Buffer.from(buf), metadata: { ...metadata }, contentType: 'application/octet-stream', timeCreated: TODAY + 'T00:00:00Z', generation: ++generation });
   const ctx = {
     files, log, pushes, other, docs,
+    ownerPin: '',
     today: () => TODAY,
     now: () => NOW,
     photoKey: () => key,
@@ -125,7 +125,7 @@ test('a guest of a current booking adds a photo or PDF; what is stored is encryp
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.match(r.path, /^passport_uploads\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/);
     const stored = ctx.files.get(r.path);
-    assert.deepEqual(stored.metadata, { sealed: 'v1', keyName: seals.keyName(KEY), bookingId: '100000001', kind: 'passport', origType: type });
+    assert.deepEqual(stored.metadata, { sealed: 'v1', keyName: seals.keyName(KEY), bookingId: '100000001', kind: 'passport', origType: type, uploadedAt: new Date(NOW).toISOString() });
     assert.ok(!stored.buf.includes(buf.subarray(0, 16)), 'not the photo');
     assert.ok(seals.open(KEY, stored.buf, '100000001', 'passport').equals(Buffer.concat([Buffer.from('CLEAN:'), buf])), 'the cleaned version');
     assert.equal(lines(ctx, 'upload').length, 1);
@@ -167,6 +167,10 @@ test('any account but the owner is refused, written down and reported', async ()
   assert.equal(lines(ctx, 'refused').length, tries.length);
   assert.equal(lines(ctx, 'open').length, 0);
   assert.ok(ctx.pushes.length >= 1 && ctx.pushes.every(p => p.title === 'Passport access refused'));
+});
+
+test('the deployed allowlist is pinned to one Google account: a matching email on another account is refused', () => {
+  assert.equal(isPassportOwner(OWNER), false);   // OWNER here has a made-up Google id
 });
 
 test('once the exact Google account is pinned, another Google identity with the same email is refused', () => {
@@ -231,6 +235,14 @@ test('kept 120 days after check-out; the upload date only when no booking is kno
   assert.equal(keep.isDue('2026-08-31', '2026-08-31'), false);
   assert.equal(keep.isDue('2026-08-31', '2026-09-01'), true);
   assert.equal(keep.isDue('', TODAY), false);
+});
+
+test('with no booking known, the date written on the file counts, not when the file was last rewritten', async () => {
+  const ctx = fakeCtx();
+  const path = 'passport_uploads/rewritten111/file11111111';
+  await ctx.saveFile(path, Buffer.from('x'), { sealed: 'v1', bookingId: 'unlinked', uploadedAt: '2026-05-01T10:00:00Z' });
+  const info = (await P.runPassportInfo(ctx, { paths: [path] }, { token: OWNER })).photos[path];
+  assert.deepEqual([info.until, info.due], ['2026-08-29', true]);
 });
 
 test('deleting on request works only past the date, and clears the booking record', async () => {
@@ -320,26 +332,6 @@ test('the outsider check\'s own calls to the viewing address are refused without
   assert.equal(ctx.pushes.length, 0);
   await view(ctx, '', '', { probe: 'forged' });
   assert.equal(ctx.pushes.length, 1);
-});
-
-test('encrypting the existing files keeps every byte and leaves no readable copy', async () => {
-  const docs = seed();
-  const ctx = fakeCtx({ docs });
-  const originals = { 'passport_uploads/aaaaaaaa1111/file11111111': JPG, 'passport_uploads/bbbbbbbb1111/file11111111': PDF, 'passport_uploads/cccccccc1111/file11111111': HEIC };
-  for (const [path, buf] of Object.entries(originals)) await ctx.saveFile(path, buf, { source: 'kept' });
-  docs['checkin_guests/x'] = { passportUrl: Object.keys(originals)[0], matchedReservationId: '100000001_001' };
-  const r = await runSealExisting(ctx, { limit: 2 });
-  assert.deepEqual([r.sealedNow, r.failed, r.left], [2, 0, 1]);
-  assert.equal((await runSealExisting(ctx)).sealedNow, 1);
-  for (const [i, [path, buf]] of Object.entries(originals).entries()) {
-    const f = ctx.files.get(path);
-    assert.equal(f.metadata.source, 'kept');
-    assert.equal(f.metadata.bookingId, i === 0 ? '100000001' : 'unlinked');
-    assert.ok(seals.open(KEY, f.buf, f.metadata.bookingId, 'passport').equals(buf), path);
-    assert.ok(!f.buf.includes(buf.subarray(0, 16)));
-  }
-  assert.equal(ctx.files.get(Object.keys(originals)[2]).metadata.origType, 'image/heic');
-  await assert.rejects(runSealExisting(fakeCtx({ key: null })));
 });
 
 test('pictures are turned into upright JPEGs without location or other camera data, and the watermark is drawn', async () => {

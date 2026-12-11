@@ -13,7 +13,7 @@ const { browserName } = require('./adminSignIns');
 const day = ms => (ms ? new Date(ms + 4 * 3600 * 1000).toISOString().slice(0, 10) : 'unknown date');
 
 async function requireOwner(ctx, request) {
-  if (isPassportOwner(request.auth && request.auth.token)) return;
+  if (isPassportOwner(request.auth && request.auth.token, ctx.ownerPin)) return;
   await ctx.record({ ...ctx.entry(request, 'security alerts', { now: ctx.now() }), result: 'refused' });
   throw Object.assign(new Error('Only the owner can do this'), { code: 'permission-denied' });
 }
