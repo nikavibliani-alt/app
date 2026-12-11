@@ -64,20 +64,22 @@ exports.blockOnCancelledBooking = registerCancelledBooking();
 const { registerCloudFunction: registerStayLinks } = require('./controllers/stayLinks');
 exports.stayLinkOnReservation = registerStayLinks();   // back-to-back stays: stay_links + push to the owner
 
-const { registerCloudFunction: registerInboxEmailIngest } = require('./controllers/inboxEmailIngest');
-exports.inboxEmailIngest = registerInboxEmailIngest();
+// Booking.com inbox bridge switched off (11 Dec 2026): the owner does not use the Booking.com inbox.
+// inboxEmailIngest (emails in), inboxOutbox (queued replies out), inboxSendReply and inboxAiRun (talk to the Gmail
+// script) and inboxScriptWatch (watches it) all held the shared inbox key. They are not registered below, so
+// deploying this codebase does not bring them back, and no inbox secret is declared (a declared secret that is
+// disabled makes every deploy fail). Existing inbox data is untouched.
+// To bring the bridge back: git tag inbox-bridge-off-before has the code, create a NEW INBOX_INGEST_KEY, redeploy.
 const { registerCloudFunction: registerInboxSort } = require('./controllers/inboxSort');
 exports.inboxSort = registerInboxSort();
 const { registerCloudFunctions: registerInboxReply } = require('./controllers/inboxReply');
-Object.assign(exports, registerInboxReply());   // inboxSendReply, inboxCheckinLink, inboxOutbox
+Object.assign(exports, registerInboxReply());   // inboxCheckinLink
 const { registerCloudFunctions: registerInboxDraft } = require('./controllers/inboxDraft');
-Object.assign(exports, registerInboxDraft());   // inboxAiOnMessage, inboxAiRun, inboxDraftDiscard
+Object.assign(exports, registerInboxDraft());   // inboxAiOnMessage, inboxDraftDiscard
 const { registerCloudFunctions: registerInboxStats } = require('./controllers/inboxStats');
 Object.assign(exports, registerInboxStats());   // inboxStatsOnWrite
 const { registerCloudFunctions: registerInboxPush } = require('./controllers/inboxPush');
 Object.assign(exports, registerInboxPush());   // inboxPushOnMessage, inboxPushOnConversation, inboxAlerts
-const { registerCloudFunctions: registerInboxScriptWatch } = require('./controllers/inboxScriptWatch');
-Object.assign(exports, registerInboxScriptWatch());   // inboxScriptWatch
 const { registerCloudFunctions: registerInboxCheckin } = require('./controllers/inboxCheckin');
 Object.assign(exports, registerInboxCheckin());   // inboxCheckinTrigger
 const { registerCloudFunctions: registerInboxReview } = require('./controllers/inboxReview');
@@ -86,10 +88,3 @@ const { registerCloudFunctions: registerInboxAiAdmin } = require('./controllers/
 Object.assign(exports, registerInboxAiAdmin());   // inboxAiAction, inboxAiKnowledge
 const { registerCloudFunctions: registerInboxBooking } = require('./controllers/inboxBooking');
 Object.assign(exports, registerInboxBooking());   // inboxBookingPanel, inboxRequestCreate
-
-// Booking.com inbox bridge switched off (11 Dec 2026): the owner does not use the Booking.com inbox.
-// These functions took emails in (inboxEmailIngest), handed queued replies out (inboxOutbox), talked to the
-// Gmail script (inboxSendReply, inboxAiRun) or watched it (inboxScriptWatch); all of them held the shared inbox
-// key. They are no longer exported, so deploying this codebase removes them. Existing inbox data is untouched.
-// To bring the bridge back: delete this loop, create a new INBOX_INGEST_KEY (and INBOX_SCRIPT_URL), redeploy.
-for (const name of ['inboxEmailIngest', 'inboxOutbox', 'inboxSendReply', 'inboxAiRun', 'inboxScriptWatch']) delete exports[name];

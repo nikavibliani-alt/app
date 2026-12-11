@@ -21,6 +21,14 @@ test('no exported function is bound to the inbox key or the Gmail script address
   }
 });
 
+test('the codebase declares no inbox secret at all, so a deploy works while the keys are disabled', () => {
+  // The Firebase deploy tool checks every declared secret, bound or not. A disabled key that is still
+  // declared makes every deploy of this codebase fail ("latest version ... is in illegal state DISABLED").
+  const { declaredParams } = require('firebase-functions/params');
+  const inbox = declaredParams.map(p => p.name).filter(n => /^INBOX_/.test(n));
+  assert.deepStrictEqual(inbox, [], `still declared: ${inbox.join(', ')}`);
+});
+
 test('the rest of the inbox screen still has its functions (old mail stays readable)', () => {
   for (const name of ['inboxCheckinLink', 'inboxReviewHandled', 'inboxBookingPanel', 'inboxAiAction', 'inboxSort', 'inboxStatsOnWrite']) {
     assert.ok(exported.includes(name), `${name} should still be exported`);

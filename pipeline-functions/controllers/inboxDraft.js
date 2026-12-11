@@ -350,13 +350,8 @@ async function discardDraft(auth, data, deps) {
 
 function registerCloudFunctions() {
   const { onDocumentCreated } = require('firebase-functions/v2/firestore');
-  const { onSchedule } = require('firebase-functions/v2/scheduler');
   const { onCall, HttpsError } = require('firebase-functions/v2/https');
-  const { defineSecret } = require('firebase-functions/params');
   const { getFirestore, Timestamp } = require('firebase-admin/firestore');
-  const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
-  const INBOX_INGEST_KEY = defineSecret('INBOX_INGEST_KEY');
-  const INBOX_SCRIPT_URL = defineSecret('INBOX_SCRIPT_URL');
   const region = 'europe-west1';
   const baseDeps = () => ({ db: getFirestore(), nowMs: () => Date.now(), ts: m => Timestamp.fromMillis(m) });
 
@@ -373,19 +368,10 @@ function registerCloudFunctions() {
     }
   );
 
-  const inboxAiRun = onSchedule(
-    { schedule: 'every 1 minutes', region, secrets: [ANTHROPIC_API_KEY, INBOX_INGEST_KEY, INBOX_SCRIPT_URL], timeoutSeconds: 300, memory: '512MiB', maxInstances: 1 },
-    async () => {
-      // poke: after an automatic send, ask the Gmail script web app to send it now (best effort; its next run sends it anyway)
-      const { pokeWebApp } = require('./inboxReply');
-      const runDeps = { ...baseDeps(), apiKey: ANTHROPIC_API_KEY.value(), poke: () => pokeWebApp(INBOX_SCRIPT_URL.value().trim(), INBOX_INGEST_KEY.value()) };
-      await runDue(runDeps);
-      try { await require('./inboxCheckin').runDueCheckin({ ...runDeps, callClaude: claude.callClaudeWithRetry }); }   // check-in time requests
-      catch (e) { console.warn('inboxAiRun: check-in step failed', e && e.message); }
-      try { await require('./inboxStats').refreshInboxStats({ db: getFirestore(), now: () => Timestamp.now() }); }   // heals the admin count
-      catch (e) { console.warn('inboxAiRun: stats refresh failed', e && e.message); }
-    }
-  );
+  // Booking.com bridge switched off (11 Dec 2026): inboxAiRun (every minute; it poked the Gmail script with the
+  // inbox key) is no longer registered, and the key secrets are not declared here (a declared secret that is
+  // disabled makes every deploy of this codebase fail). runDue above stays for reference and tests.
+  // To restore: git tag inbox-bridge-off-before.
 
   const inboxDraftDiscard = onCall({ region, timeoutSeconds: 30, maxInstances: 5, memory: '256MiB' }, async request => {
     try {
@@ -398,7 +384,7 @@ function registerCloudFunctions() {
     }
   });
 
-  return { inboxAiOnMessage, inboxAiRun, inboxDraftDiscard };
+  return { inboxAiOnMessage, inboxDraftDiscard };
 }
 
 module.exports = {
