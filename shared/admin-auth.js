@@ -3,6 +3,7 @@
  * (pipeline-functions/lib/adminAccess.js, firestore.rules); this screen is only the front door.
  * The page calls this before it reads anything, and continues once an admin is signed in.
  */
+import { reportSignIn } from "./sign-in-report.js";
 export const ADMIN_EMAILS = ["nikavibliani@gmail.com"];
 
 const FRIENDLY = {
@@ -38,10 +39,11 @@ export function requireAdmin(sdk) {
   return new Promise(resolve => {
     onAuthStateChanged(auth, user => {
       if (user && user.emailVerified && ADMIN_EMAILS.includes(String(user.email || "").toLowerCase())) {
+        reportSignIn(user, "admin");
         resolve(user);
         return;
       }
-      if (user) { say("That Google account (" + (user.email || "unknown") + ") has no admin access."); signOut(auth).catch(() => {}); }
+      if (user) { say("That Google account (" + (user.email || "unknown") + ") has no admin access."); reportSignIn(user, "admin").finally(() => signOut(auth).catch(() => {})); }
       if (note) note.style.display = "none";
       if (btn) { btn.style.display = ""; btn.disabled = false; }
     });

@@ -15,6 +15,7 @@
  * conversation per hour, a daily total cap, one log line per AI call (no guest text).
  */
 
+const { noteRefused } = require('../lib/signins');
 const { isBookingNumber } = require('../lib/inboxReply');
 const { isInboxUser } = require('../lib/inboxAccess');
 const { resolveAiMode, AI_SENDER, autoSendBlockReason } = require('../lib/inboxAiMode');
@@ -390,6 +391,7 @@ function registerCloudFunctions() {
     try {
       return await discardDraft(request.auth, request.data, baseDeps());
     } catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inboxDraftDiscard failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');

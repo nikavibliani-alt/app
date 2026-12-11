@@ -21,6 +21,7 @@
  * Statuses: waiting -> sending -> sent | failed | unknown.
  */
 
+const { noteRefused } = require('../lib/signins');
 const crypto = require('crypto');
 const {
   cleanReplyText, isBookingNumber, isClientId, isGuestAddress,
@@ -354,6 +355,7 @@ function registerCloudFunctions() {
     try {
       return await fn(request.auth, request.data, deps());
     } catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inbox callable failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');

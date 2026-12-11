@@ -6,6 +6,7 @@
  * the signed-in Google account is the owner's verified address. Firestore rules enforce the same
  * thing on the server; this screen is only the friendly front door.
  */
+import { reportSignIn } from "./sign-in-report.js";
 export const OWNER_EMAIL = "nikavibliani@gmail.com";
 
 const CSS = `
@@ -74,12 +75,12 @@ export function requireOwner(sdk, { onReady, ownerEmail = OWNER_EMAIL } = {}) {
   onAuthStateChanged(auth, user => {
     if (user && user.emailVerified && user.email === ownerEmail) {
       overlay.style.display = "none";
-      if (!started) { started = true; onReady(user); }
+      if (!started) { started = true; reportSignIn(user, "pricing"); onReady(user); }
       return;
     }
     if (user) {
       say("That Google account (" + (user.email || "unknown") + ") is not allowed here. Use " + ownerEmail + ".");
-      signOut(auth).catch(() => {});
+      reportSignIn(user, "pricing").finally(() => signOut(auth).catch(() => {}));
     }
     overlay.style.display = "flex";
     btn.disabled = false;

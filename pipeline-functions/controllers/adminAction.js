@@ -9,6 +9,7 @@
  * .
  */
 
+const { noteRefused } = require('../lib/signins');
 const { isAdmin } = require('../lib/adminAccess');
 const { runRoomAssignment, buildLiveCtx: buildRoomCtx } = require('./roomAssignment');
 const { runGuestUnlock, buildLiveCtx: buildGuestUnlockCtx } = require('./guestUnlock');
@@ -235,6 +236,7 @@ function registerCloudFunction() {
 
   return onCall({ region: 'europe-west1' }, async (request) => {
     if (!isAdmin(request.auth)) {
+      await noteRefused(request, 'admin action');
       throw new HttpsError('permission-denied', 'Sign in with the admin Google account');
     }
     const { actionType, payload, actor } = request.data || {};

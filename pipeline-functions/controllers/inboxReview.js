@@ -4,6 +4,7 @@
  * rules), so marking one handled goes through this callable (inbox users only, lib/inboxAccess.js).
  */
 
+const { noteRefused } = require('../lib/signins');
 const { inboxUser } = require('../lib/inboxAccess');
 
 class Fail extends Error { constructor(code, message) { super(message); this.code = code; } }
@@ -31,6 +32,7 @@ function registerCloudFunctions() {
     try {
       return await markHandled(request.auth, request.data, { db: getFirestore(), now: () => Timestamp.now() });
     } catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inboxReviewHandled failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');

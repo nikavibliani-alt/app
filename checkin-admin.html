@@ -306,6 +306,7 @@ html.standalone-hk.hk-authed #hk-pin-screen{display:none!important;}
 .passport-note{font-size:12px;color:var(--muted);margin:-4px 0 14px;line-height:1.45;}
 .passport-note p{margin-bottom:4px;}
 .passport-note .btn{margin-top:6px;}
+.signin p{font-size:13px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere;}
 .passport-view{display:none;margin-bottom:14px;}
 .passport-view.show{display:block;}
 .passport-view img{width:100%;border-radius:var(--r);border:1px solid var(--line);max-height:320px;object-fit:contain;background:#111;}
@@ -943,6 +944,10 @@ html.inbox-typing #main-nav{display:none}
     <div id="wasettings-root"></div>
   </div>
 
+  <div class="pane" id="pane-signins">
+    <div id="signins-list"></div>
+  </div>
+
   <div class="pane" id="pane-failures">
     <div id="failures-toolbar" class="failures-toolbar" hidden></div>
     <div id="failures-list"></div>
@@ -1060,16 +1065,11 @@ html.inbox-typing #main-nav{display:none}
   </div>
 </div>
 
-<div id="history-photo-lightbox" onclick="window.closeHistoryPhoto()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:250;align-items:center;justify-content:center;padding:24px;">
-  <img id="history-photo-lightbox-img" style="max-width:100%;max-height:100%;border-radius:8px;" onclick="event.stopPropagation()">
-</div>
-
 <script src="shared/elevator-sync.js"></script>
 <script type="module">
 /* ADMIN — production (promoted from checkin-admin-sandbox.html) — see GUEST_CHECKIN_REDESIGN.md §22
  * Tabs: stay | hk | requests | elevator | more (+ sub: apts, guestsettings, failures, navsettings)
  * Overlays (full-screen, z-index stack): #detail → #apt-editor → #req-detail → #gp-editor
- *   → #history-photo-lightbox
  * Nav: switchTab() + localStorage tab; goBack() / header ← for More sub-pages & overlays
  * Data: one onSnapshot per collection → render*() for active tab only
  */
@@ -1478,7 +1478,7 @@ const HK_DAMAGE_ENABLED=false;
 const INBOX_OPEN_DEFAULT='page';
 function inboxMode(){try{const v=localStorage.getItem('maxela_inbox_open');if(v==='tab'||v==='page')return v;}catch(e){}return INBOX_OPEN_DEFAULT;}
 const INBOX_IN_TAB=inboxMode()==='tab';
-const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','failures','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
+const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','failures','signins','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
 
 const _NAV_KEY='maxela_admin_nav_v5';
 const NAV_MIN=2;
@@ -1499,6 +1499,7 @@ const DESTINATIONS=[
   {id:'pricing',label:'Pricing engine',tabLabel:'Pricing',icon:'trending-up',href:'/pricing-v2',section:'ops'},
   {id:'inbox',label:'Guest inbox',tabLabel:'Inbox',icon:'inbox',...(INBOX_IN_TAB?{tab:'inbox'}:{href:'/inbox'}),section:'ops',badge:'inbox',hint:'Booking.com messages'},
   {id:'inboxsettings',label:'Booking.com inbox',tabLabel:'Inbox setup',icon:'sliders-horizontal',section:'ops',hint:'Settings and AI tools',moreClick:"openInbox(null,'settings')"},
+  {id:'signins',label:'Admin sign-ins',tabLabel:'Sign-ins',icon:'lock',tab:'signins',section:'ops',hint:'Devices and refused tries'},
   {id:'failures',label:'Failed searches',tabLabel:'Failed',icon:'search',tab:'failures',section:'ops',badge:'failures',moreId:'more-failures-btn'},
   {id:'wasettings',label:'WhatsApp & bot settings',tabLabel:'WhatsApp',icon:'message-circle',tab:'wasettings',section:'guest',hint:'Modes · templates'},
   {id:'hksettings',label:'HK settings',tabLabel:'HK setup',icon:'sliders-horizontal',tab:'hksettings',section:'hksetup'},
@@ -3622,6 +3623,23 @@ const _passportInfoFn=httpsCallable(fns,'passportInfo'),_passportDeleteFn=httpsC
 const passports=createPassportViewer({token:()=>auth.currentUser.getIdToken(),info:async d=>(await _passportInfoFn(d)).data,remove:async d=>(await _passportDeleteFn(d)).data});
 let _openPhoto=null;
 const dropPhoto=()=>{if(_openPhoto){_openPhoto.close();_openPhoto=null;}};
+// Recent sign-ins to the admin, the inbox and the pricing pages, with refused attempts. Read only: it comes from the server.
+const _signInsFn=httpsCallable(fns,'adminSignIns');
+async function renderSignIns(){
+  const list=document.getElementById('signins-list');
+  list.innerHTML='<div class="empty">Loading</div>';
+  try{
+    const {data}=await _signInsFn({});
+    const countries=new Intl.DisplayNames(['en'],{type:'region'});
+    list.innerHTML=data.signIns.length?data.signIns.map(s=>{
+      const when=new Date(s.ms).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tbilisi'});
+      const mark=s.ok?(s.newDevice?'<span class="pill pill-pending">New device</span>':''):'<span class="pill" style="border:1px solid var(--red);color:var(--red)">Refused</span>';
+      return`<div class="card signin"><div class="card__top"><b>${esc(s.device)}</b>${mark}</div>
+        <p>${esc(when)}</p><p>${esc(s.email||'Not signed in')} · ${esc(s.page)}</p>
+        <p>${esc(s.ip||'IP unknown')} · ${esc(s.country?countries.of(s.country):'country unknown')}${s.deviceTag?' · device '+esc(s.deviceTag):''}</p></div>`;
+    }).join(''):'<div class="empty">No sign-ins recorded yet.</div>';
+  }catch(e){console.warn('[signins]',e);list.innerHTML='<div class="empty">Could not load the sign-ins.</div>';}
+}
 const _dmgStorageApi={ref:stRef,uploadBytesResumable,getDownloadURL,getMetadata};
 window.dmgAddPhotos=function(){document.getElementById('dmg-file').click();};
 document.getElementById('dmg-file')?.addEventListener('change',async ev=>{
@@ -4728,7 +4746,7 @@ function historyCardHtml(r){
     const wa=normalizeWaPhone(r.contact||'');
     const waMsg=encodeURIComponent(`Hi ${r.name}, hope you enjoyed your stay at Maxela! We'd love to welcome you back.`);
     const ppHtml=r.passportUrl
-      ?`<button type="button" class="btn" style="padding:4px 10px;height:auto;font-size:12px;" onclick="window.openHistoryPassport('${esc(r.passportUrl)}')">${featherIcon('paperclip',14,2)} View passport</button>`
+      ?(r.guestId?`<button type="button" class="btn" style="padding:4px 10px;height:auto;font-size:12px;color:var(--ink)" onclick="window.openDetail('${esc(r.guestId)}')">${featherIcon('lock',14,2)} Passport on file: open guest</button>`:'<span style="color:var(--muted);font-size:12px;">Passport on file</span>')
       :r.passportSkipped
         ?(String(r.source||'').toLowerCase()==='airbnb'?`<span style="color:var(--muted);font-size:12px;">Not required (Airbnb)</span>`:`<span class="pill pill-pending">SKIPPED</span>`)
         :`<span style="color:var(--muted);font-size:12px;">— No passport</span>`;
@@ -4765,23 +4783,6 @@ function renderHistoryUI(){
 }
 window.renderHistoryUI = renderHistoryUI;
 window.setHistoryFilter=function(f){_historyFilter=f;renderHistoryUI();};
-window.openHistoryPassport=async function(url){
-  const ov=document.getElementById('history-photo-lightbox');
-  const img=document.getElementById('history-photo-lightbox-img');
-  if(!ov||!img)return;
-  img.removeAttribute('src');
-  ov.style.display='flex';
-  try{
-    const file=await passports.open(url);
-    if(file.pdf){file.close();ov.style.display='none';toast('This passport is a PDF: open it from the guest card');}
-    else{dropPhoto();_openPhoto=file;img.src=file.url;}
-  }catch(e){console.warn('[passport]',e);ov.style.display='none';toast(e.message||'Could not open the passport photo');}
-};
-window.closeHistoryPhoto=function(){
-  document.getElementById('history-photo-lightbox').style.display='none';
-  document.getElementById('history-photo-lightbox-img').removeAttribute('src');
-  dropPhoto();
-};
 
 /* ---------- Inbox inside the admin: /inbox?embed=1 in a frame, created on the first visit and kept loaded ---------- */
 let _inboxFrame=null,_inboxReady=false,_inboxQueue=null,_inboxTyping=false;
@@ -4864,12 +4865,13 @@ const TAB_META={
   history:{title:'History',sub:'Past guests · last 3 months'},
   guestsettings:{title:'Guest page',sub:'Tiles, services, waiting tabs & location'},
   wasettings:{title:'WhatsApp & bot',sub:'AI assistant · modes · templates'},
+  signins:{title:'Admin sign-ins',sub:'Devices, places and refused tries'},
   failures:{title:'Failed searches',sub:'Guests who could not find booking'},
   navsettings:{title:'Tab bar',sub:'Add tabs · reorder · landing page'},
   more:{title:'More',sub:'All admin tools'},
 };
-const MORE_TABS=new Set(['more','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
-const MORE_SUB_PAGES=new Set(['apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_TABS=new Set(['more','signins','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_SUB_PAGES=new Set(['signins','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
 
 function updateHeaderBack(){
   const btn=document.getElementById('header-back');
@@ -4931,6 +4933,7 @@ window.switchTab=function(tab){
   if(tab==='wasettings')loadAndRenderWaSettings();
   if(tab==='more')ensureBotSettingsLoaded();
   if(tab==='failures')renderFailures();
+  if(tab==='signins')renderSignIns();
   if(tab==='navsettings')renderNavSettings();
   closeDetail();closeReqDetail();closeGpEditor();
   if(tab!=='apts'){closeAptEditor();closeAptType(true);}
@@ -5440,7 +5443,6 @@ window.rejectPassport=async function(guestId){
 window.openGenDocModal=function(guestId,type){
   const g=guestData.find(x=>x.id===guestId);
   if(!g){toast('Guest not found');return;}
-  const hasPassport=!!g.passportUrl;
   document.getElementById('gendoc-modal-overlay')?.remove();
   const overlay=document.createElement('div');
   overlay.id='gendoc-modal-overlay';
@@ -5454,7 +5456,6 @@ window.openGenDocModal=function(guestId,type){
       <input id="gendoc-signame" type="text" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin-bottom:12px;font-size:13px;box-sizing:border-box;">
       <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Signatory title *</label>
       <input id="gendoc-sigtitle" type="text" placeholder="Property Manager" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin-bottom:12px;font-size:13px;box-sizing:border-box;">
-      ${hasPassport?`<label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin-bottom:16px;cursor:pointer;"><input id="gendoc-passport" type="checkbox" style="width:16px;height:16px;">Include passport photo</label>`:''}
       <div style="display:flex;gap:8px;margin-top:4px;">
         <button class="btn" style="flex:1" onclick="document.getElementById('gendoc-modal-overlay').remove()">Cancel</button>
         <button class="btn btn-primary" style="flex:1" onclick="window.generateGuestDoc('${guestId}','${type}')">Generate</button>
@@ -5474,7 +5475,6 @@ window.generateGuestDoc=async function(guestId,type){
   const propertyName=(document.getElementById('gendoc-property')?.value||'').trim();
   const sigName=(document.getElementById('gendoc-signame')?.value||'').trim();
   const sigTitle=(document.getElementById('gendoc-sigtitle')?.value||'').trim();
-  const includePassport=!!document.getElementById('gendoc-passport')?.checked;
   if(!propertyName||!sigName||!sigTitle){toast('Please fill in property name, signatory name, and signatory title');return;}
 
   let res=reservationForGuest(g);
@@ -5546,18 +5546,8 @@ window.generateGuestDoc=async function(guestId,type){
       <div class="doc-status-item">Checkout confirmed by guest: <b>${checkoutConfirmed?'YES':'NO'}</b></div>
     </div>`;
 
-  // the window opens inside the click (so pop-up blockers allow it); the private photo is fetched after
+
   const docWindow=window.open('about:blank','_blank');
-  let passportImage='';
-  if(includePassport&&g.passportUrl){
-    try{   // an opening like any other: recorded, reported and watermarked
-      const file=await passports.open(g.passportUrl,g.id);
-      if(file.pdf){file.close();toast('The passport is a PDF: add it to this document by hand');}else passportImage=file.url;
-    }catch(e){console.warn('[passport]',e);toast(e.message||'The passport photo could not be added');}
-  }
-  const passportSection=passportImage?`
-  <div class="doc-section-title">Identity Verification</div>
-  <img src="${esc(passportImage)}" alt="Passport photo on file" class="doc-passport-img">`:'';
 
   const now=new Date();
   const docId=`DOC-${now.getFullYear()}-${Array.from({length:6},()=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random()*36)]).join('')}`;
@@ -5590,7 +5580,6 @@ window.generateGuestDoc=async function(guestId,type){
   .doc-status-item{font-size:13px;}
   .doc-statement{font-size:13px;line-height:1.7;margin-bottom:32px;}
   .doc-muted{color:#555;font-size:13px;}
-  .doc-passport-img{max-width:320px;width:100%;border:1px solid #000;display:block;margin-top:8px;}
   .doc-footer{border-top:2px solid #000;padding-top:20px;margin-top:32px;font-size:11px;}
   .doc-sig-block{margin-bottom:24px;}
   .doc-sig-name{font-size:14px;font-weight:700;}
@@ -5613,7 +5602,6 @@ window.generateGuestDoc=async function(guestId,type){
   ${warningBox}
   <div class="doc-section-title">Guest &amp; Reservation Details</div>
   <div class="doc-grid">${infoRows}</div>
-  ${passportSection}
   <div class="doc-section-title">Timeline</div>
   ${timelineHtml}
   <div class="doc-section-title">Confirmation Status</div>

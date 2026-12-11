@@ -14,6 +14,7 @@
  * (see lib/inboxAi.js, used by controllers/inboxDraft.js). WhatsApp is not touched: this is the Booking.com AI only.
  */
 
+const { noteRefused } = require('../lib/signins');
 const { inboxUser } = require('../lib/inboxAccess');
 const { isBookingNumber } = require('../lib/inboxReply');
 const AI = require('../lib/inboxAi');
@@ -200,6 +201,7 @@ function registerCloudFunctions() {
   const wrap = fn => async request => {
     try { return await fn(request.auth, request.data); }
     catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inboxAi callable failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');

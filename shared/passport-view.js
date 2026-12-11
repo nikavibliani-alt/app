@@ -1,6 +1,8 @@
 // Passport photos are encrypted files that only the server can read. The admin asks for one with the owner's
 // sign-in; the server writes down the opening and sends a watermarked copy. Nothing is fetched before the tap.
 
+import { deviceId } from "./device.js";
+
 const VIEW_URL = "https://europe-west1-sleepy-5c962.cloudfunctions.net/passportView";
 
 export function passportPath(value) {
@@ -8,16 +10,6 @@ export function passportPath(value) {
   if (s.startsWith("passport_uploads/")) return s;
   const m = /\/o\/(passport_uploads%2F[^?#]+)/.exec(s);   // an old-style link to the same file
   return m ? decodeURIComponent(m[1]) : "";
-}
-
-// A name for this browser, so that an opening from a device not seen before can raise an alarm.
-function deviceId(storage) {
-  let id = storage.getItem("maxela.device");
-  if (!id) {
-    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-    storage.setItem("maxela.device", id);
-  }
-  return id;
 }
 
 const REFUSED = {

@@ -16,6 +16,7 @@
  * globals/config.bookingAlertsEnabled (default on).
  */
 
+const { noteRefused } = require('../lib/signins');
 const { inboxUser } = require('../lib/inboxAccess');
 const P = require('../lib/inboxPush');
 const AI = require('../lib/inboxAi');
@@ -260,6 +261,7 @@ function registerCloudFunctions() {
   const inboxAlerts = onCall({ region, secrets, timeoutSeconds: 30, maxInstances: 3, memory: '256MiB' }, async request => {
     try { return await alerts(request.auth, request.data, deps()); }
     catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inboxAlerts failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');

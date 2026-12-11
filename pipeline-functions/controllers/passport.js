@@ -116,7 +116,11 @@ async function alarm(ctx, name, max, windowSec, title, body) {
 
 async function refused(ctx, entry, reason) {
   await ctx.addDocData(LOG, { ...entry, action: 'refused', reason });
-  await alarm(ctx, 'refused', 6, 3600, 'Passport access refused', `${reason}${entry.email ? ': ' + entry.email : ''}`);
+  if (!(await api.limited(ctx, 'passport-alarm:refused', 30, 3600))) {
+    await push(ctx, { title: 'Passport access refused', body: `${reason}${entry.email ? ': ' + entry.email : ''}`, tag: `passport-refused-${ctx.now()}` });
+  } else {
+    await alarm(ctx, 'refused-flood', 1, 3600, 'Many passport attempts refused', 'More are being refused. Each one is in the log.');
+  }
 }
 
 async function tellOwner(ctx, entry, knownDevice) {
@@ -197,8 +201,10 @@ async function untilFor(ctx, info, linked, cache = new Map()) {
   return keep.keepUntil({ checkouts, uploaded: meta.cloudinaryUploaded || info.timeCreated });
 }
 
-// A booking record marked passportHold (a dispute, a claim, a legal matter) keeps its photo whatever its date.
-const onHold = linked => linked.some(g => g.passportHold === true);
+// A hold (a dispute, a claim, a legal matter) keeps a photo whatever its date: a booking record marked passportHold
+// holds every file of that booking, and a single file can be marked too.
+const heldBookings = async ctx => new Set((await ctx.heldGuests()).map(g => M.reservationBaseNum(g.matchedReservationId || '')).filter(Boolean));
+const onHold = (info, linked, bookings) => (info.metadata || {}).hold === 'true' || linked.some(g => g.passportHold === true) || bookings.has((info.metadata || {}).bookingId);
 
 async function requireOwner(ctx, auth, meta) {
   const who = auth && auth.token;
@@ -212,11 +218,12 @@ async function runPassportInfo(ctx, params, auth, meta = {}) {
   const paths = [...new Set((Array.isArray(params.paths) ? params.paths : []).map(passportPath).filter(Boolean))].slice(0, 100);
   const photos = {};
   const cache = new Map();
+  const holds = await heldBookings(ctx);
   for (const path of paths) {
     const info = await ctx.fileInfo(path);
     const opens = (await ctx.logWhere('photo', photoId(path), 1000)).filter(r => r.action === 'open');
     const until = info ? await untilFor(ctx, info, await ctx.guestsByPassport(path), cache) : '';
-    const held = onHold(await ctx.guestsByPassport(path));
+    const held = !!info && onHold(info, await ctx.guestsByPassport(path), holds);
     photos[path] = { exists: !!info, opened: opens.length, lastMs: opens.reduce((a, r) => Math.max(a, r.ms || 0), 0), until, held, due: !held && keep.isDue(until, ctx.today()) };
   }
   return { ok: true, photos };
@@ -234,7 +241,7 @@ async function runPassportDelete(ctx, params, auth, meta = {}) {
   const info = path ? await ctx.fileInfo(path) : null;
   if (!info) return no('NOT_FOUND', 'No such photo');
   const linked = await ctx.guestsByPassport(path);
-  if (onHold(linked)) return no('ON_HOLD', 'This photo is on hold and is not deleted');
+  if (onHold(info, linked, await heldBookings(ctx))) return no('ON_HOLD', 'This photo is on hold and is not deleted');
   const until = await untilFor(ctx, info, linked);
   if (!keep.isDue(until, ctx.today())) return no('TOO_EARLY', until ? `This photo is kept until ${until}` : 'Its check-out date is not known');
   await removePhoto(ctx, path, linked, String(who.email).toLowerCase());
@@ -252,10 +259,11 @@ async function runPassportCleanup(ctx, { enabled = DELETE_ENABLED } = {}) {
   const due = [];
   let unknown = 0;
   let held = 0;
+  const holds = await heldBookings(ctx);
   for (const file of files) {
     const linked = byPath.get(file.name) || [];
     const until = await untilFor(ctx, file, linked, cache);
-    if (onHold(linked)) held++;
+    if (onHold(file, linked, holds)) held++;
     else if (!until) unknown++;
     else if (keep.isDue(until, ctx.today())) due.push({ path: file.name, linked, until });
   }
@@ -293,6 +301,9 @@ async function runPassportSentry(ctx) {
   }
   await outsider('The file list', `https://storage.googleapis.com/storage/v1/b/${BUCKET}/o?prefix=passport_uploads/`);
   await outsider('The Firebase file list', `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o?prefix=passport_uploads%2F`);
+  for (const [old, url] of [['The old viewing link address', 'passportFile?t=x'], ['The old link maker', 'passportLink']]) {
+    await outsider(old, VIEW_URL.replace('passportView', url));
+  }
   const key = ctx.photoKey();
   const mark = key ? { 'x-passport-probe': probeMark(key, ctx.now()) } : {};
   const body = JSON.stringify({ path: files.length ? files[files.length - 1].name : '' });
@@ -303,7 +314,16 @@ async function runPassportSentry(ctx) {
   const linked = files.filter(f => (f.metadata || {}).firebaseStorageDownloadTokens).length;
   if (linked) problems.push(`${linked} files have a download link`);
   if (!key) problems.push('The photo key is missing');
-  const result = { ms: ctx.now(), checked, files: files.length, problems };
+  // Encrypting the old files left unencrypted copies recoverable for 7 days. Say so once, when the last one is gone.
+  const recoverable = (await ctx.listSoftDeleted('passport_uploads/')).filter(f => (f.metadata || {}).sealed !== seals.SEALED).length;
+  const state = await ctx.readState();
+  if (recoverable) {
+    await ctx.writeState({ hadRecoverable: true });
+  } else if (state.hadRecoverable && !state.toldGone && !unsealed) {
+    await push(ctx, { title: 'No unencrypted passport copy is left', body: 'The 7-day recovery period is over and storage holds only encrypted files.', tag: 'passport-gone' });
+    await ctx.writeState({ toldGone: true });
+  }
+  const result = { ms: ctx.now(), checked, files: files.length, recoverableUnencrypted: recoverable, problems };
   await ctx.addDocData('passport_sentry', result);
   if (problems.length) await push(ctx, { title: 'Passport safety check failed', body: problems.slice(0, 3).join('. '), tag: 'passport-sentry' });
   return result;
@@ -344,6 +364,10 @@ function liveCtx({ proofSecret, keyText, send }) {
     deleteFile: path => bucket.file(path).delete({ ignoreNotFound: true }),
     guestsByPassport: async path => rows(await db.collection('checkin_guests').where('passportUrl', '==', path).get()),
     passportGuests: async () => rows(await db.collection('checkin_guests').where('passportUrl', '>', '').get()),
+    heldGuests: async () => rows(await db.collection('checkin_guests').where('passportHold', '==', true).get()),
+    listSoftDeleted: async prefix => (await bucket.getFiles({ prefix, softDeleted: true }))[0].map(f => ({ name: f.name, ...described(f.metadata) })),
+    readState: async () => (await db.collection('passport_state').doc('sentry').get()).data() || {},
+    writeState: patch => db.collection('passport_state').doc('sentry').set(patch, { merge: true }),
     updateGuest: (id, patch) => db.collection('checkin_guests').doc(id).set(patch, { merge: true }),
     logWhere: async (field, value, max) => (value ? rows(await db.collection(LOG).where(field, '==', value).limit(max).get()) : []),
     logSince: async ms => rows(await db.collection(LOG).where('ms', '>=', ms).get()),

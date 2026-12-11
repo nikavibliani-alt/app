@@ -49,6 +49,13 @@ async function open(browser, { apiOn, startIso, viewport }) {
     calls.push({ name: 'passportView', data: JSON.parse(r.request().postData() || '{}'), auth: r.request().headers().authorization });
     return r.fulfill({ status: 200, headers: cors, contentType: 'image/jpeg', body: TINY_JPG });
   });
+  // the owner pages report each sign-in here
+  await page.route('https://europe-west1-sleepy-5c962.cloudfunctions.net/adminSignIn', r => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    calls.push({ name: 'adminSignIn', data: JSON.parse(r.request().postData() || '{}').data, auth: r.request().headers().authorization });
+    return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"result":{"ok":true}}' });
+  });
   await page.route('http://test.local/**', r => {
     const p = new URL(r.request().url()).pathname;
     const f = ROOT + p;
@@ -138,6 +145,10 @@ async function open(browser, { apiOn, startIso, viewport }) {
       } else if (name === 'passportInfo') {   // only the admin page calls it; the real function checks the Google login
         out = { ok: true, photos: Object.fromEntries(data.paths.map(p => [p, { exists: true, opened: calls.filter(c => c.name === 'passportView' && c.data.path === p).length, lastMs: Date.now(), until: '2027-02-12', due: false }])) };
       }
+      else if (name === 'adminSignIns') out = { ok: true, signIns: [
+        { ms: Date.parse('2026-10-12T05:00:00Z'), page: 'admin', email: 'someone@example.com', ok: false, newDevice: false, device: 'Windows, Chrome', deviceTag: '', ip: '203.0.113.7', country: 'DE' },
+        { ms: Date.parse('2026-10-12T04:00:00Z'), page: 'admin', email: 'someone@example.com', ok: true, newDevice: true, device: 'iPhone, Safari', deviceTag: 'abc123', ip: '198.51.100.4', country: '' },
+      ] };
       else if (name === 'guestRegister') out = await regc.runGuestRegister(regCtx(docs), data);
       else out = { __error: { code: 'not-found', message: 'unknown function ' + name } };
     } catch (e) { out = { __error: { code: 'internal', message: e.message } }; }

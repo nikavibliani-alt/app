@@ -65,6 +65,11 @@ function fakeCtx({ docs = seed(), key = KEY } = {}) {
     deleteFile: async path => { files.delete(path); },
     guestsByPassport: async path => col('checkin_guests').filter(g => g.passportUrl === path),
     passportGuests: async () => col('checkin_guests').filter(g => g.passportUrl),
+    heldGuests: async () => col('checkin_guests').filter(g => g.passportHold === true),
+    softDeleted: [], state: {},
+    listSoftDeleted: async prefix => ctx.softDeleted.filter(f => f.name.startsWith(prefix)),
+    readState: async () => ({ ...ctx.state }),
+    writeState: async patch => { Object.assign(ctx.state, patch); },
     updateGuest: async (id, patch) => Object.assign(docs['checkin_guests/' + id], patch),
     addDocData: async (c, d) => { if (c === 'passport_log') log.push({ ...d }); else (other[c] = other[c] || []).push({ ...d }); return 'x'; },
     logWhere: async (field, value) => log.filter(r => r[field] === value),
@@ -266,6 +271,34 @@ test('a photo on hold is neither cleaned up nor deleted on request', async () =>
   assert.deepEqual([r.due, r.deleted, r.held], [0, 0, 1]);
   assert.equal((await P.runPassportDelete(ctx, { path: old }, { token: OWNER })).errorCode, 'ON_HOLD');
   assert.equal(ctx.files.has(old), true);
+});
+
+test('a hold on a booking covers its other files too, and a single file can be held', async () => {
+  const docs = seed();
+  const ctx = fakeCtx({ docs });
+  const linked = 'passport_uploads/linkedfile11/file11111111';
+  const retry = 'passport_uploads/retryfile111/file11111111';
+  const single = 'passport_uploads/singlefile11/file11111111';
+  await ctx.saveFile(linked, Buffer.from('x'), { sealed: 'v1', bookingId: '100000002' });
+  await ctx.saveFile(retry, Buffer.from('y'), { sealed: 'v1', bookingId: '100000002' });
+  await ctx.saveFile(single, Buffer.from('z'), { sealed: 'v1', bookingId: '100000002', hold: 'true' });
+  docs['checkin_guests/old'] = { passportUrl: linked, matchedReservationId: '100000002_001', passportHold: true };
+  const r = await P.runPassportCleanup(ctx, { enabled: true });
+  assert.deepEqual([r.held, r.due, r.deleted, ctx.files.size], [3, 0, 0, 3]);
+  const info = (await P.runPassportInfo(ctx, { paths: [retry] }, { token: OWNER })).photos[retry];
+  assert.deepEqual([info.held, info.due], [true, false]);
+});
+
+test('it says once when no unencrypted copy is left in storage', async () => {
+  const ctx = fakeCtx();
+  await upload(ctx);
+  ctx.softDeleted.push({ name: 'passport_uploads/a/b', metadata: {} });
+  assert.equal((await P.runPassportSentry(ctx)).recoverableUnencrypted, 1);
+  assert.equal(ctx.pushes.length, 0);
+  ctx.softDeleted.length = 0;
+  await P.runPassportSentry(ctx);
+  await P.runPassportSentry(ctx);
+  assert.deepEqual(ctx.pushes.map(p => p.title), ['No unencrypted passport copy is left']);
 });
 
 test('the outsider check stays quiet when all is locked, and raises the alarm when anything opens', async () => {

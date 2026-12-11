@@ -41,6 +41,8 @@ const { registerCloudFunction: registerStaffData } = require('./controllers/staf
 exports.staffData = registerStaffData();   // the cleaner page's only way to the database
 const { registerCloudFunctions: registerPassport } = require('./controllers/passport');
 Object.assign(exports, registerPassport());   // passport*: encrypted photos, run as their own identity (controllers/passport.js)
+const { registerCloudFunctions: registerSignIns } = require('./controllers/adminSignIns');
+Object.assign(exports, registerSignIns());   // adminSignIn, adminSignIns, adminSignInAlert: new devices and refused attempts
 
 const { pushOnFailedSearch, pushOnGuestCheckout, pushOnServiceRequest, pushOnHkDone, pushOnDamageReport, pushTestRequest, pushOnElevatorAlert } = registerPushNotifications();
 exports.pushTestRequest = pushTestRequest;

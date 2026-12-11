@@ -18,6 +18,7 @@
  *   requests          service_requests with source "booking_inbox" and this booking number
  */
 
+const { noteRefused } = require('../lib/signins');
 const { inboxUser } = require('../lib/inboxAccess');
 const { isBookingNumber } = require('../lib/inboxReply');
 
@@ -162,6 +163,7 @@ function registerCloudFunctions() {
   const wrap = fn => async request => {
     try { return await fn(request.auth, request.data, deps()); }
     catch (e) {
+      if (e && e.code === 'permission-denied') await noteRefused(request, 'inbox');
       if (e instanceof Fail) throw new HttpsError(e.code, e.message);
       console.error('inboxBooking callable failed', e && e.code, e && e.message);
       throw new HttpsError('internal', 'Something went wrong. Try again.');
