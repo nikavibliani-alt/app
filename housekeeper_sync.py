@@ -101,9 +101,9 @@ session.post('https://login.minihotel.cloud/login.aspx', data={
 print('Logged in')
 
 today = datetime.now().strftime('%d-%m-%Y')
-r2 = session.get('https://ssl20.minihotelpms.com/Reports/rpt_housekeeping.aspx')
+r2 = session.get('https://emea5.hotelpms.cloud/Reports/rpt_housekeeping.aspx')
 soup2 = BeautifulSoup(r2.text, 'html.parser')
-r3 = session.post('https://ssl20.minihotelpms.com/Reports/rpt_housekeeping.aspx', data={
+r3 = session.post('https://emea5.hotelpms.cloud/Reports/rpt_housekeeping.aspx', data={
     '__EVENTTARGET': 'ctl00$MainContent$btn_show_report',
     '__EVENTARGUMENT': '',
     '__VIEWSTATE': soup2.find('input', {'id': '__VIEWSTATE'})['value'],

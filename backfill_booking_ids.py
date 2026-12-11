@@ -46,7 +46,7 @@ def main():
         try:
             import requests
             resp = session.get(
-                f'https://ssl20.minihotelpms.com/api/Reservations/{res_num}',
+                f'https://emea5.hotelpms.cloud/api/Reservations/{res_num}',
                 headers={'Accept': 'application/json'},
                 timeout=10,
             )

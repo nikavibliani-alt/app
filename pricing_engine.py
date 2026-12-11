@@ -45,7 +45,7 @@ from velocity_engine import compute_prices_velocity
 # CONFIG
 # ---------------------------------------------------------------------------
 
-BASE_URL       = "https://ssl20.minihotelpms.com"
+BASE_URL       = "https://emea5.hotelpms.cloud"
 DATA_ENDPOINT  = f"{BASE_URL}/api/ScreenA/Data"
 WRITE_ENDPOINT = f"{BASE_URL}/api/ScreenA"
 SYNC_ENDPOINT  = f"{BASE_URL}/api/ScreenA/Portals/SendPrices"

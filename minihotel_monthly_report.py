@@ -60,7 +60,7 @@ def run():
         "additionalFields": {"user": True, "customFields": []}
     }
     r3 = session.post(
-        "https://ssl20.minihotelpms.com/api/ReservationsQuery/Excel",
+        "https://emea5.hotelpms.cloud/api/ReservationsQuery/Excel",
         json=export_payload,
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         timeout=60

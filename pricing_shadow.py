@@ -29,7 +29,7 @@ from calm_pricing import seasons as season_ranges
 from calm_pricing import run, merged, learn_shape
 
 TBILISI = timezone(timedelta(hours=4))
-DATA_ENDPOINT = "https://ssl20.minihotelpms.com/api/ScreenA/Data"
+DATA_ENDPOINT = "https://emea5.hotelpms.cloud/api/ScreenA/Data"
 
 # MiniHotel calls the Airbnb price list "EUR", but your Airbnb listings are in US dollars.
 # Inside the engine it is called USD; when reading MiniHotel we read the "EUR" list.

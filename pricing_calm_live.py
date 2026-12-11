@@ -44,7 +44,7 @@ import pricing_shadow as ps
 from calm_pricing import run
 from calm_pricing.config import STYLES
 
-BASE_URL = "https://ssl20.minihotelpms.com"
+BASE_URL = "https://emea5.hotelpms.cloud"
 WRITE_PATH = "/api/ScreenA"
 SYNC_PATH = "/api/ScreenA/Portals/SendPrices"
 DEFAULT_PORTALS = ["BOOKING", "AIRBNB"]

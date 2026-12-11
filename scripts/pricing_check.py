@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 TBILISI = ZoneInfo("Asia/Tbilisi")
 MH_HOSTS = ("minihotelpms.com", "minihotel.cloud", "hotelpms.cloud")
 LOGIN_URL = "https://login.minihotel.cloud/login.aspx"
-DATA_URL = "https://ssl20.minihotelpms.com/api/ScreenA/Data"
+DATA_URL = "https://emea5.hotelpms.cloud/api/ScreenA/Data"
 RES_URL = "https://emea5.hotelpms.cloud/api/Reservations"
 KNOWN_ROOM_TYPES = ["ROOMS", "MAXELA", "BIG_APT", "FREEDOM", "ORBE_1", "ORBE_2"]
 EXTRA_ROOM_TYPES = ["VGL_ST", "VGL_AP", "XCV_1", "XCV_2"]
