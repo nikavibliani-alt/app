@@ -103,11 +103,12 @@ test('find: a wrong name, a wrong date, or someone else is refused and logged', 
   assert.equal(ctx.data.failures[0].input_name, 'Zed Nobody');
 });
 
-test('find: the channel booking number works with any date; reservation numbers do not', async () => {
+test('find: the channel booking number needs the right date too; reservation numbers do not work', async () => {
   const ctx = makeCtx();
-  const ok = await find(ctx, { name: 'hmabc 12345', arrival: '2026-01-01' });
+  const ok = await find(ctx, { name: 'hmabc 12345', arrival: '2026-10-12' });
   assert.equal(ok.found, true);
   assert.equal(ok.score, 10);
+  assert.equal((await find(ctx, { name: 'hmabc 12345', arrival: '2026-01-01' })).found, false);   // right number, wrong date
   const no = await find(ctx, { name: '007004961', arrival: '2026-01-01' });
   assert.equal(no.found, false);
 });
@@ -150,7 +151,7 @@ test('companion: the join link finds the group; a short or unknown token finds n
   const ctx = makeCtx();
   const r = await api.runGuestFind(ctx, { mode: 'companion', joinToken: 'join-token-aaaaaaaaaaaa' }, IP);
   assert.equal(r.found, true);
-  assert.equal(r.primary.id, TOKEN_A);
+  assert.equal(r.primary.id, undefined);   // the main guest's page key is not handed out
   assert.equal(r.reservations.length, 2);
   assert.ok(!JSON.stringify(r).includes('555 111'));
   assert.equal((await api.runGuestFind(ctx, { mode: 'companion', joinToken: 'short' }, IP)).found, false);
@@ -477,4 +478,26 @@ test('limit: digits added to a name do not turn it into a booking number that sk
   const ctx = makeCtx();
   assert.equal((await tryName(ctx, '123 Ahmed Ali')).found, false);
   assert.equal((await tryName(ctx, 'Ahmed Ali 999')).found, false);
+});
+
+test('find: a booking number alone never returns an existing guest record, its key, links or contact', async () => {
+  const ctx = makeCtx();
+  const r = await find(ctx, { name: 'HMABC12345', arrival: '2026-10-12' });
+  assert.deepEqual([r.found, r.existing, r.registered], [true, null, true]);
+  assert.ok(!JSON.stringify(r).match(/a{32}|join-token|555|guestLink|companionToken/));
+  const again = await api.runGuestFind(ctx, { mode: 'existing', reservationId: '007004961_001', reservationNumber: '007004961_001', proof: r.proof }, IP);
+  assert.deepEqual([again.ok, again.existing], [true, null]);
+});
+
+test('companion: the join link finds the stay but does not hand out the main guest\'s page key', async () => {
+  const r = await api.runGuestFind(makeCtx(), { mode: 'companion', joinToken: 'join-token-aaaaaaaaaaaa' }, IP);
+  assert.equal(r.found, true);
+  assert.ok(!JSON.stringify(r).includes(TOKEN_A), JSON.stringify(r));
+});
+
+test('limit: when the request limiter fails, the search is refused', async () => {
+  const ctx = makeCtx();
+  ctx.rateLimit = async () => { throw new Error('database busy'); };
+  const r = await find(ctx, { name: 'Ahmed Ali', arrival: '2026-10-12' });
+  assert.equal(r.errorCode, 'RATE_LIMITED');
 });

@@ -16,6 +16,8 @@ const LIMITS = {
   all: { max: 100, ms: HOUR },           // wrong names, everybody together
   numbers: { max: 300, ms: HOUR },       // wrong booking numbers, everybody together
   report: { max: 1, ms: HOUR },          // how often the owner is told that something closed
+  regip: { max: 12, ms: 10 * 60 * 1000 },   // sign-ups from one visitor
+  regbk: { max: 25, ms: 24 * HOUR },        // sign-ups for one booking (a group joins one by one)
 };
 
 const markOf = (...parts) => crypto.createHash('sha256').update(parts.join('|').toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 16);

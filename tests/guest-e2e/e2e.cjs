@@ -92,6 +92,7 @@ async function open(browser, { apiOn, startIso, viewport }) {
     const col = c => Object.keys(docs).filter(k => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/')).map(k => ({ id: k.slice(c.length + 1), ...docs[k] }));
     return {
       getReservation: base.getReservation,
+      guard: base.guard, listReservationsByNumberPrefix: base.listReservationsByNumberPrefix,
       findReservationByNumber: async n => col('reservations').find(r => r.reservationNumber === String(n) && r.status !== 'CANCELLED') || null,
       findPrimaryGuestForReservation: async (id, num) => { for (const x of [id, num].filter(Boolean)) { const g = col('checkin_guests').find(g => g.matchedReservationId === x && !g.companionGuest && (g.isPrimaryGuest || g.passportUrl)); if (g) return g; } return null; },
       getGuest: async t => docs['checkin_guests/' + t] || null,

@@ -15,6 +15,9 @@ const { runGuestUnlock } = require('./guestUnlock');
 const { passportPath } = require('../lib/passport-path');
 const M = require('../lib/guest-match');
 const proofLib = require('../lib/guest-proof');
+const crypto = require('crypto');
+const G = require('../lib/search-guard');
+const { tbilisiToday } = require('../lib/guest-unlock');
 
 /** The signed proof from the find step: valid, unexpired, and listing this booking's base number. */
 function proofPayload(ctx, params) {
@@ -62,10 +65,24 @@ function isActiveReservation(res) {
   return String(res.status || '').toUpperCase() !== 'CANCELLED';
 }
 
-async function runGuestRegister(ctx, params) {
+/** Every attempt counts, per visitor and per booking. If it cannot be counted it is refused. */
+async function overLimit(ctx, params, meta) {
+  const base = M.reservationBaseNum(String(params.reservationId || params.guestToken || '?').slice(0, 80));
+  try {
+    const ticket = await G.take(ctx, [['regip', meta.ip || '?'], ['regbk', base]], crypto.randomBytes(8).toString('hex'), Date.now());
+    return !!ticket.closed;
+  } catch (e) {
+    console.error('[guestRegister] limit unavailable:', e && e.message);
+    return true;
+  }
+}
+
+async function runGuestRegister(ctx, params, meta = {}) {
   const mode = (params.mode || 'register_primary').toLowerCase();
   const actor = params.actor || 'guest';
   const input = { mode, reservationId: params.reservationId || null, actor };
+
+  if (await overLimit(ctx, params, meta)) return { ok: false, errorCode: 'RATE_LIMITED', message: 'Too many attempts. Please wait a few minutes.' };
 
   try {
     if (mode === 'register_companion' || params.companion === true) {
@@ -150,16 +167,14 @@ async function registerPrimary(ctx, params, input) {
   const arrivalDate = profile.arrivalDate || dates.checkin;
   const checkoutDate = profile.checkoutDate || dates.checkout;
 
-  let guestToken = params.guestToken || null;
-  if (guestToken && !isLikelyGuestToken(guestToken)) {
-    return { ok: false, errorCode: 'BAD_REQUEST', message: 'Invalid guestToken format' };
+  // The server chooses the record, never the caller. One that already exists opens only after a search by NAME
+  // (or to someone who already holds its key).
+  const existing = await ctx.findPrimaryGuestForReservation(reservationId, reservation.reservationNumber);
+  if (existing && !payload.byName && params.guestToken !== existing.id) {
+    await ctx.logRun({ controller: 'GuestRegister', action: 'register_primary', status: 'error', message: 'Already registered', input });
+    return { ok: false, errorCode: 'ALREADY_REGISTERED', message: 'This booking is already checked in. Open your personal link, or message us on WhatsApp.' };
   }
-
-  if (!guestToken) {
-    const existing = await ctx.findPrimaryGuestForReservation(reservationId, reservation.reservationNumber);
-    if (existing) guestToken = existing.id;
-  }
-  if (!guestToken) guestToken = generateGuestToken();
+  const guestToken = existing ? existing.id : generateGuestToken();
 
   const guestLinkBase = params.guestLinkBase || '';
   const guestLink = buildGuestLink(guestLinkBase, guestToken) || null;
@@ -254,6 +269,7 @@ async function registerCompanion(ctx, params, input) {
   const arrivalDate = profile.arrivalDate || dates.checkin || '';
   // random token id (never <room>_<date>): companion records must not be guessable from the room and date
   const docId = generateGuestToken();
+  const main = await ctx.findPrimaryGuestForReservation(reservation.id, reservation.reservationNumber);
 
   const doc = {
     aptId: roomCode,
@@ -266,7 +282,7 @@ async function registerCompanion(ctx, params, input) {
     isPrimaryGuest: false,
     guestLink: null,
     linkedReservationNumber: String(params.reservationNumber || reservation.reservationNumber || '').trim() || null,
-    primaryGuestId: params.primaryGuestId || null,
+    primaryGuestId: main ? main.id : null,
     registeredBy: params.actor || 'guest',
     passportUrl: profile.passportUrl || '',
   };
@@ -291,14 +307,29 @@ async function registerCompanion(ctx, params, input) {
   };
 }
 
+/** One of the guest's own bookings is running or still to come. */
+async function hasCurrentStay(ctx, guest) {
+  const today = ctx.today ? ctx.today() : tbilisiToday();
+  const running = r => !!r && isActiveReservation(r) && (r.checkout || r.checkOut || '') >= today;
+  for (const ref of [guest.matchedReservationId, ...(guest.relatedReservationIds || [])].filter(Boolean)) {
+    if (running(await ctx.getReservation(ref))) return true;
+    const base = M.reservationBaseNum(ref);
+    if ((await ctx.listReservationsByNumberPrefix(base)).some(r => M.reservationBaseNum(r.reservationNumber || r.id) === base && running(r))) return true;
+  }
+  return false;
+}
+
 async function updateProfile(ctx, params, input) {
   const guestToken = params.guestToken;
-  if (!guestToken) {
+  if (!isLikelyGuestToken(guestToken)) {
     return { ok: false, errorCode: 'BAD_REQUEST', message: 'guestToken is required' };
   }
   const existing = await ctx.getGuest(guestToken);
   if (!existing) {
     return { ok: false, errorCode: 'NOT_FOUND', message: 'Guest not found' };
+  }
+  if (!(await hasCurrentStay(ctx, existing))) {
+    return { ok: false, errorCode: 'STAY_OVER', message: 'This stay has ended.' };
   }
 
   const profile = pickProfile(params);
@@ -307,6 +338,8 @@ async function updateProfile(ctx, params, input) {
     if (v !== '' && v != null) patch[k] = v;
   }
   delete patch.passportScanResult;
+  delete patch.arrivalDate;    // dates belong to the booking
+  delete patch.checkoutDate;
 
   await ctx.saveGuest(guestToken, patch, { isCreate: false, mergeOnly: true });
 
@@ -328,7 +361,11 @@ function buildLiveCtx(secrets = {}) {
 
   const db = getFirestore();
 
+  const shared = require('./guestApi').buildLiveCtx(secrets);
+
   return {
+    guard: shared.guard,
+    listReservationsByNumberPrefix: shared.listReservationsByNumberPrefix,
     verifyProof: (token) => proofLib.verify(secrets.proofSecret, token),
     getReservation: async (id) => {
       const snap = await db.collection('reservations').doc(id).get();
@@ -394,7 +431,7 @@ function registerCloudFunction() {
     const data = request.data || {};
     const ctx = buildLiveCtx({ proofSecret: PROOF_SECRET.value() });
     try {
-      return await runGuestRegister(ctx, data);
+      return await runGuestRegister(ctx, data, { ip: require('./guestApi').clientIp(request) });
     } catch (err) {
       await ctx.logRun({
         controller: 'GuestRegister',

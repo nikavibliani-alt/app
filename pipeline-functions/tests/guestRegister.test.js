@@ -8,7 +8,7 @@ const M = require('../lib/guest-match');
 
 const SECRET = 'test-secret';
 /** a find-step proof covering every booking in the ctx (what a real search of that booking would hand out) */
-const proofFor = ctx => proofLib.sign(SECRET, { bases: [...ctx.reservations].map(([id, r]) => M.reservationBaseNum(String(r.reservationNumber || id))) });
+const proofFor = (ctx, byName = true) => proofLib.sign(SECRET, { byName, bases: [...ctx.reservations].map(([id, r]) => M.reservationBaseNum(String(r.reservationNumber || id))) });
 
 test('generateGuestToken is 32 hex chars', () => {
   const t = generateGuestToken();
@@ -30,6 +30,7 @@ function makeCtx(initial = {}) {
   const guests = new Map();
   const logs = [];
   const unlockCalls = [];
+  const counters = new Map();
 
   return {
     reservations,
@@ -57,6 +58,9 @@ function makeCtx(initial = {}) {
       return { ok: true };
     },
     logRun: async (e) => logs.push(e),
+    listReservationsByNumberPrefix: async (base) => [...reservations].map(([id, r]) => ({ id, ...r })).filter((r) => M.reservationBaseNum(String(r.reservationNumber || r.id)) === base),
+    today: () => '2026-09-02',
+    guard: async (keys, change) => { const out = change(keys.map((k) => counters.get(k) || [])); keys.forEach((k, i) => counters.set(k, out.lists[i])); return out.value; },
     verifyProof: (t) => proofLib.verify(SECRET, t),
   };
 }
@@ -186,7 +190,7 @@ test('register_companion uses a random token doc id (not room_date)', async () =
 
 const REG = { mode: 'register_primary', reservationId: 'res1', profile: { name: 'X', passportUrl: 'passport_uploads/aaaaaaaa-test/bbbbbbbb-test' } };
 const mk = () => makeCtx({ reservations: {
-  res1: { roomCode: '6-1', reservationNumber: '007004961_001', status: 'CONFIRMED' },
+  res1: { roomCode: '6-1', reservationNumber: '007004961_001', status: 'CONFIRMED', checkout: '2026-09-09' },
   res2: { roomCode: '6-2', reservationNumber: '009999999_001', status: 'CONFIRMED' },
 } });
 
@@ -251,4 +255,68 @@ test('update_profile still works with only the secret guest token', async () => 
   const created = await runGuestRegister(ctx, { ...REG, proof: proofLib.sign(SECRET, { bases: ['007004961'] }) });
   const r = await runGuestRegister(ctx, { mode: 'update_profile', guestToken: created.data.guestToken, profile: { name: 'New Name' } });
   assert.equal(r.ok, true);
+});
+
+// ------------------------------------------------------------------ who may open or change an existing record
+
+const BOOKING = { res1: { roomCode: '6-1', checkin: '2026-09-01', checkout: '2026-09-03', reservationNumber: 'R100', status: 'CONFIRMED' } };
+const OLD = 'a'.repeat(32);
+const PROFILE = { name: 'Bob', passportUrl: 'passport_uploads/aaaaaaaa-test/bbbbbbbb-test', arrivalDate: '2026-09-01' };
+const withRecord = () => {
+  const ctx = makeCtx({ reservations: BOOKING });
+  ctx.guests.set(OLD, { name: 'Real Guest', matchedReservationId: 'res1' });
+  ctx.findPrimaryGuestForReservation = async () => ({ id: OLD, passportUrl: 'x' });
+  return ctx;
+};
+
+test('a search by booking number alone cannot open or overwrite a registration that exists', async () => {
+  const ctx = withRecord();
+  const r = await runGuestRegister(ctx, { proof: proofFor(ctx, false), reservationId: 'res1', profile: PROFILE });
+  assert.deepEqual([r.ok, r.errorCode], [false, 'ALREADY_REGISTERED']);
+  assert.ok(!JSON.stringify(r).includes(OLD));
+  assert.equal(ctx.guests.get(OLD).name, 'Real Guest');
+});
+
+test('a search by booking number may register a booking nobody has registered yet', async () => {
+  const ctx = makeCtx({ reservations: BOOKING });
+  const r = await runGuestRegister(ctx, { proof: proofFor(ctx, false), reservationId: 'res1', profile: PROFILE });
+  assert.equal(r.ok, true);
+});
+
+test('the caller never chooses which record is written', async () => {
+  const ctx = makeCtx({ reservations: BOOKING });
+  const chosen = 'c'.repeat(32);
+  const r = await runGuestRegister(ctx, { proof: proofFor(ctx), reservationId: 'res1', guestToken: chosen, profile: PROFILE });
+  assert.notEqual(r.data.guestToken, chosen);
+  assert.equal(ctx.guests.has(chosen), false);
+});
+
+test('a companion is linked to the booking\'s own primary guest, whatever the caller says', async () => {
+  const ctx = withRecord();
+  const r = await runGuestRegister(ctx, { mode: 'register_companion', proof: proofFor(ctx, false), reservationId: 'res1', primaryGuestId: 'c'.repeat(32), profile: PROFILE });
+  assert.equal(r.ok, true);
+  assert.equal(ctx.guests.get(r.data.guestToken).primaryGuestId, OLD);
+});
+
+test('registration is limited per visitor, and refused when the limit cannot be checked', async () => {
+  const ctx = makeCtx({ reservations: BOOKING });
+  const send = (c) => runGuestRegister(c, { proof: proofFor(c), reservationId: 'res1', profile: PROFILE }, { ip: '9.9.9.9' });
+  let last;
+  for (let i = 0; i < 14; i++) last = await send(ctx);
+  assert.equal(last.errorCode, 'RATE_LIMITED');
+  const broken = makeCtx({ reservations: BOOKING });
+  broken.guard = async () => { throw new Error('database busy'); };
+  assert.equal((await send(broken)).errorCode, 'RATE_LIMITED');
+  assert.equal(broken.guests.size, 0);
+});
+
+test('update_profile works only during a current or coming stay and never moves its dates', async () => {
+  const ctx = withRecord();
+  const update = (id, extra) => runGuestRegister(ctx, { mode: 'update_profile', guestToken: id, profile: { contact: '+000', ...extra } });
+  assert.equal((await update(OLD, { checkoutDate: '2099-01-01', arrivalDate: '2020-01-01' })).ok, true);
+  assert.deepEqual([ctx.guests.get(OLD).contact, ctx.guests.get(OLD).checkoutDate, ctx.guests.get(OLD).arrivalDate], ['+000', undefined, undefined]);
+  ctx.today = () => '2026-09-10';   // after check-out
+  assert.equal((await update(OLD)).errorCode, 'STAY_OVER');
+  ctx.guests.set('6-1_2026-09-01', { matchedReservationId: 'res1' });
+  assert.equal((await update('6-1_2026-09-01')).ok, false);   // old guessable ids are not accepted
 });

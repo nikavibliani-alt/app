@@ -73,7 +73,7 @@ async function runPassportUpload(ctx, params, meta = {}) {
   const data = typeof params.data === 'string' ? params.data : '';
   if (!data) return no('BAD_REQUEST', 'No file');
   if (data.length > Math.ceil(MAX_BYTES / 3) * 4 + 4) return no('TOO_LARGE', 'The file is over 10 MB.');
-  if (await api.limited(ctx, 'passport-ip:' + (meta.ip || '?'), 30, 600)) return no('RATE_LIMITED', 'Too many uploads. Please wait a few minutes.');
+  if (await api.limitedStrict(ctx, 'passport-ip:' + (meta.ip || '?'), 30, 600)) return no('RATE_LIMITED', 'Too many uploads. Please wait a few minutes.');
   const base = await currentBooking(ctx, await callerBases(ctx, params));
   if (!base) return no('FORBIDDEN', 'Find your booking first.');
   const buf = Buffer.from(data, 'base64');
@@ -82,7 +82,7 @@ async function runPassportUpload(ctx, params, meta = {}) {
   if (!ACCEPTED.includes(type)) return no('BAD_TYPE', 'Please upload a photo or a PDF.');
   const key = ctx.photoKey();
   if (!key) return no('UNAVAILABLE', "Photos can't be sent right now");   // never saved unencrypted
-  if (await api.limited(ctx, 'passport-booking:' + base, 8, 86400)) return no('RATE_LIMITED', 'Too many uploads for this booking today.');
+  if (await api.limitedStrict(ctx, 'passport-booking:' + base, 8, 86400)) return no('RATE_LIMITED', 'Too many uploads for this booking today.');
   let clean;
   try {
     clean = await ctx.clean(buf, type);

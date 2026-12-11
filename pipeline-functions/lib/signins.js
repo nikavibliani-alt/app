@@ -15,7 +15,7 @@ function entryFor(request, page, { now = Date.now(), device = '' } = {}) {
   const who = request && request.auth && request.auth.token;
   const raw = (request && request.rawRequest) || {};
   const headers = raw.headers || {};
-  const ip = String(headers['x-forwarded-for'] || '').split(',')[0].trim() || raw.ip || '';
+  const ip = String(headers['x-forwarded-for'] || '').split(',').pop().trim() || raw.ip || '';   // Google adds the real one at the end
   return {
     ms: now, page: text(page, 30), email: text(who && who.email, 120).toLowerCase(), device: deviceId(device),
     agent: text(headers['user-agent'], 200), ip: text(ip, 60), country: countryOf(ip),

@@ -97,6 +97,16 @@ async function limited(ctx, key, max, windowSec) {
   }
 }
 
+/** For searching and signing up: if the limit cannot be checked, the answer is no. */
+async function limitedStrict(ctx, key, max, windowSec) {
+  try {
+    return !!(await ctx.rateLimit(key, max, windowSec));
+  } catch (e) {
+    console.error('[guestFind] request limit unavailable:', e && e.message);
+    return true;
+  }
+}
+
 // -------------------------------------------------------- shared lookups
 
 /** Same as the page's loadSiblingReservations: the booking's rooms (same base number), not cancelled. */
@@ -132,12 +142,12 @@ async function findExistingPrimaryGuest(ctx, resId, resNum) {
 /** Anything shaped like a channel confirmation number: long, and with digits in it. */
 const looksLikeNumber = name => M._looksLikeBookingRef(name) && (M._normRef(name).match(/\d/g) || []).length >= 3;
 
-/** The booking with exactly this channel confirmation number, whatever date was typed. */
-async function findByNumber(ctx, name) {
+/** The booking with exactly this channel confirmation number, arriving on the typed date. */
+async function findByNumber(ctx, name, arrival) {
   if (!M._looksLikeBookingRef(name)) return null;
   const typed = name.trim();
   const rows = await ctx.listReservationsByBookingIds([...new Set([typed, typed.toUpperCase(), M._normRef(name)])]).catch(() => []);
-  return rows.find(r => !isCancelled(r) && M._normRef(r.bookingId) === M._normRef(name)) || null;
+  return rows.find(r => !isCancelled(r) && M._normRef(r.bookingId) === M._normRef(name) && (r.checkin || r.checkIn || '') === arrival) || null;
 }
 
 async function recordFailure(ctx, params, name, arrival, near, locked) {
@@ -201,10 +211,11 @@ async function runGuestFind(ctx, params, meta = {}) {
   const name = str(params.name, 200);
   const arrival = /^\d{4}-\d{2}-\d{2}$/.test(str(params.arrival, 10)) ? str(params.arrival, 10) : '';
   if (!name || !arrival) return bad('BAD_REQUEST', 'name and arrival date are required');
-  if (await limited(ctx, 'find:' + (meta.ip || '?'), 20, 600)) return bad('RATE_LIMITED', 'Too many searches. Please wait a few minutes.');
+  if (await limitedStrict(ctx, 'find:' + (meta.ip || '?'), 20, 600)) return bad('RATE_LIMITED', 'Too many searches. Please wait a few minutes.');
 
-  let best = await findByNumber(ctx, name);
+  let best = await findByNumber(ctx, name, arrival);
   let pool = [];
+  const byName = !best;   // only a name that truly matched may open a record that already exists
   const bestScore = best ? 10 : 3;
   if (best) pool = (await ctx.listReservationsByCheckin(arrival)).filter(r => !isCancelled(r));
   else ({ best, pool } = await findName(ctx, params, name, arrival, meta));
@@ -231,19 +242,21 @@ async function runGuestFind(ctx, params, meta = {}) {
   } catch (e) { /* keep what we have */ }
 
   const existing = await findExistingPrimaryGuest(ctx, best.id, best.reservationNumber);
-  const proof = ctx.signProof({ bases: [...new Set(group.map(resBase).filter(Boolean))] });
+  const proof = ctx.signProof({ bases: [...new Set(group.map(resBase).filter(Boolean))], byName });
   return {
     ok: true, found: true, score: bestScore,
     best: pubRes(best), group: group.map(pubRes), relatedIds,
-    existing: existing ? redactGuest(plain(existing)) : null, proof,
+    existing: byName && existing ? redactGuest(plain(existing)) : null, proof,
+    ...(!byName && existing ? { registered: true } : {}),
   };
 }
 
 async function runExisting(ctx, params, meta) {
-  if (await limited(ctx, 'existing:' + (meta.ip || '?'), 60, 600)) return bad('RATE_LIMITED', 'Too many requests.');
+  if (await limitedStrict(ctx, 'existing:' + (meta.ip || '?'), 60, 600)) return bad('RATE_LIMITED', 'Too many requests.');
   const payload = ctx.verifyProof(str(params.proof, 2000));
   const base = M.reservationBaseNum(str(params.reservationNumber, 60) || str(params.reservationId, 60));
   if (!payload || !base || !(payload.bases || []).includes(base)) return bad('FORBIDDEN', 'Booking not verified');
+  if (!payload.byName) return { ok: true, existing: null };
   const existing = await findExistingPrimaryGuest(ctx, str(params.reservationId, 60), str(params.reservationNumber, 60));
   return { ok: true, existing: existing ? redactGuest(plain(existing)) : null };
 }
@@ -323,7 +336,7 @@ async function runSiblings(ctx, params, meta) {
 async function runCompanion(ctx, params, meta) {
   const token = str(params.joinToken, 100);
   if (token.length < 16) return { ok: true, found: false };
-  if (await limited(ctx, 'join:' + (meta.ip || '?'), 30, 600)) return bad('RATE_LIMITED', 'Too many requests.');
+  if (await limitedStrict(ctx, 'join:' + (meta.ip || '?'), 30, 600)) return bad('RATE_LIMITED', 'Too many requests.');
   const guests = await ctx.listGuestsByCompanionToken(token);
   const primary = guests.find(g => !g.companionGuest);
   if (!primary) return { ok: true, found: false };
@@ -337,7 +350,8 @@ async function runCompanion(ctx, params, meta) {
   const proof = ctx.signProof({ bases: [...new Set([base, ...res.map(resBase)].filter(Boolean))] });
   return {
     ok: true, found: true, base, proof,
-    primary: { id: primary.id, matchedReservationId: primary.matchedReservationId || null, relatedReservationIds: primary.relatedReservationIds || [] },
+    // not the main guest's record id: that is the key to their page
+    primary: { matchedReservationId: primary.matchedReservationId || null, relatedReservationIds: primary.relatedReservationIds || [] },
     reservations: res.map(pubRes),
   };
 }
@@ -531,5 +545,5 @@ function registerCloudFunctions() {
 
 module.exports = {
   runGuestFind, runGuestStay, registerCloudFunctions, buildLiveCtx,
-  filterApt, pubRes, plain, maskDigits, findLaterRelated, ownBases, loadSiblings, clientIp, limited, withStays,
+  filterApt, pubRes, plain, maskDigits, findLaterRelated, ownBases, loadSiblings, clientIp, limited, limitedStrict, withStays,
 };
