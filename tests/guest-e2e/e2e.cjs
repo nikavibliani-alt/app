@@ -83,6 +83,7 @@ async function open(browser, { apiOn, startIso, viewport }) {
       readElevator: async () => ({ fs: docs['globals/elevator_code'] || null, rtdb: null }),
       addSearchFailure: async d => state.failures.push(d),
       rateLimit: async (key, max) => { state.counters[key] = (state.counters[key] || 0) + 1; return state.counters[key] > max; },
+      guard: async (keys, change) => { state.guard = state.guard || {}; const out = change(keys.map(k => state.guard[k] || [])); keys.forEach((k, i) => { state.guard[k] = out.lists[i]; }); return out.value; },
       signProof: p => proof.sign(SECRET, p), verifyProof: t => proof.verify(SECRET, t),
     };
   };

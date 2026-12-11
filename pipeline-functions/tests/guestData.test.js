@@ -43,6 +43,7 @@ function fakeCtx(docs, clock = { today: '2026-10-12', hour: 10, minute: 0 }) {
     addDocData: async (c, data) => { const id = 'new' + (++n); docs[c + '/' + id] = { ...data }; return id; },
     serverTimestamp: () => 'SERVER_TIME',
     rateLimit: async () => false,
+    guard: async (keys, change) => change(keys.map(() => [])).value,   // the wrong-try limits are tested in guestApi.test.js
     getReservation: async id => (docs['reservations/' + id] ? { id, ...docs['reservations/' + id] } : null),
     listReservationsByCheckin: async d => col('reservations').filter(r => r.checkin === d),
     listReservationsByBookingIds: async () => [],

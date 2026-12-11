@@ -107,7 +107,13 @@ function registerCloudFunctions() {
     { document: 'search_failures/{id}', ...opts },
     async (event) => {
       const data = event.data.data();
-      await sendPushToAll({
+      const closed = { date: `for arrivals on ${data.input_date}`, address: 'for one visitor', all: 'for everyone for an hour', numbers: 'for booking numbers' }[data.locked];
+      await sendPushToAll(closed ? {
+        title: 'Guest search closed',
+        body: `Too many wrong tries, closed ${closed}. Booking numbers and guest links still work.`,
+        tag: `search-closed-${data.locked}`,
+        url: '/checkin-admin?tab=failures',
+      } : {
         title: 'Failed Search',
         body: `Guest could not find booking: "${data.input_name}"`,
         tag: 'failed-search',

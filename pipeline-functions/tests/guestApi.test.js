@@ -39,8 +39,11 @@ function makeCtx(over = {}) {
     elevator: { fs: { code: '2468', updatedAt: { toDate: () => new Date('2026-10-12T05:00:00Z') } }, rtdb: null },
     failures: [],
     counters: {},
+    guard: {},
+    nowMs: Date.parse('2026-10-12T12:00:00Z'),
     ...over,
   };
+  let queue = Promise.resolve();
   const rows = o => Object.entries(o).map(([id, v]) => ({ id, ...v }));
   const ctx = {
     data,
@@ -57,6 +60,19 @@ function makeCtx(over = {}) {
     readElevator: async () => data.elevator,
     addSearchFailure: async d => data.failures.push(d),
     rateLimit: async (key, max) => { data.counters[key] = (data.counters[key] || 0) + 1; return data.counters[key] > max; },
+    // the wrong-try counters: one change at a time, like a database transaction, with a delay so that requests overlap
+    guard: (keys, change) => {
+      const run = async () => {
+        const { lists, value } = change(keys.map(k => data.guard[k] || []));
+        await new Promise(r => setImmediate(r));
+        keys.forEach((k, i) => { data.guard[k] = lists[i]; });
+        return value;
+      };
+      const done = queue.then(run);
+      queue = done.catch(() => {});
+      return done;
+    },
+    now: () => data.nowMs,
     signProof: p => proof.sign(SECRET, p),
     verifyProof: t => proof.verify(SECRET, t),
   };
@@ -381,4 +397,84 @@ test('stay: a different phone is never joined', async () => {
   const r = await stay(ctx, { guestToken: TOKEN_A, aptId: '6-1' });
   assert.equal(r.unlocked, false);
   assert.ok(!JSON.stringify(r).includes('909090'));
+});
+
+// ------------------------------------------------------------------ wrong-try limits
+
+const FROM = n => ({ ip: '10.0.0.' + n });
+const tryName = (ctx, name, n = 1, arrival = '2026-10-12') => api.runGuestFind(ctx, { mode: 'find', name, arrival }, FROM(n));
+const WRONG = i => `Wrong${'abcdefghijklmnopqrstuvwxyz'[i % 26]}${'abcdefghijklmnopqrstuvwxyz'[(i / 26) | 0]} Person`;
+
+test('limit: after 20 wrong names for a date the name search closes, whatever address; the booking number still works', async () => {
+  const ctx = makeCtx();
+  for (let i = 0; i < 20; i++) assert.equal((await tryName(ctx, WRONG(i), i)).found, false);
+  const right = await tryName(ctx, 'Ahmed Ali', 99);
+  assert.equal(right.found, false);
+  assert.equal(right.errorCode, undefined);   // looks like any other "not found"
+  assert.equal((await tryName(ctx, 'HMZZZ99999', 99)).found, true);
+});
+
+test('limit: it opens again a day later', async () => {
+  const ctx = makeCtx();
+  for (let i = 0; i < 20; i++) await tryName(ctx, WRONG(i), i);
+  ctx.data.nowMs += 25 * 3600 * 1000;
+  assert.equal((await tryName(ctx, 'Ahmed Ali', 99)).found, true);
+});
+
+test('limit: a hundred wrong names sent at the same moment do not get a hundred answers', async () => {
+  const ctx = makeCtx();
+  let checked = 0;
+  const list = ctx.listReservationsByCheckin;
+  ctx.listReservationsByCheckin = async d => { checked++; return list(d); };
+  await Promise.all(Array.from({ length: 100 }, (_, i) => tryName(ctx, WRONG(i), i)));
+  assert.equal(checked, 20);
+});
+
+test('limit: successful searches and the same wrong name typed again cost nothing', async () => {
+  const ctx = makeCtx();
+  for (let i = 0; i < 40; i++) assert.equal((await tryName(ctx, 'Ahmed Ali', i)).found, true);
+  for (let i = 0; i < 15; i++) await tryName(ctx, 'Zed Nobody', 7);   // the plain 20-requests limit still applies
+  assert.equal((await tryName(ctx, 'Ahmed Ali', 7)).found, true);
+});
+
+test('limit: one visitor gets 10 wrong names an hour', async () => {
+  const ctx = makeCtx();
+  for (let i = 0; i < 10; i++) await tryName(ctx, WRONG(i), 5);
+  assert.equal((await tryName(ctx, 'Ahmed Ali', 5)).found, false);
+  assert.equal((await tryName(ctx, 'Ahmed Ali', 6)).found, true);
+});
+
+test('limit: five different near misses on one booking close that booking, not the others', async () => {
+  const ctx = makeCtx();
+  for (const [i, last] of ['Smith', 'Jones', 'Brown', 'Davis', 'Evans'].entries()) await tryName(ctx, 'Maria ' + last, i);
+  assert.equal((await tryName(ctx, 'Maria Garcia', 40)).found, false);
+  assert.equal((await tryName(ctx, 'Ahmed Ali', 40)).found, true);
+  assert.equal((await tryName(ctx, 'HMZZZ99999', 40)).found, true);
+});
+
+test('limit: if the counters cannot be reached, nothing is opened by name', async () => {
+  const ctx = makeCtx();
+  ctx.guard = async () => { throw new Error('database busy'); };
+  assert.equal((await tryName(ctx, 'Ahmed Ali')).found, false);
+});
+
+test('limit: closing is reported to the owner once, not once per try', async () => {
+  const ctx = makeCtx();
+  for (let i = 0; i < 60; i++) await tryName(ctx, WRONG(i), i);
+  const locked = ctx.data.failures.filter(f => f.locked);
+  assert.deepEqual(locked.map(f => f.locked), ['date']);
+  assert.equal(ctx.data.failures.length, 21);
+});
+
+test('the visitor address is the one Google adds at the end, not what the visitor claims', () => {
+  const req = ip => ({ rawRequest: { headers: { 'x-forwarded-for': ip }, ip: '169.254.1.1' } });
+  assert.equal(api.clientIp(req('6.6.6.6, 203.0.113.9')), '203.0.113.9');
+  assert.equal(api.clientIp(req('203.0.113.9')), '203.0.113.9');
+  assert.equal(api.clientIp({ rawRequest: { headers: {}, ip: '5.5.5.5' } }), '5.5.5.5');
+});
+
+test('limit: digits added to a name do not turn it into a booking number that skips the date limit', async () => {
+  const ctx = makeCtx();
+  assert.equal((await tryName(ctx, '123 Ahmed Ali')).found, false);
+  assert.equal((await tryName(ctx, 'Ahmed Ali 999')).found, false);
 });

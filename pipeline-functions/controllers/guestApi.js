@@ -16,6 +16,8 @@ const S = require('../lib/stay-chain');
 const { computeGuestUnlock, parseCheckInHour, tbilisiToday, normalizeStayDate } = require('../lib/guest-unlock');
 const { isLikelyGuestToken } = require('../lib/guest-token');
 const { redactGuest } = require('../lib/guest-redact');
+const { findByName } = require('../lib/name-match');
+const G = require('../lib/search-guard');
 
 const PUBLIC_RES_FIELDS = ['reservationNumber', 'roomCode', 'checkin', 'checkIn', 'checkout', 'checkOut', 'status', 'guest', 'guestName', 'source'];
 const APT_ALWAYS_REMOVE = ['tuyaDeviceId', 'updatedAt'];
@@ -127,6 +129,67 @@ async function findExistingPrimaryGuest(ctx, resId, resNum) {
 
 // --------------------------------------------------------------- guestFind
 
+/** Anything shaped like a channel confirmation number: long, and with digits in it. */
+const looksLikeNumber = name => M._looksLikeBookingRef(name) && (M._normRef(name).match(/\d/g) || []).length >= 3;
+
+/** The booking with exactly this channel confirmation number, whatever date was typed. */
+async function findByNumber(ctx, name) {
+  if (!M._looksLikeBookingRef(name)) return null;
+  const typed = name.trim();
+  const rows = await ctx.listReservationsByBookingIds([...new Set([typed, typed.toUpperCase(), M._normRef(name)])]).catch(() => []);
+  return rows.find(r => !isCancelled(r) && M._normRef(r.bookingId) === M._normRef(name)) || null;
+}
+
+async function recordFailure(ctx, params, name, arrival, near, locked) {
+  const one = near.length === 1 ? near[0] : null;
+  try {
+    await ctx.addSearchFailure({
+      input_name: name, input_date: arrival, input_booking_ref: '',
+      input_apt: str(params.aptHint, 20), input_contact: str(params.contact, 80),
+      input_contact_type: str(params.contactType, 10) || 'wa', search_mode: 'name',
+      best_match_name: one ? (one.guest || one.guestName || '') : '',
+      best_match_score: one ? 1 : 0, best_match_room: one ? (one.roomCode || '') : '',
+      resolved: false, ...(locked ? { locked } : {}),
+    });
+  } catch (e) { /* logging only */ }
+}
+
+/**
+ * Look a name up among that day's arrivals, within the wrong-try limits. A closed search answers exactly like a name
+ * that was not found, so nothing can be learnt from it. If the limits cannot be checked, nothing is found.
+ */
+async function findName(ctx, params, name, arrival, meta) {
+  const now = ctx.now ? ctx.now() : Date.now();
+  const mark = G.markOf(arrival, name);
+  const address = meta.ip || '?';
+  const wanted = looksLikeNumber(name) ? [['address', address], ['numbers', 'all']] : [['date', arrival], ['address', address], ['all', 'all']];
+  const none = { best: null, pool: [] };
+  const report = async (kind, id) => {
+    if (await G.note(ctx, 'report', kind + ':' + id, String(now), now)) await recordFailure(ctx, params, name, arrival, [], kind);
+  };
+  try {
+    const ticket = await G.take(ctx, wanted, mark, now);
+    if (ticket.closed) {
+      await report(ticket.closed, ticket.closed === 'date' ? arrival : ticket.closed === 'address' ? address : 'all');
+      return none;
+    }
+    // a number that matched no booking is never read as a name, or the limits for names could be skipped
+    const pool = looksLikeNumber(name) ? [] : (await ctx.listReservationsByCheckin(arrival)).filter(r => !isCancelled(r));
+    const { best, near } = findByName(name, pool);
+    if (best) {
+      if (await G.isClosed(ctx, 'booking', resBase(best), now)) return none;
+      await G.giveBack(ctx, ticket.taken, mark);
+      return { best, pool };
+    }
+    for (const r of near) await G.note(ctx, 'booking', resBase(r), mark, now);
+    await recordFailure(ctx, params, name, arrival, near);
+    return none;
+  } catch (e) {
+    console.error('[guestFind] wrong-try limits unavailable:', e && e.message);
+    return none;
+  }
+}
+
 async function runGuestFind(ctx, params, meta = {}) {
   const mode = str(params.mode, 20) || 'find';
   if (mode === 'existing') return runExisting(ctx, params, meta);
@@ -140,33 +203,12 @@ async function runGuestFind(ctx, params, meta = {}) {
   if (!name || !arrival) return bad('BAD_REQUEST', 'name and arrival date are required');
   if (await limited(ctx, 'find:' + (meta.ip || '?'), 20, 600)) return bad('RATE_LIMITED', 'Too many searches. Please wait a few minutes.');
 
-  const pool = [];
-  for (const r of await ctx.listReservationsByCheckin(arrival)) pool.push(r);
-  if (M._looksLikeBookingRef(name)) {
-    const typed = name.trim();
-    const variants = [...new Set([typed, typed.toUpperCase(), M._normRef(name)])];
-    try {
-      for (const r of await ctx.listReservationsByBookingIds(variants)) if (!pool.some(x => x.id === r.id)) pool.push(r);
-    } catch (e) { /* the date search still works */ }
-  }
-
-  const scored = M.scoreReservations(name, arrival, pool);
-  const best = scored.best;
-  const bestScore = scored.bestScore;
-
-  if (bestScore < 3 || !best) {
-    try {
-      await ctx.addSearchFailure({
-        input_name: name, input_date: arrival, input_booking_ref: '',
-        input_apt: str(params.aptHint, 20), input_contact: str(params.contact, 80),
-        input_contact_type: str(params.contactType, 10) || 'wa', search_mode: 'name',
-        best_match_name: best ? (best.guest || best.guestName || '') : '',
-        best_match_score: bestScore, best_match_room: best ? (best.roomCode || '') : '',
-        resolved: false,
-      });
-    } catch (e) { /* logging only */ }
-    return { ok: true, found: false };
-  }
+  let best = await findByNumber(ctx, name);
+  let pool = [];
+  const bestScore = best ? 10 : 3;
+  if (best) pool = (await ctx.listReservationsByCheckin(arrival)).filter(r => !isCancelled(r));
+  else ({ best, pool } = await findName(ctx, params, name, arrival, meta));
+  if (!best) return { ok: true, found: false };
 
   let group = [best];
   const baseRn = M.reservationBaseNum(String(best.reservationNumber || best.id || '').trim());
@@ -433,6 +475,15 @@ function buildLiveCtx(secrets = {}) {
       return { fs: fsSnap.exists ? fsSnap.data() : null, rtdb };
     },
     addSearchFailure: async doc => { await db.collection('search_failures').add({ ...doc, timestamp: FieldValue.serverTimestamp() }); },
+    guard: (keys, change) => {
+      const refs = keys.map(k => db.collection('guest_rate_limits').doc('g_' + crypto.createHash('sha256').update(salt() + '|' + k).digest('hex').slice(0, 40)));
+      return db.runTransaction(async tx => {
+        const lists = (await tx.getAll(...refs)).map(s => (s.exists ? s.data().hits || [] : []));
+        const out = change(lists);
+        out.lists.forEach((hits, i) => tx.set(refs[i], { hits, expiresAt: new Date(Date.now() + 26 * 3600 * 1000) }));
+        return out.value;
+      });
+    },
     rateLimit: async (key, max, windowSec) => {
       const win = Math.floor(Date.now() / 1000 / windowSec);
       const id = crypto.createHash('sha256').update(salt() + '|' + key).digest('hex').slice(0, 40) + '_' + win;
@@ -451,7 +502,8 @@ function buildLiveCtx(secrets = {}) {
 
 function clientIp(request) {
   const h = (request.rawRequest && request.rawRequest.headers) || {};
-  const f = String(h['x-forwarded-for'] || '').split(',')[0].trim();
+  // The visitor can send any x-forwarded-for they like; Google adds the real address at the END of it.
+  const f = String(h['x-forwarded-for'] || '').split(',').pop().trim();
   return f || (request.rawRequest && request.rawRequest.ip) || '?';
 }
 
