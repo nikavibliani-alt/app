@@ -1,5 +1,14 @@
 # Booking.com guest inbox: plan
 
+> **Switched off on 11 Dec 2026.** The Booking.com inbox is not used, so the bridge between the Gmail script
+> and the server is gone: `inboxEmailIngest`, `inboxOutbox`, `inboxSendReply`, `inboxAiRun` and
+> `inboxScriptWatch` are no longer exported from `pipeline-functions/index.js` (see the loop at the end of
+> that file) and were deleted from Firebase. Both inbox key secrets (`INBOX_INGEST_KEY`,
+> `INBOX_INGEST_KEY_PREVIOUS`) are disabled. Old inbox data is untouched. To bring it back: remove that loop,
+> create a fresh `INBOX_INGEST_KEY` (never reuse the old one), put it into the Gmail script's Script Properties,
+> and redeploy the five functions. The Gmail script's every-minute trigger must be deleted while it is off.
+> Everything below describes the bridge as it was built.
+
 Booking.com and Airbnb only give messaging APIs to approved partners, so we use email.
 Booking.com emails us each guest message. Replying to that email, from an approved sender
 address, posts the reply into the guest chat. Booking.com first, Airbnb later.

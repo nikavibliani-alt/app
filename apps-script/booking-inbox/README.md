@@ -1,5 +1,9 @@
 # Booking.com inbox: Gmail script (steps 1 and 4)
 
+> **Switched off on 11 Dec 2026.** The server functions this script talks to no longer exist and the shared
+> key is disabled, so the script must not run: delete its `processNew` trigger and its web app deployment.
+> See the note at the top of `docs/INBOX_PLAN.md`.
+
 Runs in ltd.premiumapartments@gmail.com. Every minute it:
 
 1. asks the `inboxOutbox` Cloud Function for replies written in the inbox screen and sends each
