@@ -973,6 +973,18 @@ def check_secrets():
     print(f"  globals/config.ownerPhone: {'set (%d digits)' % len(phone) if phone else 'MISSING'}")
 
 
+def check_meta_token():
+    """Asks Meta whether the Meta token held by this workflow is valid. Read-only: no message is sent and
+    the token is never printed (see meta_token_check.py). Fails the run if the token is not valid."""
+    hdr("META TOKEN (asks Meta, sends no message)")
+    from meta_token_check import report  # scripts/ is on sys.path when run as: python scripts/pricing_check.py
+    lines, ok = report(os.environ.get("META_ACCESS_TOKEN", ""), os.environ.get("META_PHONE_NUMBER_ID", ""))
+    for line in lines:
+        print("  " + line)
+    if not ok:
+        sys.exit(1)
+
+
 def check_urgent_events():
     """Read-only. Cancellation (urgent) runs and the event scanner's saved events, last 14 days. No guest data."""
     hdr("URGENT RUNS AND EVENTS (read only)")
@@ -1603,6 +1615,9 @@ def main():
         return
     if args.check == "secrets":
         check_secrets()
+        return
+    if args.check == "metatoken":
+        check_meta_token()
         return
     if args.check == "urgent_events":
         check_urgent_events()
