@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const B = require('../controllers/inboxBooking');
+const { signedIn } = require('./helpers/signin');
 
-const NIKA = { token: { email: 'nikavibliani@gmail.com', email_verified: true } };
+const NIKA = { token: signedIn('nikavibliani@gmail.com', { email_verified: true }) };
 const BN = '7000000001';
 const NOW = Date.UTC(2026, 10, 9, 8, 0, 0);          // 12:00 on 9 Nov in Tbilisi
 const stamp = m => ({ toMillis: () => m });

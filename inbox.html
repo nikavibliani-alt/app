@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>/* safe-values */
+// Stored values are untrusted. jsArg keeps one a value inside a quoted handler string; safeUrl lets only https,
+// the page's own files and its own previews become links or pictures.
+window.jsArg=v=>String(v??'').replace(/[^A-Za-z0-9 _.:\/@-]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+window.safeUrl=u=>{const s=String(u??'').trim(),t=s.replace(/[\u0000-\u0020]/g,'');return /^(https:|blob:|data:image\/(png|jpe?g|webp|gif)[;,])/i.test(t)||!/^[^\/?#]*:|^\/\//.test(t)?s:'';};
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Guest inbox</title>
@@ -386,7 +392,7 @@ function cancelCard(c) {
     : `Guest asks to cancel for free, answer in Booking.com by ${whenText(dl)}.`;
   const url = reservationUrl(c);
   return `<div class="card ${late ? "card--amber" : "card--red"}"><div class="card__title">${icon("warn")} Cancellation request</div><div class="card__sub">${esc(text)}</div>
-    ${url ? `<a class="btn btn--primary btn--full" href="${esc(url)}" target="_blank" rel="noopener">${icon("out")}Answer in Booking.com</a>` : ""}</div>`;
+    ${url ? `<a class="btn btn--primary btn--full" href="${esc(safeUrl(url))}" target="_blank" rel="noopener">${icon("out")}Answer in Booking.com</a>` : ""}</div>`;
 }
 
 /** The check-in time request card at the top of the chat: what was asked, what we did, what is still to do. */
@@ -402,7 +408,7 @@ function checkinCard(c) {
   const verb = act ? (act.verb === "decline" ? "decline" : act.verb === "answer" ? "answer" : "accept") : "answer";
   return `<div class="card card--amber"><div class="card__title">${esc(asked)}</div>
     <div class="card__sub">${ours ? esc(ours) + " " : ""}Still to do: ${verb} it in Booking.com.</div>
-    ${link ? `<a class="btn btn--primary btn--full" href="${esc(link)}" target="_blank" rel="noopener">${icon("out")}${esc(act ? act.label : "Answer in Booking.com")}</a>` : ""}</div>`;
+    ${link ? `<a class="btn btn--primary btn--full" href="${esc(safeUrl(link))}" target="_blank" rel="noopener">${icon("out")}${esc(act ? act.label : "Answer in Booking.com")}</a>` : ""}</div>`;
 }
 
 function checkinLine(c) {
@@ -1073,7 +1079,7 @@ function drawHead(c) {
     ${checkinCard(c)}
     <div class="actions">
       <button class="btn" id="doneBtn" type="button">${c.done ? icon("undo") + "Not done" : icon("check") + "Done"}</button>
-      ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${icon("out")}Open in Booking.com</a>` : ""}
+      ${url ? `<a class="btn" href="${esc(safeUrl(url))}" target="_blank" rel="noopener">${icon("out")}Open in Booking.com</a>` : ""}
       <button class="btn" id="bookingBtn" type="button">Booking details</button>
       <button class="btn" id="openBookingBtn" type="button" hidden>Open booking</button>
       ${aiMode && aiMode !== "off" ? `<button class="btn" id="pauseAiBtn" type="button">${aiPaused(c) ? "Resume AI" : "Pause AI"}</button>` : ""}
@@ -1109,7 +1115,7 @@ function statusHtml(m, laterSame, c) {
     (laterSame ? "" : `<button class="mini" type="button" data-retry="${esc(m.id)}">Try again</button>`);
   if (st === "unknown") {
     const u = c ? extranetUrl(c) : "";
-    return `<span class="me__status--bad">Not sure it arrived</span>` + (u ? `<a class="mini mini--link" href="${esc(u)}" target="_blank" rel="noopener">Open in Booking.com</a>` : "");
+    return `<span class="me__status--bad">Not sure it arrived</span>` + (u ? `<a class="mini mini--link" href="${esc(safeUrl(u))}" target="_blank" rel="noopener">Open in Booking.com</a>` : "");
   }
   return `<span class="me__status--wait">Sending...</span>`;
 }
@@ -1186,7 +1192,7 @@ function drawDraft(c) {
       ${why ? `<div class="draft__why">${esc(why)}</div>` : ""}
       ${guestAddr(c) ? "" : `<div class="draft__why">This conversation has no guest reply address, so nothing can be sent from here. Answer it in Booking.com.</div>`}
       <div class="draft__text">${esc(d.text)}</div>
-      ${d.actionUrl ? `<a class="linkbtn" href="${esc(d.actionUrl)}" target="_blank" rel="noopener">${esc(d.actionLabel || "Answer in Booking.com")}</a>` : ""}
+      ${d.actionUrl ? `<a class="linkbtn" href="${esc(safeUrl(d.actionUrl))}" target="_blank" rel="noopener">${esc(d.actionLabel || "Answer in Booking.com")}</a>` : ""}
       <div class="draft__btns"><button class="btn btn--primary" id="dSend" type="button" ${guestAddr(c) ? "" : "disabled"}>Send this reply</button><button class="btn" id="dEdit" type="button">Edit</button><button class="btn" id="dDiscard" type="button">Discard</button></div></div>`;
     $("dSend").onclick = () => {
       const ta = $("replyText"); if (!ta || !guestAddr(c)) return;
@@ -1338,7 +1344,7 @@ function renderReview() {
     : `<div class="list">${items.map(i => `<div class="rv"><div class="rv__reason">${esc(reviewReason(i.reason))}</div>
         <div class="rv__meta">${esc(toDate(i.date) ? fmtDay(toDate(i.date)) + ", " + fmtClock(toDate(i.date)) : "")}</div>
         <div class="rv__meta">${esc(i.subject || "")}</div>
-        <div class="rv__btns">${i.link ? `<a class="btn" href="${esc(i.link)}" target="_blank" rel="noopener">${icon("out")}Open in Booking.com</a>` : ""}
+        <div class="rv__btns">${i.link ? `<a class="btn" href="${esc(safeUrl(i.link))}" target="_blank" rel="noopener">${icon("out")}Open in Booking.com</a>` : ""}
           <button class="btn" type="button" data-handled="${esc(i.id)}">${icon("check")}Handled</button></div></div>`).join("")}</div>`;
   $("chatPane").innerHTML = `<div class="head"><div class="head__row"><button class="iconbtn only-narrow" id="backBtn" type="button" aria-label="Back to the list">${icon("back")}Inbox</button>
     <div class="head__name">Other Booking.com emails (${reviewItems.length})</div></div></div>

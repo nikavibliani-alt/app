@@ -7,8 +7,9 @@ const { ADMIN_EMAILS } = require('../lib/adminAccess');
 const { INBOX_USERS } = require('../lib/inboxAccess');
 const { entryFor } = require('../lib/signins');
 const { countryOf } = require('../lib/country');
+const { signedIn } = require('./helpers/signin');
 
-const google = email => ({ token: { email, email_verified: true, firebase: { sign_in_provider: 'google.com' } } });
+const google = email => ({ token: signedIn(email) });
 const OWNER = google(ADMIN_EMAILS[0]);
 const STRANGER = google('stranger@example.com');
 const COLLEAGUE = google(INBOX_USERS.map(u => u.email || u).find(e => !ADMIN_EMAILS.includes(e)));

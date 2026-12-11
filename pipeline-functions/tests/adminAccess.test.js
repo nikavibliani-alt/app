@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isAdmin, ADMIN_EMAILS } = require('../lib/adminAccess');
+const { signedIn } = require('./helpers/signin');
 
-const auth = (email, verified = true) => ({ uid: 'u', token: { email, email_verified: verified } });
+const auth = (email, verified = true) => ({ uid: 'u', token: signedIn(email, { email_verified: verified }) });
 
 test('only a verified owner account is an admin', () => {
   assert.equal(isAdmin(auth('nikavibliani@gmail.com')), true);

@@ -4,8 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const P = require('../lib/inboxPush');
 const C = require('../controllers/inboxPush');
+const { signedIn } = require('./helpers/signin');
 
-const OWNER = { token: { email: 'nikavibliani@gmail.com', email_verified: true } };
+const OWNER = { token: signedIn('nikavibliani@gmail.com', { email_verified: true }) };
 const BN = '5000000001';
 const T0 = Date.UTC(2026, 9, 19, 10, 0, 0);
 const stamp = m => ({ toMillis: () => m, toDate: () => new Date(m) });
@@ -146,8 +147,8 @@ test('only the owner can register or remove a phone', async () => {
   const { d } = mk();
   const data = { action: 'register', deviceId: 'device-abcdef01', subscription: goodSub };
   await assert.rejects(C.alerts(null, data, d), { code: 'permission-denied' });
-  await assert.rejects(C.alerts({ token: { email: 'staff@example.com', email_verified: true } }, data, d), { code: 'permission-denied' });
-  await assert.rejects(C.alerts({ token: { email: 'nikavibliani@gmail.com', email_verified: false } }, data, d), { code: 'permission-denied' });
+  await assert.rejects(C.alerts({ token: signedIn('staff@example.com', { email_verified: true }) }, data, d), { code: 'permission-denied' });
+  await assert.rejects(C.alerts({ token: signedIn('nikavibliani@gmail.com', { email_verified: false }) }, data, d), { code: 'permission-denied' });
   assert.ok(!d.db.store.has('inbox_push_devices/device-abcdef01'));
 });
 
@@ -185,7 +186,7 @@ test('a failed test alert is reported to the owner', async () => {
 
 test('both inbox users can register a phone; the record says whose it is', async () => {
   const { d } = mk();
-  const WIFE = { token: { email: 'nutsamargiani@gmail.com', email_verified: true } };
+  const WIFE = { token: signedIn('nutsamargiani@gmail.com', { email_verified: true }) };
   await C.alerts(WIFE, { action: 'register', deviceId: 'device-wife-001', subscription: goodSub }, d);
   const saved = d.db.store.get('inbox_push_devices/device-wife-001');
   assert.strictEqual(saved.email, 'nutsamargiani@gmail.com');

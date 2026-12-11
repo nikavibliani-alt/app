@@ -4,8 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const C = require('../controllers/inboxReply');
 const L = require('../lib/inboxReply');
+const { signedIn } = require('./helpers/signin');
 
-const OWNER = { token: { email: 'nikavibliani@gmail.com', email_verified: true } };
+const OWNER = { token: signedIn('nikavibliani@gmail.com', { email_verified: true }) };
 const NUM = '3000000001';
 const GUEST_ADDR = `${NUM}-aa11.bb22.cc33.dd44@guest.booking.com`;
 const CID = 'client-id-0001';
@@ -83,7 +84,7 @@ test('check-in request link is the request page with no answer chosen', () => {
 test('send: only the owner, and bad input is refused', async () => {
   const db = fakeDb(seed());
   await assert.rejects(C.sendReply(null, { bookingNumber: NUM, clientId: CID, text: 'x' }, deps(db)), { code: 'permission-denied' });
-  await assert.rejects(C.sendReply({ token: { email: 'a@b.c', email_verified: true } }, { bookingNumber: NUM, clientId: CID, text: 'x' }, deps(db)), { code: 'permission-denied' });
+  await assert.rejects(C.sendReply({ token: signedIn('a@b.c', { email_verified: true }) }, { bookingNumber: NUM, clientId: CID, text: 'x' }, deps(db)), { code: 'permission-denied' });
   await assert.rejects(C.sendReply(OWNER, { bookingNumber: 'abc', clientId: CID, text: 'x' }, deps(db)), { code: 'invalid-argument' });
   await assert.rejects(C.sendReply(OWNER, { bookingNumber: NUM, clientId: 'x', text: 'x' }, deps(db)), { code: 'invalid-argument' });
   await assert.rejects(C.sendReply(OWNER, { bookingNumber: NUM, clientId: CID, text: '  ' }, deps(db)), { code: 'invalid-argument' });
@@ -269,8 +270,8 @@ test('poke: only the Apps Script web app address, key in the body, gives up on a
   await assert.rejects(C.pokeWebApp(url, 'secret', slow, 20), /aborted/);
 });
 
-const WIFE = { token: { email: 'nutsamargiani@gmail.com', email_verified: true } };
-const STRANGER = { token: { email: 'someone@example.com', email_verified: true } };
+const WIFE = { token: signedIn('nutsamargiani@gmail.com', { email_verified: true }) };
+const STRANGER = { token: signedIn('someone@example.com', { email_verified: true }) };
 
 test('both inbox users can send, and the reply says who sent it', async () => {
   for (const [auth, email, name] of [[OWNER, 'nikavibliani@gmail.com', 'Nika'], [WIFE, 'nutsamargiani@gmail.com', 'Nutsa']]) {
@@ -285,7 +286,7 @@ test('both inbox users can send, and the reply says who sent it', async () => {
   }
   const db = fakeDb(seed());
   await assert.rejects(C.sendReply(STRANGER, { bookingNumber: NUM, clientId: CID, text: 'Hello' }, deps(db)), { code: 'permission-denied' });
-  await assert.rejects(C.sendReply({ token: { email: 'nutsamargiani@gmail.com', email_verified: false } }, { bookingNumber: NUM, clientId: CID, text: 'Hello' }, deps(db)), { code: 'permission-denied' });
+  await assert.rejects(C.sendReply({ token: signedIn('nutsamargiani@gmail.com', { email_verified: false }) }, { bookingNumber: NUM, clientId: CID, text: 'Hello' }, deps(db)), { code: 'permission-denied' });
 });
 
 test('the check-in link callable is open to both inbox users and nobody else', async () => {
@@ -297,7 +298,7 @@ test('the check-in link callable is open to both inbox users and nobody else', a
 test('the allowed-people list: one list on the server, the sign-in screen matches it', async () => {
   const A = require('../lib/inboxAccess');
   assert.deepStrictEqual(A.INBOX_EMAILS, ['nikavibliani@gmail.com', 'nutsamargiani@gmail.com']);
-  assert.strictEqual(A.inboxUser({ token: { email: 'NutsaMargiani@Gmail.com', email_verified: true } }).name, 'Nutsa');
+  assert.strictEqual(A.inboxUser({ token: signedIn('NutsaMargiani@Gmail.com', { email_verified: true }) }).name, 'Nutsa');
   assert.strictEqual(A.inboxUser(null), null);
   assert.strictEqual(A.inboxUser({ token: { email: 'nikavibliani@gmail.com' } }), null, 'unverified email');
   const client = await import('../../shared/inbox-auth.js');
@@ -348,7 +349,7 @@ test('a queued reply marks the conversation: sending, who replied, wait ended; t
 });
 
 test('send: refuses when a guest message or another person replied after what the sender saw, unless forced', async () => {
-  const OTHER = { token: { email: 'nutsamargiani@gmail.com', email_verified: true } };
+  const OTHER = { token: signedIn('nutsamargiani@gmail.com', { email_verified: true }) };
   // the sender saw up to gmail-new; Nutsa replied after that
   const base = seed();
   base[`inbox_conversations/${NUM}/messages/host-nutsa`] = { direction: 'host', text: 'Hello, parking is free.\nSee you.', sentAt: T(300), status: 'sent', sentBy: 'nutsamargiani@gmail.com', sentByName: 'Nutsa' };

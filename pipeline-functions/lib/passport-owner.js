@@ -9,7 +9,7 @@
 const crypto = require('crypto');
 
 const OWNER_EMAIL = 'nikavibliani@gmail.com';
-const OWNER_GOOGLE_ID_SHA256 = '9270da3fd8e4120d9cfa41cc695c6882b2341a5ee8d1d5428ed404cbe88110ee';   // pinned after the owner's first opening
+const OWNER_GOOGLE_ID_SHA256 = require('./google-account').PINS.owner;
 
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 

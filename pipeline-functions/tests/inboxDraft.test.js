@@ -7,8 +7,9 @@ const path = require('path');
 const crypto = require('crypto');
 const D = require('../lib/inboxDraft');
 const C = require('../controllers/inboxDraft');
+const { signedIn } = require('./helpers/signin');
 
-const OWNER = { token: { email: 'nikavibliani@gmail.com', email_verified: true } };
+const OWNER = { token: signedIn('nikavibliani@gmail.com', { email_verified: true }) };
 const BN = '4000000001';
 const T0 = Date.UTC(2026, 9, 19, 10, 0, 0);
 
@@ -386,8 +387,8 @@ test('at most 6 drafts per conversation per hour, and a daily cap', async () => 
 
 test('discard: both inbox users, nobody else', async () => {
   const d = mk({ seed: baseSeed({ aiDraft: { kind: 'reply', text: 'x' } }) });
-  await assert.rejects(C.discardDraft({ token: { email: 'someone@example.com', email_verified: true } }, { bookingNumber: BN }, d), { code: 'permission-denied' });
-  assert.deepStrictEqual(await C.discardDraft({ token: { email: 'nutsamargiani@gmail.com', email_verified: true } }, { bookingNumber: BN }, d), { ok: true });
+  await assert.rejects(C.discardDraft({ token: signedIn('someone@example.com', { email_verified: true }) }, { bookingNumber: BN }, d), { code: 'permission-denied' });
+  assert.deepStrictEqual(await C.discardDraft({ token: signedIn('nutsamargiani@gmail.com', { email_verified: true }) }, { bookingNumber: BN }, d), { ok: true });
   d.db.store.set(`inbox_conversations/${BN}`, { ...conv(d), aiDraft: { kind: 'reply', text: 'x' } });
   await assert.rejects(C.discardDraft(null, { bookingNumber: BN }, d), { code: 'permission-denied' });
   await assert.rejects(C.discardDraft(OWNER, { bookingNumber: 'abc' }, d), { code: 'invalid-argument' });

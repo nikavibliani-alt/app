@@ -68,6 +68,8 @@ const num = v => Math.max(parseInt(String(v == null ? '' : v), 10) || 0, 0);
 const headCount = r => num(r.guests) || num(r.guestCount) || num(r.adults) + num(r.children || r.child || r.kids);
 const bare = s => String(s || '').replace(/\s+0\d+\s+/, ' ').replace(/\s+/g, ' ').trim();   // room tags like " 02 " out of names
 const live = r => String(r.status || '').toUpperCase() !== 'CANCELLED';
+// a stored photo address is later shown as a link in the owner's admin: only https is ever stored
+const photos_ = list => (Array.isArray(list) ? list : []).filter(p => p && /^https:\/\//i.test(String(p.url || ''))).slice(0, 50);
 
 /** The booking an arrival form belongs to: the one it names, else the same name on the same dates. */
 function bookingOf(form, bookings) {
@@ -163,7 +165,7 @@ async function write(ctx, p, s, data) {
     if (p.op === 'update') for (const k of Object.keys(patch)) delete patch[k];   // update only adds ready photos
     if (patch.done === true && patch.doneBy !== undefined) { patch.doneBy = s.link.name || ''; patch.doneByLinkId = s.token; }
     const photos = data.readyPhotos && data.readyPhotos.__arrayUnion;
-    if (Array.isArray(photos)) patch.readyPhotos = { __arrayUnion: photos.slice(0, 50) };
+    if (photos_(photos).length) patch.readyPhotos = { __arrayUnion: photos_(photos) };
     if (!Object.keys(patch).length) return no();
     await ctx.writeDoc(col, id, values(ctx, patch), true);
     return { ok: true };
@@ -181,15 +183,15 @@ async function write(ctx, p, s, data) {
     const existing = await ctx.getDocData(col, id);
     if (p.op === 'set' && !merge) {
       if (existing || !s.has(data.roomCode)) return no();
-      const record = { ...pick(data, REPORT_FIELDS), guest: await departingGuest(ctx, data.roomCode, String(data.reportDate || today(ctx))),
+      const record = { ...pick(data, REPORT_FIELDS), ...(data.photos !== undefined ? { photos: photos_(data.photos) } : {}), guest: await departingGuest(ctx, data.roomCode, String(data.reportDate || today(ctx))),
         reportedBy: { name: s.link.name || '', linkId: s.token }, status: 'open' };
       await ctx.writeDoc(col, id, values(ctx, record), false);
       return { ok: true };
     }
     if (!existing || !s.has(existing.roomCode) || p.op !== 'update') return no();
-    const photos = data.photos && data.photos.__arrayUnion;
-    if (!Array.isArray(photos) || !photos.length) return no();
-    await ctx.writeDoc(col, id, values(ctx, { photos: { __arrayUnion: photos.slice(0, 50) }, photoCount: { __increment: photos.length } }), true);
+    const photos = photos_(data.photos && data.photos.__arrayUnion);
+    if (!photos.length) return no();
+    await ctx.writeDoc(col, id, values(ctx, { photos: { __arrayUnion: photos }, photoCount: { __increment: photos.length } }), true);
     return { ok: true };
   }
   return no();

@@ -5,10 +5,13 @@ service firebase.storage {
     function isOwner() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email in ['nikavibliani@gmail.com'];
+        && request.auth.token.email in ['nikavibliani@gmail.com']
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.firebase.identities['google.com'].size() == 1
+        && hashing.sha256(request.auth.token.firebase.identities['google.com'][0]).toHexString().lower() == '9270da3fd8e4120d9cfa41cc695c6882b2341a5ee8d1d5428ed404cbe88110ee';
     }
     // Passports: no browser can read, list or write them, not even the admin's. Guests add one through
-    // passportUpload; the admin opens one through passportLink (a two-minute link). Both are recorded.
+    // passportUpload; the owner sees one through passportView. Both are recorded.
     match /passport_uploads/{allPaths=**} {
       allow read, write: if false;
     }

@@ -2,6 +2,12 @@
 <html lang="ka">
 <head>
 <meta charset="UTF-8">
+<script>/* safe-values */
+// Stored values are untrusted. jsArg keeps one a value inside a quoted handler string; safeUrl lets only https,
+// the page's own files and its own previews become links or pictures.
+window.jsArg=v=>String(v??'').replace(/[^A-Za-z0-9 _.:\/@-]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+window.safeUrl=u=>{const s=String(u??'').trim(),t=s.replace(/[\u0000-\u0020]/g,'');return /^(https:|blob:|data:image\/(png|jpe?g|webp|gif)[;,])/i.test(t)||!/^[^\/?#]*:|^\/\//.test(t)?s:'';};
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -690,7 +696,7 @@ function thumbHtml(p,i){
   const st=p.state==='uploading'?`<div class="thumb__p">${Math.round((p.progress||0)*100)}%</div>`
     :p.state==='error'?`<div class="thumb__p err">!</div>`:p.state==='done'?`<div class="thumb__p ok">✓</div>`:'';
   const x=(!draft.sending&&p.state!=='done')?`<button type="button" class="thumb__x" data-act="rmphoto" data-i="${i}" aria-label="${esc(t('removePhoto'))}">×</button>`:'';
-  return `<div class="thumb" data-pid="${p.id}"><img src="${p.thumb}" alt="">${x}${st}</div>`;
+  return `<div class="thumb" data-pid="${p.id}"><img src="${esc(safeUrl(p.thumb))}" alt="">${x}${st}</div>`;
 }
 function renderReportSheet(){
   const d=draft;if(!d)return;
@@ -811,7 +817,7 @@ function openReports(roomCode,dateStr){
       <div class="rep__meta">${esc(r.reportDate)} ${esc(time)}${r.urgent?`<span class="tag">${esc(t('urgent'))}</span>`:''} · ${esc(t('photosN',{n:(r.photos||[]).length}))}</div>
       ${(r.categories||[]).length?`<div class="rep__cats">${esc(r.categories.map(c=>t(CAT_KEY[c]||'catOther')).join(' · '))}</div>`:''}
       ${r.description?`<div class="rep__txt">${esc(r.description)}</div>`:''}
-      <div class="thumbs">${(r.photos||[]).map(p=>`<div class="thumb"><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt=""></a></div>`).join('')}</div>
+      <div class="thumbs">${(r.photos||[]).map(p=>`<div class="thumb"><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener"><img src="${esc(safeUrl(p.url))}" alt=""></a></div>`).join('')}</div>
       <button type="button" class="bigbtn alt" style="width:100%" data-act="addmore" data-id="${esc(r.id)}">${esc(t('addMorePhotos'))}</button>
     </div>`;}).join('');
   $('sheet').dataset.room=roomCode;$('sheet').dataset.date=dateStr;

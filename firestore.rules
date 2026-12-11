@@ -4,14 +4,18 @@ rules_version = '2';
 // The admin list is repeated in shared/admin-auth.js and pipeline-functions/lib/adminAccess.js.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedInAs(emails) {
+    // Google sign-in with one pinned account: a verified email alone is not enough.
+    function googleAccount(email, pin) {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email in emails;
+        && request.auth.token.email == email
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.firebase.identities['google.com'].size() == 1
+        && hashing.sha256(request.auth.token.firebase.identities['google.com'][0]).toHexString().lower() == pin;
     }
-    function isOwner() { return signedInAs(['nikavibliani@gmail.com']); }
+    function isOwner() { return googleAccount('nikavibliani@gmail.com', '9270da3fd8e4120d9cfa41cc695c6882b2341a5ee8d1d5428ed404cbe88110ee'); }
     // People who run the Booking.com guest inbox.
-    function isInboxUser() { return signedInAs(['nikavibliani@gmail.com', 'nutsamargiani@gmail.com']); }
+    function isInboxUser() { return isOwner() || googleAccount('nutsamargiani@gmail.com', '0d3bd73968d92b1ecb43b2c3b9da1aa2a1519cdb3d53fe46ce382d0aa9c2c730'); }
     // Written only by server code (which these rules do not apply to). The passport and sign-in records are also not
     // readable from a browser: nobody, the owner included, can edit a log line.
     function serverOnly(c) { return c.matches('whatsapp_.*') || c.matches('inbox_.*') || c.matches('passport_(log|views|cleanup|sentry|state)') || c.matches('admin_signins') || c.matches('security_devices'); }

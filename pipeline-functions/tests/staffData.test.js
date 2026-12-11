@@ -152,3 +152,15 @@ test('damage reports and ready photos: own rooms; the reporter is the link', asy
   assert.equal(ready.ok, true);
   assert.deepEqual([d['hk_status/6-1_2026-10-12'].readyPhotos, d['hk_status/6-1_2026-10-12'].done], [{ union: [rec] }, false]);
 });
+
+test('a photo address must be https: nothing else is stored', async () => {
+  const d = seed();
+  const good = { url: 'https://firebasestorage.googleapis.com/v0/b/x/o/a', name: 'a.jpg' };
+  const bad = [{ url: 'javascript:alert(1)', name: 'x' }, { url: 'data:text/html,x' }, { url: 'http://evil.test/a' }, 'javascript:alert(1)', null];
+  await run(d, { op: 'set', col: 'hk_damage_reports', id: 'd7', data: { reportId: 'd7', roomCode: '6-1', reportDate: '2026-10-12', photos: [good, ...bad] } });
+  assert.deepEqual(d['hk_damage_reports/d7'].photos, [good]);
+  await run(d, { op: 'update', col: 'hk_damage_reports', id: 'd7', data: { photos: { __arrayUnion: [bad[0], good] } } });
+  assert.deepEqual(d['hk_damage_reports/d7'].photos, { union: [good] });
+  await run(d, { op: 'update', col: 'hk_status', id: '6-1_2026-10-12', data: { readyPhotos: { __arrayUnion: [bad[0], good] } } });
+  assert.deepEqual(d['hk_status/6-1_2026-10-12'].readyPhotos, { union: [good] });
+});

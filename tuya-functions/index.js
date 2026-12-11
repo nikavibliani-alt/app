@@ -34,10 +34,14 @@ const TUYA_ACCESS_SECRET  = defineSecret('TUYA_ACCESS_SECRET');
 const INTERNAL_CALL_KEY   = defineSecret('INTERNAL_CALL_KEY');
 const TUYA_SECRETS        = [TUYA_ACCESS_ID, TUYA_ACCESS_SECRET];
 const OWNER_EMAILS        = ['nikavibliani@gmail.com'];
+const OWNER_GOOGLE_ID_SHA256 = '9270da3fd8e4120d9cfa41cc695c6882b2341a5ee8d1d5428ed404cbe88110ee';   // the same pin as pipeline-functions/lib/google-account.js
+
 /** The manual lock actions are for the owner (Google login) or our own server (internal key); nobody else. */
 function requireOwnerOrServer(request) {
     const t = request.auth && request.auth.token;
-    if (t && t.email_verified === true && OWNER_EMAILS.includes(t.email)) return;
+    const ids = (t && t.firebase && t.firebase.identities && t.firebase.identities['google.com']) || [];
+    if (t && t.email_verified === true && OWNER_EMAILS.includes(t.email) && t.firebase.sign_in_provider === 'google.com'
+        && ids.length === 1 && crypto.createHash('sha256').update(String(ids[0])).digest('hex') === OWNER_GOOGLE_ID_SHA256) return;
     const key = request.rawRequest && request.rawRequest.get('x-maxela-internal');
     if (key && key === INTERNAL_CALL_KEY.value()) return;
     throw new HttpsError('permission-denied', 'Not allowed');

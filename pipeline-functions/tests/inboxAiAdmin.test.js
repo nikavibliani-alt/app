@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const X = require('../controllers/inboxAiAdmin');
+const { signedIn } = require('./helpers/signin');
 
-const NIKA = { token: { email: 'nikavibliani@gmail.com', email_verified: true } };
+const NIKA = { token: signedIn('nikavibliani@gmail.com', { email_verified: true }) };
 const BN = '6000000001';
 const stamp = m => ({ toMillis: () => m });
 const NOW = Date.UTC(2026, 10, 10, 8, 0, 0);
@@ -34,7 +35,7 @@ const conv = extra => ({ [`inbox_conversations/${BN}`]: { guestName: 'Test Guest
 
 test('only inbox users', async () => {
   await assert.rejects(X.aiAction(null, { bookingNumber: BN, action: 'stop' }, deps(fakeDb(conv()))), { code: 'permission-denied' });
-  await assert.rejects(X.aiKnowledge({ token: { email: 'a@b.c', email_verified: true } }, { action: 'list' }, deps(fakeDb())), { code: 'permission-denied' });
+  await assert.rejects(X.aiKnowledge({ token: signedIn('a@b.c', { email_verified: true }) }, { action: 'list' }, deps(fakeDb())), { code: 'permission-denied' });
 });
 
 test('stop cancels the wait; pause and resume', async () => {

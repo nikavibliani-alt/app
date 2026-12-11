@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script>/* safe-values */
+// Stored values are untrusted. jsArg keeps one a value inside a quoted handler string; safeUrl lets only https,
+// the page's own files and its own previews become links or pictures.
+window.jsArg=v=>String(v??'').replace(/[^A-Za-z0-9 _.:\/@-]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+window.safeUrl=u=>{const s=String(u??'').trim(),t=s.replace(/[\u0000-\u0020]/g,'');return /^(https:|blob:|data:image\/(png|jpe?g|webp|gif)[;,])/i.test(t)||!/^[^\/?#]*:|^\/\//.test(t)?s:'';};
+</script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -2088,16 +2094,16 @@ function renderGuestSettings(){
   if(!root)return;
   const vis=gsVisibility[gsProp]||{};
   const preview=GP_TILES.map(t=>`<div class="gp-tile${vis[t.id]!==false?' on':''}"><span class="gp-tile__icon">${gpIcon(t.icon,16)}</span>${esc(t.label)}</div>`).join('');
-  const props=GP_PROPS.map(p=>`<button type="button" class="gp-prop${p.id===gsProp?' active':''}" onclick="gsSelectProp('${p.id}')">${esc(p.label)}</button>`).join('');
+  const props=GP_PROPS.map(p=>`<button type="button" class="gp-prop${p.id===gsProp?' active':''}" onclick="gsSelectProp('${jsArg(p.id)}')">${esc(p.label)}</button>`).join('');
   const row=(t)=>{
     const on=vis[t.id]!==false;
     const svc=gsServices.find(s=>s.id===t.id);
     const sub=t.group==='service'&&svc?(svc.price?svc.price+' GEL':'')+(svc.note?' · '+svc.note:''):t.group==='content'?'Tap to edit copy':'Shown on guest home';
-    const chev=t.noEdit?'':`<button type="button" class="gp-row__chev" onclick="event.stopPropagation();openGpEditor('${t.id}')">›</button>`;
-    return`<div class="gp-row" ${!t.noEdit?`onclick="openGpEditor('${t.id}')" style="cursor:pointer"`:''}>
+    const chev=t.noEdit?'':`<button type="button" class="gp-row__chev" onclick="event.stopPropagation();openGpEditor('${jsArg(t.id)}')">›</button>`;
+    return`<div class="gp-row" ${!t.noEdit?`onclick="openGpEditor('${jsArg(t.id)}')" style="cursor:pointer"`:''}>
       <div class="gp-row__icon">${gpIcon(t.icon)}</div>
       <div class="gp-row__body"><div class="gp-row__title">${esc(t.label)}</div><div class="gp-row__sub">${esc(sub)}</div></div>
-      <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" ${on?'checked':''} onchange="gsToggle('${t.id}',this.checked)"><span class="switch-track"></span></label>
+      <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" ${on?'checked':''} onchange="gsToggle('${jsArg(t.id)}',this.checked)"><span class="switch-track"></span></label>
       ${chev}
     </div>`;
   };
@@ -2114,7 +2120,7 @@ function renderGuestSettings(){
       return`<div class="gp-row">
       <div class="gp-row__icon">${gpIcon(t.icon)}</div>
       <div class="gp-row__body"><div class="gp-row__title">${esc(t.label)}</div><div class="gp-row__sub">Waiting screen tab</div></div>
-      <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" ${checked?'checked':''} onchange="gsToggleWaitingTab('${t.id}',this.checked)"><span class="switch-track"></span></label>
+      <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" ${checked?'checked':''} onchange="gsToggleWaitingTab('${jsArg(t.id)}',this.checked)"><span class="switch-track"></span></label>
     </div>`;}).join('')}
     <div class="gp-row gp-row--muted" style="opacity:.85">
       <div class="gp-row__icon">${gpIcon('transfer')}</div>
@@ -2184,7 +2190,7 @@ window.closeHrEditor=function(){
   hrUpdateSave();renderGuestSettings();
 };
 function hrLangChips(){
-  return`<div class="hr-langs">${HR_LANGS.map(l=>`<button type="button" class="hr-lang${_hr.lang===l?' active':''}" onclick="hrSetLang('${l}')">${HR_LANG_LABEL[l]}</button>`).join('')}</div>
+  return`<div class="hr-langs">${HR_LANGS.map(l=>`<button type="button" class="hr-lang${_hr.lang===l?' active':''}" onclick="hrSetLang('${jsArg(l)}')">${HR_LANG_LABEL[l]}</button>`).join('')}</div>
   <p class="apt-hint" style="margin:-4px 0 12px">${_hr.lang==='en'?'English is shown to every guest whose language is left empty.':'Empty fields show the English text.'}</p>`;
 }
 window.hrSetLang=function(l){_hr.lang=l;hrRender();};
@@ -2228,8 +2234,8 @@ function hrMainHtml(){
   const fields=HR_TEXT_FIELDS.map(([k,label,kind])=>{
     const val=hrLangVal(d.texts[k]),ph=_hr.lang==='en'?'':hrEn(d.texts[k]);
     return`<label class="apt-label">${label}</label>`+(kind==='textarea'
-      ?`<textarea class="apt-textarea" style="min-height:80px" dir="${_hr.lang==='ar'?'rtl':'ltr'}" placeholder="${esc(ph)}" oninput="hrSetText('${k}',this.value)">${esc(val)}</textarea>`
-      :`<input class="apt-input" dir="${_hr.lang==='ar'?'rtl':'ltr'}" value="${esc(val)}" placeholder="${esc(ph)}" oninput="hrSetText('${k}',this.value)">`);
+      ?`<textarea class="apt-textarea" style="min-height:80px" dir="${_hr.lang==='ar'?'rtl':'ltr'}" placeholder="${esc(ph)}" oninput="hrSetText('${jsArg(k)}',this.value)">${esc(val)}</textarea>`
+      :`<input class="apt-input" dir="${_hr.lang==='ar'?'rtl':'ltr'}" value="${esc(val)}" placeholder="${esc(ph)}" oninput="hrSetText('${jsArg(k)}',this.value)">`);
   }).join('');
   const copyOpts=HR_GROUPS.filter(g=>g.id!==_hr.group).map(g=>`<option value="${g.id}">${esc(g.label)}</option>`).join('');
   return`${hrLangChips()}
@@ -2263,7 +2269,7 @@ function hrRuleHtml(){
   const dirAttr=_hr.lang==='ar'?'rtl':'ltr';
   const icons=ICON_CHOICES.map(n=>{
     const on=!r.iconImage&&r.icon===n;
-    return`<button type="button" class="hr-ico${on?' on':''}" aria-label="${esc(n)}" onclick="hrSetIcon('${esc(n)}')">${ruleIconHtml({icon:n})}</button>`;
+    return`<button type="button" class="hr-ico${on?' on':''}" aria-label="${esc(n)}" onclick="hrSetIcon('${jsArg(n)}')">${ruleIconHtml({icon:n})}</button>`;
   }).join('');
   const smokeOn=r.iconImage===NO_SMOKING_IMG;
   const upOn=!!r.iconImage&&!smokeOn;
@@ -2276,11 +2282,11 @@ function hrRuleHtml(){
     </div></div>
     <div class="apt-card"><div class="apt-card-hd">Icon</div><div class="apt-card-bd">
       <div class="hr-icons">${icons}
-        <button type="button" class="hr-ico${smokeOn?' on':''}" aria-label="No smoking sign" onclick="hrSetIconImage('${NO_SMOKING_IMG}')"><img src="${NO_SMOKING_IMG}" alt="" width="24" height="24"></button>
+        <button type="button" class="hr-ico${smokeOn?' on':''}" aria-label="No smoking sign" onclick="hrSetIconImage('${jsArg(NO_SMOKING_IMG)}')"><img src="${NO_SMOKING_IMG}" alt="" width="24" height="24"></button>
       </div>
       <input type="file" id="hr-upload" accept="image/*" style="display:none" onchange="hrUploadIcon(this)">
       <button type="button" class="btn" style="width:100%;margin-top:10px" onclick="document.getElementById('hr-upload').click()">Upload image</button>
-      ${upOn?`<div class="hr-uploaded"><img src="${esc(r.iconImage)}" alt="" width="40" height="40"><span>Uploaded image</span></div>`:''}
+      ${upOn?`<div class="hr-uploaded"><img src="${esc(safeUrl(r.iconImage))}" alt="" width="40" height="40"><span>Uploaded image</span></div>`:''}
       <label class="hr-check"><input type="checkbox" ${r.notAllowed?'checked':''} onchange="hrSetFlag('notAllowed',this.checked)"> Show as a not-allowed sign (red circle with a slash)</label>
     </div></div>
     <div class="apt-card"><div class="apt-card-hd">Behaviour</div><div class="apt-card-bd">
@@ -2291,7 +2297,7 @@ function hrRuleHtml(){
       <label class="hr-check"><input type="radio" name="hr-scope" ${sc==='all'?'checked':''} onchange="hrSetScope('all')"> All apartments of ${esc(hrGroupLabel(_hr.group))}</label>
       <label class="hr-check"><input type="radio" name="hr-scope" ${sc==='only'?'checked':''} onchange="hrSetScope('only')"> Only these apartments</label>
       <label class="hr-check"><input type="radio" name="hr-scope" ${sc==='except'?'checked':''} onchange="hrSetScope('except')"> All apartments except these</label>
-      ${sc!=='all'?`<div class="hr-rooms">${rooms.map(x=>`<label class="hr-check"><input type="checkbox" ${sel.has(x.roomCode)?'checked':''} onchange="hrToggleRoom('${esc(x.roomCode)}',this.checked)"> ${esc((x.displayCode||x.roomCode)+' · '+(x.displayName||''))}</label>`).join('')||'<div class="hr-empty">No apartments found.</div>'}</div>`:''}
+      ${sc!=='all'?`<div class="hr-rooms">${rooms.map(x=>`<label class="hr-check"><input type="checkbox" ${sel.has(x.roomCode)?'checked':''} onchange="hrToggleRoom('${jsArg(x.roomCode)}',this.checked)"> ${esc((x.displayCode||x.roomCode)+' · '+(x.displayName||''))}</label>`).join('')||'<div class="hr-empty">No apartments found.</div>'}</div>`:''}
       ${sc==='only'&&!sel.size?'<p class="apt-hint" style="color:var(--red);font-weight:600">Tick at least one apartment</p>':''}
     </div></div>
     <div class="apt-card"><div class="apt-card-hd">Preview</div><div class="apt-card-bd"><div id="hr-preview-box">${hrPreviewHtml()}</div></div></div>`;
@@ -2417,7 +2423,7 @@ window.openGpEditor=function(ctx){
     const media=data.parkingMediaUrl||'';
     const isVideo=/\.(mp4|mov|webm|avi)(\?|$)/i.test(media)||media.includes('/video/');
     const mediaPreview=media
-      ?`<div style="margin:8px 0">${isVideo?`<video controls playsinline style="width:100%;border-radius:12px" src="${esc(media)}"></video>`:`<img src="${esc(media)}" style="width:100%;border-radius:12px;object-fit:cover">`}
+      ?`<div style="margin:8px 0">${isVideo?`<video controls playsinline style="width:100%;border-radius:12px" src="${esc(safeUrl(media))}"></video>`:`<img src="${esc(safeUrl(media))}" style="width:100%;border-radius:12px;object-fit:cover">`}
          <button type="button" class="btn" style="width:100%;margin-top:6px" onclick="gpSetParking('parkingMediaUrl','')">Remove photo/video</button></div>`
       :'';
     body.innerHTML=`
@@ -2590,7 +2596,7 @@ function hkTeamRoomBlocks(){
     <div class="section-hd" style="margin-top:8px"><h2>${esc(g.title)}</h2></div>
     <div class="hk-team-rooms">${g.rooms.map(r=>{
       const on=selected.has(String(r.code).toLowerCase());
-      return`<label class="hk-team-room-chk"><input type="checkbox" ${on?'checked':''} onchange="hkToggleTeamRoom('${esc(r.code)}',this.checked)"><span class="hk-team-room-chk__code">${esc(r.code)}</span><span class="hk-team-room-chk__name">${esc(r.name)}</span></label>`;
+      return`<label class="hk-team-room-chk"><input type="checkbox" ${on?'checked':''} onchange="hkToggleTeamRoom('${jsArg(r.code)}',this.checked)"><span class="hk-team-room-chk__code">${esc(r.code)}</span><span class="hk-team-room-chk__name">${esc(r.name)}</span></label>`;
     }).join('')}</div>`).join('');
 }
 function renderHkTeamEdit(){
@@ -2713,18 +2719,18 @@ function renderBeddingCapacitySection(){
       const v=aptData[r.code]?.normalCapacity||'';
       return`<div class="hk-clean-row">
         <div class="hk-clean-row__meta"><div class="hk-clean-row__code">${esc(r.code)}</div><div class="hk-clean-row__name">${esc(r.name)}</div></div>
-        <input type="number" min="1" max="30" step="1" placeholder="${esc(String(capDefault||''))}" value="${esc(String(v))}" aria-label="Normal capacity for ${esc(r.code)}" oninput="hkSetRoomCapacity('${esc(r.code)}',this.value)">
+        <input type="number" min="1" max="30" step="1" placeholder="${esc(String(capDefault||''))}" value="${esc(String(v))}" aria-label="Normal capacity for ${esc(r.code)}" oninput="hkSetRoomCapacity('${jsArg(r.code)}',this.value)">
       </div>`;
     }).join('')}</div>`:'';
     return`<div class="hk-cap-card">
       <div class="hk-cap-card__hd">${esc(g.label)}</div>
       <div class="hk-cap-card__row">
         <label style="font-size:12px;color:var(--muted)">Normal capacity</label>
-        <input type="number" min="1" max="30" step="1" value="${esc(String(capDefault))}" aria-label="Category default capacity for ${esc(g.label)}" oninput="hkSetCategoryCapacity('${g.id}',this.value)">
+        <input type="number" min="1" max="30" step="1" value="${esc(String(capDefault))}" aria-label="Category default capacity for ${esc(g.label)}" oninput="hkSetCategoryCapacity('${jsArg(g.id)}',this.value)">
         <span style="font-size:12px;color:var(--muted)">guests</span>
       </div>
       <div class="hk-cap-card__applies">Applies to: ${codesList}</div>
-      <button type="button" class="btn hk-clean-expand" onclick="window.hkToggleCapDetail('${g.id}')">${open?'Hide per-room':'Per-room ▾'}</button>
+      <button type="button" class="btn hk-clean-expand" onclick="window.hkToggleCapDetail('${jsArg(g.id)}')">${open?'Hide per-room':'Per-room ▾'}</button>
       ${perRoomRows}
     </div>`;
   }).join('');
@@ -2785,8 +2791,8 @@ function renderHkSettings(){
         <div class="hk-team-card__sub">${(t.roomCodes||[]).length} apartments</div>
       </div>
       <div class="hk-team-card__actions">
-        <button type="button" class="btn" onclick="hkOpenTeamEdit('${esc(t.id)}')">Edit</button>
-        <button type="button" class="btn btn-danger" onclick="hkDeleteTeam('${esc(t.id)}')">Delete</button>
+        <button type="button" class="btn" onclick="hkOpenTeamEdit('${jsArg(t.id)}')">Edit</button>
+        <button type="button" class="btn btn-danger" onclick="hkDeleteTeam('${jsArg(t.id)}')">Delete</button>
       </div>
     </div>`).join('')}
     ${!_hkTeamEdit?`<button type="button" class="btn" style="width:100%;margin-bottom:12px" onclick="hkOpenTeamEdit(null)">+ Add team</button>`:''}
@@ -3099,11 +3105,11 @@ function renderWaSettings(){
   if(!waSettings.checkinInvite)waSettings.checkinInvite={...WA_MSG_DEFAULTS.checkinInvite};
   if(!waSettings.checkinInvite[_waInviteProp])waSettings.checkinInvite[_waInviteProp]=WA_MSG_DEFAULTS.checkinInvite[_waInviteProp]||'';
   const inviteChips=['{{firstName}}','{{checkinUrl}}'].map(t=>
-    `<button type="button" class="wa-chip" onclick="waInsertChip('wa-invite-editor','${t}')">${t}</button>`).join('');
+    `<button type="button" class="wa-chip" onclick="waInsertChip('wa-invite-editor','${jsArg(t)}')">${t}</button>`).join('');
   const failChips=['{{inputName}}','{{inputDate}}','{{inputRef}}','{{inputNameLine}}'].map(t=>
-    `<button type="button" class="wa-chip" onclick="waInsertChip('wa-search-failure','${t}')">${t}</button>`).join('');
+    `<button type="button" class="wa-chip" onclick="waInsertChip('wa-search-failure','${jsArg(t)}')">${t}</button>`).join('');
   const propPills=WA_INVITE_KEYS.map(k=>
-    `<button type="button" class="wa-prop${k.id===_waInviteProp?' active':''}" data-prop="${k.id}" onclick="waSelectInviteProp('${k.id}')">${esc(k.label)}</button>`).join('');
+    `<button type="button" class="wa-prop${k.id===_waInviteProp?' active':''}" data-prop="${k.id}" onclick="waSelectInviteProp('${jsArg(k.id)}')">${esc(k.label)}</button>`).join('');
   const activeKey=WA_INVITE_KEYS.find(k=>k.id===_waInviteProp)||WA_INVITE_KEYS[0];
   root.innerHTML=`
     <div class="wa-page">
@@ -3307,8 +3313,8 @@ function hkRenderLinkForm(){
     el.innerHTML=`<div class="hk-link-card"><div class="hk-link-card__name">Link created: ${esc(l.name)}</div>
       <div class="hk-link-card__url">${esc(hkStaffLinkUrl(l.token))}</div>
       <div class="hk-link-card__actions">
-        <button type="button" class="btn" onclick="hkCopyLink('${l.token}')">Copy</button>
-        <button type="button" class="btn" onclick="hkWaLink('${l.token}')">WhatsApp</button>
+        <button type="button" class="btn" onclick="hkCopyLink('${jsArg(l.token)}')">Copy</button>
+        <button type="button" class="btn" onclick="hkWaLink('${jsArg(l.token)}')">WhatsApp</button>
         <button type="button" class="btn btn-primary" onclick="hkCloseNewLink()">Done</button>
       </div></div>`;
     return;
@@ -3357,12 +3363,12 @@ function hkRenderLinkList(){
       <div class="hk-link-card__top"><div class="hk-link-card__name">${esc(l.name||'—')}</div>
         <span class="pill ${active?'pill-ok':'pill-pending'}">${active?'Active':'Revoked'}</span></div>
       <div class="hk-link-card__sub">${esc(hkLinkTeamLabels(l))} · last opened ${esc(hkLinkAgo(l.lastSeenAt))}</div>
-      ${active?`${HK_DAMAGE_ENABLED?`<label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;margin-top:8px;cursor:pointer"><input type="checkbox" style="width:20px;height:20px"${l.canReportDamage!==false?' checked':''} onchange="hkSetLinkDamage('${esc(l.token)}',this.checked)">Damage reports</label>`:''}
+      ${active?`${HK_DAMAGE_ENABLED?`<label style="display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;margin-top:8px;cursor:pointer"><input type="checkbox" style="width:20px;height:20px"${l.canReportDamage!==false?' checked':''} onchange="hkSetLinkDamage('${jsArg(l.token)}',this.checked)">Damage reports</label>`:''}
       <div class="hk-link-card__actions">
-        <button type="button" class="btn" onclick="hkCopyLink('${esc(l.token)}')">Copy</button>
-        <button type="button" class="btn" onclick="hkWaLink('${esc(l.token)}')">WhatsApp</button>
-        <button type="button" class="btn" onclick="hkOpenEditLink('${esc(l.token)}')">Edit</button>
-        <button type="button" class="btn btn-danger" onclick="hkRevokeLink('${esc(l.token)}')">Revoke</button>
+        <button type="button" class="btn" onclick="hkCopyLink('${jsArg(l.token)}')">Copy</button>
+        <button type="button" class="btn" onclick="hkWaLink('${jsArg(l.token)}')">WhatsApp</button>
+        <button type="button" class="btn" onclick="hkOpenEditLink('${jsArg(l.token)}')">Edit</button>
+        <button type="button" class="btn btn-danger" onclick="hkRevokeLink('${jsArg(l.token)}')">Revoke</button>
       </div>`:''}
     </div>`;
   }).join('');
@@ -3463,12 +3469,12 @@ function dmgOrigDiffers(r){
 function dmgPlatform(g){return SOURCE_BADGES[String(g?.source||'').toLowerCase()]?.label||(g?.source?g.source:'Direct');}
 function dmgRender(){
   const root=document.getElementById('damage-root');if(!root)return;
-  const chips=[['open','Open'],['claim_filed','Claim filed'],['all','All']].map(([id,l])=>`<button type="button" class="filter-chip${_dmgFilter===id?' active':''}" onclick="dmgSetFilter('${id}')">${l}</button>`).join('');
+  const chips=[['open','Open'],['claim_filed','Claim filed'],['all','All']].map(([id,l])=>`<button type="button" class="filter-chip${_dmgFilter===id?' active':''}" onclick="dmgSetFilter('${jsArg(id)}')">${l}</button>`).join('');
   const list=dmgReports.filter(r=>_dmgFilter==='all'||(r.status||'open')===_dmgFilter);
   root.innerHTML=`<div class="filter-row">${chips}</div>`+(list.length?list.map(r=>{
     const g=r.guest,dl=dmgDeadline(r);
     const cats=(r.categories||[]).map(c=>DMG_CATS[c]||c).join(', ');
-    return`<div class="dmg-row" onclick="dmgOpen('${esc(r.id)}')">
+    return`<div class="dmg-row" onclick="dmgOpen('${jsArg(r.id)}')">
       <div class="dmg-row__top"><span class="dmg-row__room">${esc(r.roomCode)}${r.urgent?'<span class="dmg-tag">URGENT</span>':''}</span><span class="dmg-tag st">${esc(DMG_STATUS[r.status||'open']||r.status)}</span></div>
       <div class="dmg-row__sub">${esc(r.reportDate)} · ${esc(r.reportedBy?.name||'—')} · ${(r.photos||[]).length} photo${(r.photos||[]).length===1?'':'s'}${cats?' · '+esc(cats):''}</div>
       <div class="dmg-row__sub">${g?esc(g.guestName||'Guest')+' · '+esc(dmgPlatform(g))+' · '+esc(g.checkin||'?')+' → '+esc(g.checkout||'?'):'No reservation linked'}</div>
@@ -3537,7 +3543,7 @@ function dmgRenderDetail(){
     resolved:`<div class="dmg-form"><label class="apt-label">Amount received (optional)</label><input class="apt-input" type="number" step="0.01" id="dmg-f-amount">
       <div class="dmg-actions"><button type="button" class="btn" onclick="dmgCancelForm()">Cancel</button><button type="button" class="btn btn-primary" onclick="dmgSaveResolved()">Save</button></div></div>`,
     edit:`<div class="dmg-form"><label class="apt-label">Damage types</label>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${Object.entries(DMG_CATS).map(([c,l])=>`<button type="button" class="filter-chip${(f?.cats||[]).includes(c)?' active':''}" onclick="dmgToggleCat('${c}')">${l}</button>`).join('')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${Object.entries(DMG_CATS).map(([c,l])=>`<button type="button" class="filter-chip${(f?.cats||[]).includes(c)?' active':''}" onclick="dmgToggleCat('${jsArg(c)}')">${l}</button>`).join('')}</div>
       <label class="apt-label">Description</label><textarea class="apt-textarea" id="dmg-f-desc" rows="4">${esc(f?.text??'')}</textarea>
       <div class="dmg-actions"><button type="button" class="btn" onclick="dmgCancelForm()">Cancel</button><button type="button" class="btn btn-primary" onclick="dmgSaveEdit()">Save</button></div></div>`,
     note:`<div class="dmg-form"><label class="apt-label">Note</label><textarea class="apt-textarea" id="dmg-f-note" rows="3"></textarea>
@@ -3560,7 +3566,7 @@ function dmgRenderDetail(){
     ${kv('Deadline',`<span class="dmg-row__dl ${dl.cls}" style="margin:0">${esc(dl.text)}</span>`)}
     ${r.claim?kv('Claim',esc(`${r.claim.platform||''} · filed ${r.claim.filedAt||'?'}${r.claim.caseNumber?' · #'+r.claim.caseNumber:''}`)):''}
     ${r.resolution?kv('Resolved',esc(`${r.resolution.resolvedAt||''}${r.resolution.amount!=null?' · '+r.resolution.amount:''}`)):''}
-    <div class="dmg-grid">${photos.map((p,i)=>`<div class="dmg-ph"><img src="${esc(p.url)}" loading="lazy" alt="" onclick="dmgLightbox(${i})"><div class="dmg-cap">${esc(dmgPhotoCaption(p))}${p.addedBy==='admin'?' · added by admin':''}<br><a href="${esc(p.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open original</a>${p.path?` · <a href="${esc(dmgVerifyUrl(p.path))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Verify on Google</a>`:''}</div></div>`).join('')||'<div class="empty" style="grid-column:1/-1;padding:12px">No photos</div>'}</div>
+    <div class="dmg-grid">${photos.map((p,i)=>`<div class="dmg-ph"><img src="${esc(safeUrl(p.url))}" loading="lazy" alt="" onclick="dmgLightbox(${i})"><div class="dmg-cap">${esc(dmgPhotoCaption(p))}${p.addedBy==='admin'?' · added by admin':''}<br><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open original</a>${p.path?` · <a href="${esc(safeUrl(dmgVerifyUrl(p.path)))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Verify on Google</a>`:''}</div></div>`).join('')||'<div class="empty" style="grid-column:1/-1;padding:12px">No photos</div>'}</div>
     ${f?forms[f.kind]||'':''}
     <div class="dmg-actions">
       ${(r.status||'open')==='open'?'':`<button type="button" class="btn" onclick="dmgSetStatus('open')">Reopen</button>`}
@@ -3570,8 +3576,8 @@ function dmgRenderDetail(){
       <button type="button" class="btn" onclick="dmgShowForm('edit')">Edit</button>
       <button type="button" class="btn" onclick="dmgShowForm('note')">Add note</button>
       <button type="button" class="btn" onclick="dmgAddPhotos()">Add photos</button>
-      ${g?.guestFormId?`<button type="button" class="btn" onclick="dmgOpenGuest('${esc(g.guestFormId)}')">Guest record</button>`:''}
-      <button type="button" class="btn btn-primary" style="flex:1 1 100%" onclick="generateDamageEvidence('${esc(r.id)}')">Evidence document</button>
+      ${g?.guestFormId?`<button type="button" class="btn" onclick="dmgOpenGuest('${jsArg(g.guestFormId)}')">Guest record</button>`:''}
+      <button type="button" class="btn btn-primary" style="flex:1 1 100%" onclick="generateDamageEvidence('${jsArg(r.id)}')">Evidence document</button>
     </div>
     ${(r.adminNotes||[]).length?`<div class="section-hd"><h2>Notes</h2></div>`+(r.adminNotes||[]).map(n=>`<div class="dmg-note"><b>${esc(String(n.at||'').replace('T',' ').slice(0,16))}</b> · ${esc(n.text)}</div>`).join(''):''}
   </div>`;
@@ -3698,7 +3704,7 @@ document.getElementById('dmg-file')?.addEventListener('change',async ev=>{
 window.dmgLightbox=function(i){
   const r=dmgReports.find(x=>x.id===_dmgOpenId);const p=r?.photos?.[i];if(!p)return;
   const lb=document.getElementById('dmg-lightbox');lb.hidden=false;
-  lb.innerHTML=`<img src="${esc(p.url)}" alt=""><div class="cap">${esc(dmgPhotoCaption(p))}${p.name?'<br>'+esc(p.name):''}<br><a href="${esc(p.url)}" target="_blank" rel="noopener" style="color:#9cf" onclick="event.stopPropagation()">Open original</a>${p.path?` · <a href="${esc(dmgVerifyUrl(p.path))}" target="_blank" rel="noopener" style="color:#9cf" onclick="event.stopPropagation()">Verify on Google</a>`:''}</div>`;
+  lb.innerHTML=`<img src="${esc(safeUrl(p.url))}" alt=""><div class="cap">${esc(dmgPhotoCaption(p))}${p.name?'<br>'+esc(p.name):''}<br><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener" style="color:#9cf" onclick="event.stopPropagation()">Open original</a>${p.path?` · <a href="${esc(safeUrl(dmgVerifyUrl(p.path)))}" target="_blank" rel="noopener" style="color:#9cf" onclick="event.stopPropagation()">Verify on Google</a>`:''}</div>`;
 };
 window.dmgCloseLightbox=function(){const lb=document.getElementById('dmg-lightbox');lb.hidden=true;lb.innerHTML='';};
 
@@ -3737,7 +3743,7 @@ window.generateDamageEvidence=async function(id){
     <label style="${lab}">Signatory title *</label><input id="dmgdoc-sigtitle" type="text" value="${esc(_dmgDocCfg.sig.title||'')}" placeholder="Property Manager" style="${inp}">
     <div style="display:flex;gap:8px;margin-top:4px;">
       <button class="btn" style="flex:1" onclick="document.getElementById('dmgdoc-overlay').remove()">Cancel</button>
-      <button class="btn btn-primary" style="flex:1" onclick="dmgRunEvidence('${esc(id)}')">Generate</button>
+      <button class="btn btn-primary" style="flex:1" onclick="dmgRunEvidence('${jsArg(id)}')">Generate</button>
     </div></div>`;
   document.body.appendChild(ov);
 };
@@ -3798,9 +3804,9 @@ function dmgEvidenceHtml({r,prep,metas,propertyName,sigName,sigTitle,now,qr}){
     if(m&&m.md5Hash)lines.push('File fingerprint (MD5, computed by Google): <span class="mono">'+esc(m.md5Hash)+'</span>');
     const size=m&&m.size!=null?m.size:(p.size!=null?p.size:null);
     if(size!=null)lines.push('Size: '+mb(size));
-    if(verify)lines.push(`<a href="${esc(verify)}">Verify on Google</a>`);
-    return `<div class="ph"><img src="${esc(p.url)}" alt="${esc(label)} ${i+1}">
-      <div class="phrow"><div class="cap">${lines.join('<br>')}</div>${qrImg?`<div class="qr"><img src="${qrImg}" alt="QR: Google record"><div>Scan to verify</div></div>`:''}</div></div>`;
+    if(verify)lines.push(`<a href="${esc(safeUrl(verify))}">Verify on Google</a>`);
+    return `<div class="ph"><img src="${esc(safeUrl(p.url))}" alt="${esc(label)} ${i+1}">
+      <div class="phrow"><div class="cap">${lines.join('<br>')}</div>${qrImg?`<div class="qr"><img src="${esc(safeUrl(qrImg))}" alt="QR: Google record"><div>Scan to verify</div></div>`:''}</div></div>`;
   };
   const ready=(prep&&prep.readyPhotos)||[];
   const prepHtml=ready.length?`<h2>Before this stay — room prepared for this guest</h2>
@@ -3890,9 +3896,9 @@ function renderFailures(){
       <div class="card__name">${esc(info)}</div>
       <div class="card__sub">${esc(timeStr)} · ${esc(f.input_contact||'—')}</div>
       <div class="card__actions">
-        ${wa?`<a class="btn" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:'<button class="btn" disabled>WhatsApp</button>'}
-        <button class="btn btn-primary" onclick="resolveSearchFailure('${f.id}')">Resolve</button>
-        <button class="btn btn-danger" onclick="deleteSearchFailure('${f.id}')">Delete</button>
+        ${wa?`<a class="btn" href="${esc(safeUrl(wa))}" target="_blank" rel="noopener">WhatsApp</a>`:'<button class="btn" disabled>WhatsApp</button>'}
+        <button class="btn btn-primary" onclick="resolveSearchFailure('${jsArg(f.id)}')">Resolve</button>
+        <button class="btn btn-danger" onclick="deleteSearchFailure('${jsArg(f.id)}')">Delete</button>
       </div>
     </div>`;
   }).join('');
@@ -3946,7 +3952,7 @@ function unlockButtonHtml(roomForm,res){
   if(st.cls==='unlocked'||roomForm.manualUnlock===true){
     return'<button class="btn" disabled style="opacity:1;cursor:default">Access granted</button>';
   }
-  return`<button class="btn btn-primary" onclick="window.unlockGuest('${roomForm.id}')">Grant Access</button>`;
+  return`<button class="btn btn-primary" onclick="window.unlockGuest('${jsArg(roomForm.id)}')">Grant Access</button>`;
 }
 function pipelineRoomToast(r,okMsg){
   const warns=r?.data?.unlockWarnings;
@@ -4108,7 +4114,7 @@ function rebuildStayIndex(){
 }
 function stayOfRes(r){return stayChainOf(r,(_resCache||[]).filter(x=>x.roomCode===r.roomCode),_stayDec);}
 function stayButtons(a,b){
-  const call=status=>`event.stopPropagation();window.stayDecide('${esc(a.id)}','${esc(b.id)}','${status}')`;
+  const call=status=>`event.stopPropagation();window.stayDecide('${jsArg(a.id)}','${jsArg(b.id)}','${status}')`;
   return `<div class="stay-btns"><button type="button" class="btn btn-primary" onclick="${call('confirmed')}">Link</button><button type="button" class="btn" onclick="${call('rejected')}">Not the same guest</button></div>`;
 }
 function stayCardHtml(grp){
@@ -4159,7 +4165,7 @@ function stayDetailHtml(res,i){
   const moves=info.chain.flatMap(r=>[_stayIdx.get(r.id)?.movedFrom,_stayIdx.get(r.id)?.movedTo]).filter(Boolean);
   if(list.length<2&&!moves.length)return'';
   const line=r=>`<div class="stay-line">${esc(r.roomCode)} · ${esc(fmtDate(r.checkin))} – ${esc(fmtDate(r.checkout))}<span>#${esc(r.reservationNumber||r.id)}</span></div>`;
-  const small=(a,b,status,label)=>`<button type="button" class="stay-small" onclick="window.stayDecide('${esc(a.id)}','${esc(b.id)}','${status}')">${label}</button>`;
+  const small=(a,b,status,label)=>`<button type="button" class="stay-small" onclick="window.stayDecide('${jsArg(a.id)}','${jsArg(b.id)}','${jsArg(status)}')">${label}</button>`;
   const between=(a,b)=>{
     const status=stayLinkStatus(a,b,_stayDec);
     if(stayJoined(status))return `<div class="stay-link"><span>${status==='auto'?'Linked automatically':'Confirmed by you'}</span>${small(a,b,'rejected','Unlink')}</div>`;
@@ -4399,7 +4405,7 @@ function renderHcBanner(){
       const base=hcBaseNum(grp[0]);
       const rooms=[...new Set(grp.map(r=>r.roomCode||r.room).filter(Boolean))].join(' · ');
       const tot=hcTotal(grp);
-      return`<button type="button" class="hc-row" onclick="openHcDetail('${esc(base)}')"><div class="hc-row__a">#${esc(base)} · ${esc(_stripRoomNum(grp[0].guest||'Guest'))}</div><div class="hc-row__b">${esc(rooms)} · ${esc(fmtDate(grp[0].checkin))} – ${esc(fmtDate(grp[0].checkout))}${tot?' · '+esc(tot):''}</div></button>`;
+      return`<button type="button" class="hc-row" onclick="openHcDetail('${jsArg(base)}')"><div class="hc-row__a">#${esc(base)} · ${esc(_stripRoomNum(grp[0].guest||'Guest'))}</div><div class="hc-row__b">${esc(rooms)} · ${esc(fmtDate(grp[0].checkin))} – ${esc(fmtDate(grp[0].checkout))}${tot?' · '+esc(tot):''}</div></button>`;
     }).join('')+
     (list.length>3?`<button type="button" class="hc-more" onclick="hcBannerToggle()">${_hcBannerAll?'Show fewer':'Show all ('+list.length+')'}</button>`:'')+
     `</div>`;
@@ -4414,8 +4420,8 @@ function hcPanelHtml(base){
     <div class="hc-line">Online check-in: ${hcCheckinDone(docs)?'done':'not done'}</div>
     <p style="font-size:12px;color:var(--muted);margin-top:8px">The guest pays at the property. These bookings are often fake. Your choice is only a note; nothing is cancelled for you.</p>
     <div class="hc-panel__btns">${st
-      ?`<button type="button" class="btn" onclick="hcUndoReview('${b}')">Undo review</button>`
-      :`<button type="button" class="btn btn-primary" onclick="hcSetReview('${b}','verified')">Verified (real guest)</button><button type="button" class="btn" style="color:var(--red);border-color:#e8c4c4" onclick="hcSetReview('${b}','fake')">Fake</button>`}</div>
+      ?`<button type="button" class="btn" onclick="hcUndoReview('${jsArg(b)}')">Undo review</button>`
+      :`<button type="button" class="btn btn-primary" onclick="hcSetReview('${jsArg(b)}','verified')">Verified (real guest)</button><button type="button" class="btn" style="color:var(--red);border-color:#e8c4c4" onclick="hcSetReview('${jsArg(b)}','fake')">Fake</button>`}</div>
   </div>`;
 }
 window.hcSetReview=async function(base,status){
@@ -4500,16 +4506,16 @@ function renderCard(grp,mode){
   const name=_stripRoomNum(grp[0].guest||'')||'—';
   const rawPhone=(form?.contact||grp.reduce((p,r)=>p||r.phone||r.guest_phone||r.guestPhone||'','')||'').trim();
   const wa=buildWaUrl(normalizeWaPhone(rawPhone),name,!!form,sorted[0].roomCode);
-  const waBtn=wa?`<a class="btn" href="${wa}" target="_blank" rel="noopener" onclick="event.stopPropagation()">WhatsApp</a>`:`<button class="btn" disabled>WhatsApp</button>`;
+  const waBtn=wa?`<a class="btn" href="${esc(safeUrl(wa))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">WhatsApp</a>`:`<button class="btn" disabled>WhatsApp</button>`;
   let main='';
   if(mode==='upcoming')main='';   // future days: WhatsApp only
   else if(!form)main=`<button class="btn" disabled>Not registered</button>`;
   else if(form.blocked===true)main=`<button class="btn" disabled>Blocked</button>`;
   else{
     const gsx=guestStatus(form,sorted[0]);
-    if(gsx.cls==='unlocked')main=`<button class="btn" onclick="event.stopPropagation();window.toggleGuestAccess('${form.id}')">Remove access</button>`;
-    else if(gsx.cls==='disabled')main=`<button class="btn btn-primary" onclick="event.stopPropagation();window.toggleGuestAccess('${form.id}','on')">Give access</button>`;
-    else main=`<button class="btn btn-primary" onclick="event.stopPropagation();window.unlockGuest('${form.id}')">Give access</button>`;
+    if(gsx.cls==='unlocked')main=`<button class="btn" onclick="event.stopPropagation();window.toggleGuestAccess('${jsArg(form.id)}')">Remove access</button>`;
+    else if(gsx.cls==='disabled')main=`<button class="btn btn-primary" onclick="event.stopPropagation();window.toggleGuestAccess('${jsArg(form.id)}','on')">Give access</button>`;
+    else main=`<button class="btn btn-primary" onclick="event.stopPropagation();window.unlockGuest('${jsArg(form.id)}')">Give access</button>`;
   }
   const guestCount=stayGuestCount(grp,form);
   const guestCountLabel=guestCount+' guest'+(guestCount===1?'':'s');
@@ -4517,7 +4523,7 @@ function renderCard(grp,mode){
   const srcLabel=(SOURCE_BADGES[srcRaw]||{label:srcRaw?'Direct':''}).label;
   const hcBase=hcBaseOf(grp);
   const hc=hcBase?hcCardHtml(grp,form):'';
-  const open=form?`onclick="window.openDetail('${form.id}')" style="cursor:pointer"`:(hcBase?`onclick="window.openResDetail('${esc(hcBase)}')" style="cursor:pointer"`:'');
+  const open=form?`onclick="window.openDetail('${jsArg(form.id)}')" style="cursor:pointer"`:(hcBase?`onclick="window.openResDetail('${jsArg(hcBase)}')" style="cursor:pointer"`:'');
   let warn='';
   for(const r of grp){
     if(!(r.manualRoom===true||r.manualRoom==='true'))continue;
@@ -4582,7 +4588,7 @@ function renderUpcomingDayChips(){
     const active=sel&&d.iso===upcomingDay;
     const cnt=n?`${n}/<span class="${reg<n?'miss':'ok'}">${reg}</span>`:'<span class="none">–</span>';
     const aria=`${d.full}: ${n} arriving, ${reg} registered`;
-    return`<button type="button" class="day-chip${active?' active':''}${d.offset===0?' today':''}" aria-pressed="${active}" aria-label="${aria}" onclick="setUpcomingDay('${d.iso}')">
+    return`<button type="button" class="day-chip${active?' active':''}${d.offset===0?' today':''}" aria-pressed="${active}" aria-label="${aria}" onclick="setUpcomingDay('${jsArg(d.iso)}')">
       <span class="day-chip__label">${esc(d.label)}</span>
       <span class="day-chip__n">${cnt}</span>
     </button>`;
@@ -4603,7 +4609,7 @@ function _renderStayCore(){
     const form=grp.reduce((f,r)=>f||getForm(r),null);
     return cardStatus(grp[0],form).key==='need';
   }).length;
-  const tile=(f,n,l)=>`<button type="button" class="stat stat--stay ${stayFilter===f?'active':''}" aria-pressed="${stayFilter===f}" onclick="setStayFilter('${f}')"><div class="stat__n">${n}</div><div class="stat__l">${l}</div></button>`;
+  const tile=(f,n,l)=>`<button type="button" class="stat stat--stay ${stayFilter===f?'active':''}" aria-pressed="${stayFilter===f}" onclick="setStayFilter('${jsArg(f)}')"><div class="stat__n">${n}</div><div class="stat__l">${l}</div></button>`;
   document.getElementById('stay-stats').innerHTML=`
     <button type="button" class="stat stat--wait ${waiting>0?'hot':''} ${stayFilter==='need'?'active':''}" aria-pressed="${stayFilter==='need'}" onclick="setStayFilter('need')"><div class="stat__l">Waiting for unlock</div><div class="stat__n">${waiting}</div></button>
     ${tile('inhouse',b.inhouse.length,'Staying')}${tile('leaving',b.leaving.length,'Leaving today')}`;
@@ -4783,7 +4789,7 @@ function historyCardHtml(r){
     const wa=normalizeWaPhone(r.contact||'');
     const waMsg=encodeURIComponent(`Hi ${r.name}, hope you enjoyed your stay at Maxela! We'd love to welcome you back.`);
     const ppHtml=r.passportUrl
-      ?(r.guestId?`<button type="button" class="btn" style="padding:4px 10px;height:auto;font-size:12px;color:var(--ink)" onclick="window.openDetail('${esc(r.guestId)}')">${featherIcon('lock',14,2)} Passport on file: open guest</button>`:'<span style="color:var(--muted);font-size:12px;">Passport on file</span>')
+      ?(r.guestId?`<button type="button" class="btn" style="padding:4px 10px;height:auto;font-size:12px;color:var(--ink)" onclick="window.openDetail('${jsArg(r.guestId)}')">${featherIcon('lock',14,2)} Passport on file: open guest</button>`:'<span style="color:var(--muted);font-size:12px;">Passport on file</span>')
       :r.passportSkipped
         ?(String(r.source||'').toLowerCase()==='airbnb'?`<span style="color:var(--muted);font-size:12px;">Not required (Airbnb)</span>`:`<span class="pill pill-pending">SKIPPED</span>`)
         :`<span style="color:var(--muted);font-size:12px;">— No passport</span>`;
@@ -4797,8 +4803,8 @@ function historyCardHtml(r){
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${ppHtml}</div>
       ${r.contact?`<div class="card__actions">${wa?`<a class="btn" href="https://wa.me/${wa}?text=${waMsg}" target="_blank" rel="noopener">WhatsApp</a>`:`<span style="font-size:12px;color:var(--muted);">${esc(r.contact)}</span>`}</div>`:''}
       ${r.guestId?`<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:flex;gap:8px;">
-        <button type="button" class="btn" style="flex:1;padding:4px 10px;height:auto;font-size:12px;" onclick="window.openGenDocModal('${r.guestId}','proof')">${featherIcon('file-text',14,2)} Proof of Stay</button>
-        <button type="button" class="btn" style="flex:1;padding:4px 10px;height:auto;font-size:12px;" onclick="window.openGenDocModal('${r.guestId}','chargeback')">${featherIcon('scale',14,2)} Chargeback Dispute</button>
+        <button type="button" class="btn" style="flex:1;padding:4px 10px;height:auto;font-size:12px;" onclick="window.openGenDocModal('${jsArg(r.guestId)}','proof')">${featherIcon('file-text',14,2)} Proof of Stay</button>
+        <button type="button" class="btn" style="flex:1;padding:4px 10px;height:auto;font-size:12px;" onclick="window.openGenDocModal('${jsArg(r.guestId)}','chargeback')">${featherIcon('scale',14,2)} Chargeback Dispute</button>
       </div>`:''}
     </div>`;
 }
@@ -4807,7 +4813,7 @@ function renderHistoryUI(){
   if(!el)return;
   if(!_historyData){el.innerHTML='<div class="empty">Loading…</div>';return;}
   document.getElementById('history-filters').innerHTML=HISTORY_FILTERS.map(f=>
-    `<button class="filter-chip ${_historyFilter===f.id?'active':''}" onclick="setHistoryFilter('${f.id}')">${esc(f.label)}</button>`
+    `<button class="filter-chip ${_historyFilter===f.id?'active':''}" onclick="setHistoryFilter('${jsArg(f.id)}')">${esc(f.label)}</button>`
   ).join('');
   const q=(document.getElementById('history-search')?.value||'').toLowerCase().trim();
   let rows=_historyData;
@@ -4882,7 +4888,7 @@ function paintInboxOpenSetting(){
 function bookingChatBtn(res){
   const bn=res&&String(res.bookingId||'').trim();
   if(!bn||!/booking/i.test(String(res.source||'')))return '';
-  return `<button class="btn" type="button" style="width:100%;margin-top:12px" onclick="closeDetail();openInbox('${esc(bn)}')">Booking.com chat</button>`;
+  return `<button class="btn" type="button" style="width:100%;margin-top:12px" onclick="closeDetail();openInbox('${jsArg(bn)}')">Booking.com chat</button>`;
 }
 window.setInboxOpen=function(m){
   try{localStorage.setItem('maxela_inbox_open',m);}catch(e){}
@@ -4932,7 +4938,7 @@ window.goBack=function(){
 
 let _aptsGuestLast='apts';
 function renderAptsGuestSwitch(){
-  const html=[['apts','Apartments'],['guestsettings','Guest page']].map(([t,l])=>`<button type="button" class="${currentTab===t?'active':''}" aria-pressed="${currentTab===t}" onclick="switchTab('${t}')">${l}</button>`).join('');
+  const html=[['apts','Apartments'],['guestsettings','Guest page']].map(([t,l])=>`<button type="button" class="${currentTab===t?'active':''}" aria-pressed="${currentTab===t}" onclick="switchTab('${jsArg(t)}')">${l}</button>`).join('');
   document.querySelectorAll('.aptsguest-switch').forEach(el=>{el.innerHTML=html;});
 }
 window.openAptsGuest=function(){switchTab(_aptsGuestLast);};
@@ -5051,8 +5057,8 @@ function openRemoveAccessSheet(guestId,whoRoom){
   ov.onclick=e=>{if(e.target===ov)closeRemoveAccessSheet();};
   ov.innerHTML=`<div class="access-sheet" role="dialog" aria-modal="true" aria-label="Remove door access">
     <div class="access-sheet__title">Remove door access for ${esc(whoRoom)}?</div>
-    <button type="button" class="access-sheet__opt" data-opt="${m}" onclick="removeGuestAccess('${esc(guestId)}','${m}')">${m==='tomorrow'?'Until 15:00 tomorrow':'Until 15:00 today'}</button>
-    <button type="button" class="access-sheet__opt" data-opt="forever" onclick="removeGuestAccess('${esc(guestId)}','forever')">Until I turn it back on</button>
+    <button type="button" class="access-sheet__opt" data-opt="${m}" onclick="removeGuestAccess('${jsArg(guestId)}','${jsArg(m)}')">${m==='tomorrow'?'Until 15:00 tomorrow':'Until 15:00 today'}</button>
+    <button type="button" class="access-sheet__opt" data-opt="forever" onclick="removeGuestAccess('${jsArg(guestId)}','forever')">Until I turn it back on</button>
     <button type="button" class="access-sheet__cancel" onclick="closeRemoveAccessSheet()">Cancel</button>
   </div>`;
   document.body.appendChild(ov);
@@ -5363,13 +5369,13 @@ window.openDetail=function(guestId){
     return`<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
       <div style="font-size:12px;font-weight:700;margin-bottom:8px">${esc(rc)}${manual?' <span class="pill pill-manual">MANUAL</span>':''}</div>
       <div style="display:flex;gap:8px;align-items:center">
-        <select id="detail-room-select-${esc(res.id)}" class="lock-input" style="flex:1;height:44px;margin:0" onchange="window.updateDetailRoomAction('${g.id}','${esc(res.id)}')">${roomOptionsHtml(rc)}</select>
+        <select id="detail-room-select-${esc(res.id)}" class="lock-input" style="flex:1;height:44px;margin:0" onchange="window.updateDetailRoomAction('${jsArg(g.id)}','${jsArg(res.id)}')">${roomOptionsHtml(rc)}</select>
         <button id="detail-room-action-btn-${esc(res.id)}" class="btn btn-primary" style="flex:none;min-height:44px;padding:0 14px">Move</button>
       </div>
       <div id="detail-room-swap-info-${esc(res.id)}" style="display:none;margin-top:8px"></div>
     </div>`;
   }).join(''):`<div style="display:flex;gap:8px;align-items:center">
-        <select id="detail-room-select" class="lock-input" style="flex:1;height:44px;margin:0" onchange="window.updateDetailRoomAction('${g.id}')">${roomOptionsHtml(guestAssignedRoom(g))}</select>
+        <select id="detail-room-select" class="lock-input" style="flex:1;height:44px;margin:0" onchange="window.updateDetailRoomAction('${jsArg(g.id)}')">${roomOptionsHtml(guestAssignedRoom(g))}</select>
         <button id="detail-room-action-btn" class="btn btn-primary" style="flex:none;min-height:44px;padding:0 14px">Move</button>
       </div>
       <div id="detail-room-swap-info" style="display:none;margin-top:8px"></div>`;
@@ -5384,8 +5390,8 @@ window.openDetail=function(guestId){
       <div id="pp-frame" data-passport="${esc(passportUrl)}" data-guest="${esc(g.id)}"></div>
       <div class="card__actions" style="margin-top:10px">
         <button type="button" class="btn" style="color:var(--ink)" onclick="window.hidePassport()">Hide photo</button>
-        <button class="btn btn-primary" onclick="window.approvePassport('${g.id}')">Approve ID</button>
-        <button class="btn" onclick="window.rejectPassport('${g.id}')">Reject</button>
+        <button class="btn btn-primary" onclick="window.approvePassport('${jsArg(g.id)}')">Approve ID</button>
+        <button class="btn" onclick="window.rejectPassport('${jsArg(g.id)}')">Reject</button>
       </div>
     </div>
     <div class="passport-note" id="pp-note" data-passport="${esc(passportUrl)}"></div>`:g.passportDeletedAt?`<p class="passport-note">The passport photo was deleted on ${esc(fmtDate(g.passportDeletedAt))}.</p>`:passportSkipped?(g.skipReason==='airbnb'||(reservationForGuest(g)?.source||'').toLowerCase()==='airbnb'?'<p style="font-size:13px;margin-bottom:10px;color:var(--muted)">Not required (Airbnb)</p>':'<p style="font-size:13px;margin-bottom:10px;"><span class="pill pill-pending" style="margin-right:6px;">SKIPPED</span>Guest skipped passport upload</p>'):'<p style="color:var(--muted);font-size:13px;margin-bottom:10px;">No passport submitted yet.</p>'}
@@ -5396,18 +5402,18 @@ window.openDetail=function(guestId){
     ${g.matchedReservationId?`<div style="margin-top:12px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--rs)">
       <div style="font-size:12px;font-weight:700;margin-bottom:8px">Move room (pipeline)${guestReservationManual(g)?' <span class="pill pill-manual">MANUAL</span>':''}</div>
       ${moveBlocks}
-      ${guestReservationManual(g)?`<button class="btn" style="width:100%;margin-top:8px" onclick="window.releaseToMinihotel('${g.id}')">Release to MiniHotel (clear manual pin)</button>`:''}
+      ${guestReservationManual(g)?`<button class="btn" style="width:100%;margin-top:8px" onclick="window.releaseToMinihotel('${jsArg(g.id)}')">Release to MiniHotel (clear manual pin)</button>`:''}
       <p style="font-size:11px;color:var(--muted);margin-top:8px">Admin action: room assignment · one row per room on multi bookings</p>
     </div>`:''}
     <p style="font-size:12px;color:var(--muted);margin-top:8px;">${esc(fmtDate(g.arrivalDate))} – ${esc(fmtDate(g.checkoutDate||door?.checkout||''))} · ${esc(g.contact||'no contact')}</p>
     ${bookingRef?`<p style="font-size:12px;color:var(--muted);">Booking #${esc(bookingRef)}</p>`:''}
     <div style="display:flex;gap:8px;margin-top:12px">
-      <button class="btn" style="flex:1" onclick="window.viewGuestAsGuest('${g.id}')">Preview guest page</button>
+      <button class="btn" style="flex:1" onclick="window.viewGuestAsGuest('${jsArg(g.id)}')">Preview guest page</button>
       ${g.blocked===true
-        ?`<button class="btn btn-primary" style="flex:1" onclick="window.unblockGuest('${g.id}')">Unblock guest</button>`
-        :`<button class="btn" style="flex:1;border-color:var(--red);color:var(--red)" onclick="window.blockGuest('${g.id}')">Block guest</button>`}
+        ?`<button class="btn btn-primary" style="flex:1" onclick="window.unblockGuest('${jsArg(g.id)}')">Unblock guest</button>`
+        :`<button class="btn" style="flex:1;border-color:var(--red);color:var(--red)" onclick="window.blockGuest('${jsArg(g.id)}')">Block guest</button>`}
     </div>
-    <button class="btn" style="width:100%;margin-top:12px" onclick="window.openAptEditor('${g.aptId||''}')">Edit apartment instructions</button>
+    <button class="btn" style="width:100%;margin-top:12px" onclick="window.openAptEditor('${jsArg(g.aptId||'')}')">Edit apartment instructions</button>
   `;
   document.getElementById('detail').classList.add('open');
   dropPhoto();
@@ -5495,7 +5501,7 @@ window.openGenDocModal=function(guestId,type){
       <input id="gendoc-sigtitle" type="text" placeholder="Property Manager" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin-bottom:12px;font-size:13px;box-sizing:border-box;">
       <div style="display:flex;gap:8px;margin-top:4px;">
         <button class="btn" style="flex:1" onclick="document.getElementById('gendoc-modal-overlay').remove()">Cancel</button>
-        <button class="btn btn-primary" style="flex:1" onclick="window.generateGuestDoc('${guestId}','${type}')">Generate</button>
+        <button class="btn btn-primary" style="flex:1" onclick="window.generateGuestDoc('${jsArg(guestId)}','${jsArg(type)}')">Generate</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -5774,7 +5780,7 @@ function buildRequestsUI(){
   const filters=REQ_FILTERS.filter(f=>f.id==='all'||used.has(f.id));
   if(!filters.some(f=>f.id===reqFilter))reqFilter='all';
   document.getElementById('req-filters').innerHTML=filters.map(f=>
-    `<button class="filter-chip ${reqFilter===f.id?'active':''}" onclick="setReqFilter('${f.id}')">${esc(f.label)}</button>`
+    `<button class="filter-chip ${reqFilter===f.id?'active':''}" onclick="setReqFilter('${jsArg(f.id)}')">${esc(f.label)}</button>`
   ).join('');
 
   const filtered=reqFilter==='all'?reqData:reqData.filter(r=>reqSid(r)===reqFilter);
@@ -5800,7 +5806,7 @@ function buildRequestsUI(){
     html+=`<div class="section-hd"><h2>${esc(label)}</h2><span class="n">${rows.length}</span></div>`;
     html+=rows.map(r=>{
       const st=reqStatusPill(r.status);
-      return`<button type="button" class="req-card" onclick="openReqDetail('${r.id}')">
+      return`<button type="button" class="req-card" onclick="openReqDetail('${jsArg(r.id)}')">
         <div class="req-card__top">
           <div class="req-card__name">${esc(r.guestName||'—')}<span class="req-card__apt">${esc(r.aptId||r.roomCode||'')}</span></div>
           <span class="pill ${st.cls}">${st.label}</span>
@@ -5851,11 +5857,11 @@ window.openReqDetail=function(id){
   const gc=reqGuestContact(r);
   body+=`<div class="req-actions">
     ${wa?`<a class="btn" href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>`:''}
-    ${gc?`<a class="btn" href="${gc.url}" target="_blank" rel="noopener">Message guest</a>`:`<button class="btn" disabled>Message guest</button>`}
-    ${(r.status||'PENDING')!=='CONFIRMED'?`<button class="btn btn-primary" onclick="setReqStatus('${id}','CONFIRMED')">Confirm</button>`:''}
-    ${(r.status||'PENDING')!=='CANCELLED'?`<button class="btn" onclick="setReqStatus('${id}','CANCELLED')">Decline request</button>`:''}
+    ${gc?`<a class="btn" href="${esc(safeUrl(gc.url))}" target="_blank" rel="noopener">Message guest</a>`:`<button class="btn" disabled>Message guest</button>`}
+    ${(r.status||'PENDING')!=='CONFIRMED'?`<button class="btn btn-primary" onclick="setReqStatus('${jsArg(id)}','CONFIRMED')">Confirm</button>`:''}
+    ${(r.status||'PENDING')!=='CANCELLED'?`<button class="btn" onclick="setReqStatus('${jsArg(id)}','CANCELLED')">Decline request</button>`:''}
   </div>
-  <button class="btn" style="width:100%;margin-top:10px;color:var(--red)" onclick="deleteReq('${id}')">Delete request</button>`;
+  <button class="btn" style="width:100%;margin-top:10px;color:var(--red)" onclick="deleteReq('${jsArg(id)}')">Delete request</button>`;
   document.getElementById('req-detail-title').textContent=(r.guestName||'Request')+' · '+(r.aptId||r.roomCode||'');
   document.getElementById('req-detail-body').innerHTML=body;
   document.getElementById('req-detail').classList.add('open');
@@ -6071,7 +6077,7 @@ function renderAptsListFlat(){
       const hint=photoN?photoN+' photo'+(photoN!==1?'s':''):(d.instructions?'Has instructions':'No instructions');
       if(_aptReorderMode){
         html+=`<div class="apt-pill-row reorder-mode" data-room="${esc(a.id)}">
-          <button type="button" class="apt-drag" aria-label="Drag to reorder" onpointerdown="aptDragPointerDown(event,'${esc(a.id)}')">${APT_DRAG_SVG}</button>
+          <button type="button" class="apt-drag" aria-label="Drag to reorder" onpointerdown="aptDragPointerDown(event,'${jsArg(a.id)}')">${APT_DRAG_SVG}</button>
           <div class="apt-pill-static">
             <span class="apt-dot" style="background:${dotColor}"></span>
             <span class="apt-pill__code">${esc(a.code)}</span>
@@ -6080,12 +6086,12 @@ function renderAptsListFlat(){
         </div>`;
       }else{
         html+=`<div class="apt-pill-row" data-room="${esc(a.id)}" onpointerdown="aptRowPressStart(event)">
-          <button type="button" class="apt-pill" onclick="window.openAptEditor('${esc(a.id)}')">
+          <button type="button" class="apt-pill" onclick="window.openAptEditor('${jsArg(a.id)}')">
             <span class="apt-dot" style="background:${dotColor}"></span>
             <span class="apt-pill__code">${esc(a.code)}</span>
             <span class="apt-pill__name">${esc(a.name)} · ${esc(hint)}</span>
           </button>
-          <button type="button" class="apt-pill-hide" onclick="hideRoom('${esc(a.id)}')" title="Hide room">Hide</button>
+          <button type="button" class="apt-pill-hide" onclick="hideRoom('${jsArg(a.id)}')" title="Hide room">Hide</button>
         </div>`;
       }
     }
@@ -6102,12 +6108,12 @@ function renderAptsListFlat(){
           const ok=!!(d.tuyaDeviceId||d.doorCode);
           const dotColor=gpNoLock(r.roomCode)?'var(--muted)':(ok?'var(--green)':'var(--red)');
           return`<div class="apt-pill-row">
-            <button type="button" class="apt-pill inactive" onclick="window.openAptEditor('${esc(r.roomCode)}')">
+            <button type="button" class="apt-pill inactive" onclick="window.openAptEditor('${jsArg(r.roomCode)}')">
               <span class="apt-dot" style="background:${dotColor}"></span>
               <span class="apt-pill__code">${esc(r.displayCode||r.roomCode)}</span>
               <span class="apt-pill__name">${esc(r.displayName||r.roomCode)} · hidden</span>
             </button>
-            <button type="button" class="apt-pill-hide" onclick="restoreRoom('${esc(r.roomCode)}')">Restore</button>
+            <button type="button" class="apt-pill-hide" onclick="restoreRoom('${jsArg(r.roomCode)}')">Restore</button>
           </div>`;
         }).join('');
     }else{
@@ -6149,7 +6155,7 @@ function renderAptTypeCards(){
     const cfg=normalizeTypeCfg(gsAptTypes[g.id]);
     const n=cfg?cfg.steps.length:0;
     const method=ACCESS_LABELS[atEffMethod(gsAptTypes[g.id],{})];
-    return`<button type="button" class="at-card" onclick="openAptType('${g.id}')">
+    return`<button type="button" class="at-card" onclick="openAptType('${jsArg(g.id)}')">
       <span class="at-card__icon">${featherIcon(g.icon,22,1.8)}</span>
       <span class="at-card__body">
         <span class="at-card__name">${esc(g.label)}</span>
@@ -6161,7 +6167,7 @@ function renderAptTypeCards(){
   }).join('');
 }
 function atThumb(url,missing){
-  return url?`<img class="at-thumb" src="${esc(url)}" alt="">`:`<span class="at-thumb at-thumb--empty${missing?' at-thumb--missing':''}">${featherIcon('plus',14,2)}</span>`;
+  return url?`<img class="at-thumb" src="${esc(safeUrl(url))}" alt="">`:`<span class="at-thumb at-thumb--empty${missing?' at-thumb--missing':''}">${featherIcon('plus',14,2)}</span>`;
 }
 
 /* ---- type page (overlay) ---- */
@@ -6210,7 +6216,7 @@ function atRender(soft){
   document.getElementById('apt-type-title').textContent=_at.view==='step'?'Edit step':g.label;
   const tabs=[['units','Units'],['steps','Arrival steps'],['checkout','Check-out steps'],['settings','Settings']];
   document.getElementById('apt-type-tabs').style.display=_at.view==='step'?'none':'flex';
-  document.getElementById('apt-type-tabs').innerHTML=tabs.map(([k,l])=>`<button type="button" class="at-tab${_at.tab===k?' active':''}" onclick="atSetTab('${k}')">${l}</button>`).join('');
+  document.getElementById('apt-type-tabs').innerHTML=tabs.map(([k,l])=>`<button type="button" class="at-tab${_at.tab===k?' active':''}" onclick="atSetTab('${jsArg(k)}')">${l}</button>`).join('');
   const body=document.getElementById('apt-type-body');
   const top=body.scrollTop;
   body.innerHTML=_at.view==='step'?atStepEditHtml():(_at.tab==='units'?atUnitsHtml():_at.tab==='steps'?atStepsHtml():_at.tab==='checkout'?atStepsHtml():atSettingsHtml());
@@ -6222,11 +6228,11 @@ function atUnitsHtml(){
   if(!units.length)return'<div class="empty">No units in this type yet</div>';
   return units.map(u=>{
     const h=atUnitHint(_at.group,u);
-    return`<div class="apt-pill-row"><button type="button" class="apt-pill" onclick="window.openAptEditor('${esc(u.id)}')">
+    return`<div class="apt-pill-row"><button type="button" class="apt-pill" onclick="window.openAptEditor('${jsArg(u.id)}')">
       <span class="apt-dot" style="background:${h.ok?'var(--green)':'var(--red)'}"></span>
       <span class="apt-pill__code">${esc(u.code)}</span>
       <span class="apt-pill__name">${esc(u.name)} · ${esc(h.text)}</span></button>
-      <button type="button" class="apt-pill-hide" onclick="hideRoom('${esc(u.id)}')" title="Hide unit">Hide</button></div>`;
+      <button type="button" class="apt-pill-hide" onclick="hideRoom('${jsArg(u.id)}')" title="Hide unit">Hide</button></div>`;
   }).join('');
 }
 function atAccessCardHtml(){
@@ -6241,12 +6247,12 @@ function atAccessCardHtml(){
     <div class="at-access"><div><div class="at-access__m">${esc(ACCESS_LABELS[m])}${a.method?'':' <span class="at-muted">(as today)</span>'}</div><div class="at-muted">${lines}</div>${a.entranceCard?'<div class="at-muted">Guests also get an entrance card or building key.</div>':''}</div>
     ${atChangeAccessBtn('type')}</div></div></div>`;
 }
-function atChangeAccessBtn(scope){return`<button type="button" class="btn" style="flex:none;min-height:36px;padding:0 14px" onclick="openAccessSheet('${scope}')">Change</button>`;}
+function atChangeAccessBtn(scope){return`<button type="button" class="btn" style="flex:none;min-height:36px;padding:0 14px" onclick="openAccessSheet('${jsArg(scope)}')">Change</button>`;}
 function atStepsHtml(){
   const d=_at.draft,units=atUnits(_at.group),n=units.length,co=_at.key==='checkoutSteps',arr=atArr();
   const list=arr.map((s,i)=>{
     const tag=s.perUnitPhoto
-      ?`<div class="at-tag">Each unit has its own photo</div><div class="at-thumbs">${units.map(u=>{const url=(aptData[u.id]?.stepPhotos||{})[s.id]||'';return`<label class="at-thumbwrap" title="${esc(u.code)}">${atThumb(url,true)}<span>${esc(u.code)}</span><input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${esc(u.id)}','${esc(s.id)}',this)"></label>`;}).join('')}</div>`
+      ?`<div class="at-tag">Each unit has its own photo</div><div class="at-thumbs">${units.map(u=>{const url=(aptData[u.id]?.stepPhotos||{})[s.id]||'';return`<label class="at-thumbwrap" title="${esc(u.code)}">${atThumb(url,true)}<span>${esc(u.code)}</span><input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${jsArg(u.id)}','${jsArg(s.id)}',this)"></label>`;}).join('')}</div>`
       :`<div class="at-tag">Same for all ${n}</div>`;
     return`<div class="at-step">
       <div class="at-step__top">
@@ -6299,10 +6305,10 @@ window.atMoveStep=function(i,d){
 function atStepEditHtml(){
   const s=atArr()[_at.editIdx];if(!s)return'';
   const units=atUnits(_at.group);
-  const chips=PLACEHOLDERS.map(p=>`<button type="button" class="at-ph" onclick="atInsertPh('${p}')">${esc(p)}</button>`).join('');
+  const chips=PLACEHOLDERS.map(p=>`<button type="button" class="at-ph" onclick="atInsertPh('${jsArg(p)}')">${esc(p)}</button>`).join('');
   const perUnit=s.perUnitPhoto
-    ?`<p class="apt-hint">Each unit adds its own photo here. Missing ones are dashed red; tap to upload.</p><div class="at-thumbs">${units.map(u=>{const url=(aptData[u.id]?.stepPhotos||{})[s.id]||'';return`<label class="at-thumbwrap">${atThumb(url,true)}<span>${esc(u.code)}</span><input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${esc(u.id)}','${esc(s.id)}',this)"></label>`;}).join('')}</div>`
-    :`<div class="at-photo">${s.photo?`<img src="${esc(s.photo)}" alt="" class="at-photo__img">`:'<div class="at-muted">No photo</div>'}</div>
+    ?`<p class="apt-hint">Each unit adds its own photo here. Missing ones are dashed red; tap to upload.</p><div class="at-thumbs">${units.map(u=>{const url=(aptData[u.id]?.stepPhotos||{})[s.id]||'';return`<label class="at-thumbwrap">${atThumb(url,true)}<span>${esc(u.code)}</span><input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${jsArg(u.id)}','${jsArg(s.id)}',this)"></label>`;}).join('')}</div>`
+    :`<div class="at-photo">${s.photo?`<img src="${esc(safeUrl(s.photo))}" alt="" class="at-photo__img">`:'<div class="at-muted">No photo</div>'}</div>
       <input type="file" id="at-step-file" accept="image/*" style="display:none" onchange="atStepPhoto(this)">
       <button type="button" class="btn" style="width:100%;margin-top:8px" onclick="document.getElementById('at-step-file').click()">${s.photo?'Replace photo':'Upload photo'}</button>
       ${s.photo?'<button type="button" class="btn" style="width:100%;margin-top:8px;color:var(--red)" onclick="atStepPhotoClear()">Remove photo</button>':''}`;
@@ -6420,7 +6426,7 @@ function shRender(){
   const panel=document.getElementById('access-sheet-panel');if(!panel)return;
   const f=_sh.fields||{};
   const typeLabel=(_sh.scope==='unit')?ACCESS_LABELS[atEffMethod(gsAptTypes[roomGroup(_currentAptId,roomsData[_currentAptId]?.site)],{})]:'';
-  const opt=(m,label,desc,see)=>`<button type="button" class="sheet__opt${_sh.method===m?' on':''}" onclick="shPick('${m}')"><b>${esc(label)}</b><span>${esc(desc)}</span>${see?`<i>${esc(see)}</i>`:''}</button>`;
+  const opt=(m,label,desc,see)=>`<button type="button" class="sheet__opt${_sh.method===m?' on':''}" onclick="shPick('${jsArg(m)}')"><b>${esc(label)}</b><span>${esc(desc)}</span>${see?`<i>${esc(see)}</i>`:''}</button>`;
   let h=`<div class="sheet__title">How do guests get in?</div>`;
   if(_sh.scope==='unit')h+=opt('','Same as type',typeLabel,'');
   h+=ACCESS_METHODS.map(m=>opt(m,ACCESS_LABELS[m],ACCESS_DESCRIPTIONS[m],ACCESS_GUEST_SEES[m])).join('');
@@ -6430,7 +6436,7 @@ function shRender(){
       h+=`<label class="apt-label">Where is the box?</label>
         <input class="apt-input" value="${esc(f.lockboxWhere)}" oninput="shSet('lockboxWhere',this.value)" placeholder="On the gate, left of the door">
         <label class="apt-label">Photo of the box</label>
-        ${f.lockboxPhoto?`<img src="${esc(f.lockboxPhoto)}" alt="" class="at-photo__img" style="margin-bottom:8px">`:''}
+        ${f.lockboxPhoto?`<img src="${esc(safeUrl(f.lockboxPhoto))}" alt="" class="at-photo__img" style="margin-bottom:8px">`:''}
         <input type="file" id="sh-file" accept="image/*" style="display:none" onchange="shPhoto(this)">
         <button type="button" class="btn" style="width:100%" onclick="document.getElementById('sh-file').click()">${f.lockboxPhoto?'Replace photo':'Upload photo'}</button>
         <p class="apt-hint">The code of each box is set on the unit page, not here.</p>`;
@@ -6531,12 +6537,12 @@ window.openAptEditor=function(aptId){
   const mhNames=(meta.minihotelNames||[]).join(', ');
   const steps=photos.map((url,i)=>`
     <div class="apt-step">
-      <img src="${esc(url)}" alt="Step ${i+1}" onclick="document.getElementById('replace-${i}').click()">
+      <img src="${esc(safeUrl(url))}" alt="Step ${i+1}" onclick="document.getElementById('replace-${jsArg(i)}').click()">
       <div>
         <div class="apt-label">Step ${i+1}</div>
         <textarea class="apt-step-textarea" id="photo-cap-${i}" placeholder="Caption…">${esc(caps[i]||'')}</textarea>
         <input type="file" id="replace-${i}" accept="image/*" style="display:none" onchange="window.doReplacePhoto(${i},this)">
-        <button type="button" class="at-link" onclick="document.getElementById('replace-${i}').click()">Replace photo</button>
+        <button type="button" class="at-link" onclick="document.getElementById('replace-${jsArg(i)}').click()">Replace photo</button>
         <button type="button" class="at-link" onclick="atShareStep(${i})">Make this step shared</button>
       </div>
       <div class="apt-step-actions">
@@ -6552,7 +6558,7 @@ window.openAptEditor=function(aptId){
         ${atThumb(s.photo,s.missingPhoto)}
         <div class="at-step__txt"><div class="at-step__title">${esc(s.title||'(no title)')}</div><div class="at-muted">${esc(s.text)}</div>
           <div class="at-tag">From ${esc(groupLabel(group))}</div>
-          ${s.perUnitPhoto?`<div><label class="at-link" style="display:inline-block">${s.photo?'Replace photo':'Add this unit\'s photo'}<input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${esc(aptId)}','${esc(s.id)}',this)"></label></div>`:''}
+          ${s.perUnitPhoto?`<div><label class="at-link" style="display:inline-block">${s.photo?'Replace photo':'Add this unit\'s photo'}<input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${jsArg(aptId)}','${jsArg(s.id)}',this)"></label></div>`:''}
         </div>
       </div></div>`).join('');
   const coShared=resolveCheckout(typeCfg,d).filter(s=>s.shared).map((s,i)=>`
@@ -6562,19 +6568,19 @@ window.openAptEditor=function(aptId){
         ${atThumb(s.photo,s.missingPhoto)}
         <div class="at-step__txt"><div class="at-step__title">${esc(s.title||'(no title)')}</div><div class="at-muted">${esc(s.text)}</div>
           <div class="at-tag">From ${esc(groupLabel(group))}</div>
-          ${s.perUnitPhoto?`<div><label class="at-link" style="display:inline-block">${s.photo?'Replace photo':'Add this unit\'s photo'}<input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${esc(aptId)}','${esc(s.id)}',this)"></label></div>`:''}
+          ${s.perUnitPhoto?`<div><label class="at-link" style="display:inline-block">${s.photo?'Replace photo':'Add this unit\'s photo'}<input type="file" accept="image/*" style="display:none" onchange="atUnitStepPhoto('${jsArg(aptId)}','${jsArg(s.id)}',this)"></label></div>`:''}
         </div>
       </div></div>`).join('');
   const coPhotos=d.checkoutPhotos||[],coCaps=d.checkoutPhotoCaptions||[];
   const coOwn=Array.from({length:Math.max(coPhotos.length,coCaps.length)},(_,i)=>{
     const url=coPhotos[i]||'';
     return`<div class="apt-step">
-      ${url?`<img src="${esc(url)}" alt="Check-out step ${i+1}" onclick="document.getElementById('co-replace-${i}').click()">`:'<div style="width:64px;height:64px;flex:none;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);text-align:center">No photo</div>'}
+      ${url?`<img src="${esc(safeUrl(url))}" alt="Check-out step ${i+1}" onclick="document.getElementById('co-replace-${jsArg(i)}').click()">`:'<div style="width:64px;height:64px;flex:none;border:1px dashed var(--line);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);text-align:center">No photo</div>'}
       <div>
         <div class="apt-label">Step ${i+1}</div>
         <textarea class="apt-step-textarea" id="co-cap-${i}" placeholder="What the guest should do">${esc(coCaps[i]||'')}</textarea>
         <input type="file" id="co-replace-${i}" accept="image/*" style="display:none" onchange="window.coReplacePhoto(${i},this)">
-        <button type="button" class="at-link" onclick="document.getElementById('co-replace-${i}').click()">${url?'Replace photo':'Add a photo'}</button>
+        <button type="button" class="at-link" onclick="document.getElementById('co-replace-${jsArg(i)}').click()">${url?'Replace photo':'Add a photo'}</button>
         ${url?`<button type="button" class="at-link" onclick="window.coRemovePhoto(${i})">Remove photo</button>`:''}
       </div>
       <div class="apt-step-actions">
@@ -6716,8 +6722,8 @@ window.openAptEditor=function(aptId){
         <span class="apt-fold__chev">${featherIcon('chevron-down',20,2.2)}</span>
       </button>
       <div class="apt-fold__bd" style="padding-top:12px">
-        <button class="btn" style="width:100%" onclick="navigator.clipboard.writeText('https://app.maxelaapartments.com/checkin-guest.html?apt=${encodeURIComponent(aptId)}').then(()=>toast('Link copied'))">Copy check-in URL</button>
-        <button class="btn" style="width:100%;margin-top:8px" onclick="window.open(guestAptPreviewUrl('${encodeURIComponent(aptId)}'),'_blank')">Preview apartment layout</button>
+        <button class="btn" style="width:100%" onclick="navigator.clipboard.writeText('https://app.maxelaapartments.com/checkin-guest.html?apt=${jsArg(encodeURIComponent(aptId))}').then(()=>toast('Link copied'))">Copy check-in URL</button>
+        <button class="btn" style="width:100%;margin-top:8px" onclick="window.open(guestAptPreviewUrl('${jsArg(encodeURIComponent(aptId))}'),'_blank')">Preview apartment layout</button>
       </div>
     </div>
     <div class="apt-fold collapsed" id="apt-fold-registry">
@@ -6743,7 +6749,7 @@ window.openAptEditor=function(aptId){
         <p class="apt-hint">Names in MiniHotel PMS for reservation matching. Comma-separated — only edit if sync is wrong.</p>
         <input class="apt-input" id="room-meta-mh" value="${esc(mhNames)}" placeholder="M-6-1, …">
         <label class="apt-label" style="display:flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" id="room-meta-hk" ${meta.showInHk!==false?'checked':''}> Show on HK board</label>
-        <button type="button" class="btn" style="width:100%;margin-top:10px" onclick="saveRoomMeta('${esc(aptId)}')">Save room registry</button>
+        <button type="button" class="btn" style="width:100%;margin-top:10px" onclick="saveRoomMeta('${jsArg(aptId)}')">Save room registry</button>
       </div>
     </div>
   `;
@@ -7312,7 +7318,7 @@ async function renderHk(){
   }catch(e){console.warn('[HK] status load',e);}
   const rooms=hkTaskRooms(dateStr);
   const admin=isHkAdmin();
-  const adminBar=admin?`<div class="hk-admin-bar"><button type="button" class="btn btn-primary" style="width:100%" onclick="hkOpenAddRoom('${dateStr}')">+ Add room to this day</button></div>`:'';
+  const adminBar=admin?`<div class="hk-admin-bar"><button type="button" class="btn btn-primary" style="width:100%" onclick="hkOpenAddRoom('${jsArg(dateStr)}')">+ Add room to this day</button></div>`:'';
   if(!rooms.length){listEl.innerHTML=adminBar+'<div class="empty">No checkout rooms this day</div>';return;}
   const tomorrowStr=hkTomorrowStr(dateStr);
   rooms.sort((a,b)=>hkSortScore(a,dateStr)-hkSortScore(b,dateStr));
@@ -7340,7 +7346,7 @@ async function renderHk(){
     const inBoxCls=nextSameDay?' tb-urgent':nextTomorrow?' tb-yellow':'';
     const whenLabel=nextRes?(nextSameDay?'Today':nextTomorrow?'Tomorrow':nextRes.checkin):'';
     const adminBtns=admin?`<div class="hk-card__admin">
-      <button type="button" class="hk-card__admin-btn" onclick="hkOpenEditRoom('${esc(room.code)}','${dateStr}')">Edit</button>
+      <button type="button" class="hk-card__admin-btn" onclick="hkOpenEditRoom('${jsArg(room.code)}','${jsArg(dateStr)}')">Edit</button>
     </div>`:'';
     return`<div class="hk-card ${priorityCls}${done?' done':''}">
       <div class="hk-card__top"><div><div class="hk-card__room">${esc(room.code)}</div><div class="hk-card__name">${esc(room.name)}</div></div>
@@ -7354,7 +7360,7 @@ async function renderHk(){
       ${guestCheckedOut?'<div class="hk-guest-out">Guest checked out</div>':''}
       ${beddingHtml}
       <div class="hk-card__foot"><span style="font-size:12px;color:var(--muted)">${co?.guest?esc(_stripRoomNum(co.guest)):'—'}</span>
-      <button type="button" class="hk-done${done?' undo':''}" onclick="toggleHkDone('${esc(room.code)}','${dateStr}')">${done?'Undo':'Done'}</button></div>
+      <button type="button" class="hk-done${done?' undo':''}" onclick="toggleHkDone('${jsArg(room.code)}','${jsArg(dateStr)}')">${done?'Undo':'Done'}</button></div>
       ${adminBtns}
     </div>`;
   }
@@ -7406,7 +7412,7 @@ window.hkOpenEditRoom=function(roomCode,dateStr){
   for(let i=HK_DAY_START;i<=HK_DAY_END;i++){
     const ds=hkAddDays(i);
     if(ds===dateStr)continue;
-    chips.push(`<button type="button" class="hk-move-day" onclick="hkMoveRoom('${esc(roomCode)}','${dateStr}','${ds}')">${esc(hkDayTabLabel(i,ds))}</button>`);
+    chips.push(`<button type="button" class="hk-move-day" onclick="hkMoveRoom('${jsArg(roomCode)}','${jsArg(dateStr)}','${jsArg(ds)}')">${esc(hkDayTabLabel(i,ds))}</button>`);
   }
   const nextHtml=nextRes?`
     <div class="apt-label" style="font-weight:700">Next guest</div>
@@ -7421,7 +7427,7 @@ window.hkOpenEditRoom=function(roomCode,dateStr){
     <div style="margin-top:8px"><a href="#" class="hk-reset-link" onclick="hkResetOverrides();return false">Reset to automatic</a></div>
     ${isOverdue?'':`<div class="apt-label" style="margin-top:16px;font-weight:700">Move to another day</div>
     <div class="hk-move-days">${chips.join('')}</div>`}
-    <button type="button" class="btn hk-remove-btn" onclick="hkRemoveRoom('${esc(roomCode)}','${dateStr}')">Remove from schedule</button>`;
+    <button type="button" class="btn hk-remove-btn" onclick="hkRemoveRoom('${jsArg(roomCode)}','${jsArg(dateStr)}')">Remove from schedule</button>`;
   document.getElementById('hk-admin-modal-save').style.display='';
   document.getElementById('hk-admin-modal').hidden=false;
 };
