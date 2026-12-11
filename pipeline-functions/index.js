@@ -41,6 +41,8 @@ const { registerCloudFunction: registerStaffData } = require('./controllers/staf
 exports.staffData = registerStaffData();   // the cleaner page's only way to the database
 const { registerCloudFunctions: registerPassport } = require('./controllers/passport');
 Object.assign(exports, registerPassport());   // passport*: encrypted photos, run as their own identity (controllers/passport.js)
+const { registerCloudFunctions: registerSecurityWatch } = require('./controllers/securityWatch');
+Object.assign(exports, registerSecurityWatch());   // securityWatch: every 15 minutes, alerts to the approved phones
 const { registerCloudFunctions: registerSecurityDevices } = require('./controllers/securityDevices');
 Object.assign(exports, registerSecurityDevices());   // securityDevices, securityDeviceSet, securityRegistrationAlert: who gets security alerts
 const { registerCloudFunctions: registerSignIns } = require('./controllers/adminSignIns');

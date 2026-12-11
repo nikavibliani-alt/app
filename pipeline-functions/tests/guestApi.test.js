@@ -501,3 +501,12 @@ test('limit: when the request limiter fails, the search is refused', async () =>
   const r = await find(ctx, { name: 'Ahmed Ali', arrival: '2026-10-12' });
   assert.equal(r.errorCode, 'RATE_LIMITED');
 });
+
+test('a booking found by search is noted for the watch', async () => {
+  const noted = [];
+  const ctx = makeCtx();
+  ctx.noteFound = async (booking, address) => noted.push([booking, address]);
+  await find(ctx, { name: 'Ahmed Ali', arrival: '2026-10-12' });
+  await find(ctx, { name: 'Zed Nobody', arrival: '2026-10-12' });
+  assert.deepEqual(noted, [['007004961', '1.2.3.4']]);
+});

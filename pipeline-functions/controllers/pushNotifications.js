@@ -108,7 +108,8 @@ function registerCloudFunctions() {
     async (event) => {
       const data = event.data.data();
       const closed = { date: `for arrivals on ${data.input_date}`, address: 'for one visitor', all: 'for everyone for an hour', numbers: 'for booking numbers' }[data.locked];
-      await sendPushToAll(closed ? {
+      // a closed search is a security alert: approved phones only. A single failed search is day-to-day.
+      await (closed ? require('../lib/security-push').sendSecurityPush : sendPushToAll)(closed ? {
         title: 'Guest search closed',
         body: `Too many wrong tries, closed ${closed}. Booking numbers and guest links still work.`,
         tag: `search-closed-${data.locked}`,

@@ -220,6 +220,7 @@ async function runGuestFind(ctx, params, meta = {}) {
   if (best) pool = (await ctx.listReservationsByCheckin(arrival)).filter(r => !isCancelled(r));
   else ({ best, pool } = await findName(ctx, params, name, arrival, meta));
   if (!best) return { ok: true, found: false };
+  try { if (ctx.noteFound) await ctx.noteFound(resBase(best), meta.ip || '?'); } catch (e) { /* only the watch uses it */ }
 
   let group = [best];
   const baseRn = M.reservationBaseNum(String(best.reservationNumber || best.id || '').trim());
@@ -508,6 +509,10 @@ function buildLiveCtx(secrets = {}) {
         tx.set(ref, { n, expiresAt: new Date((win + 2) * windowSec * 1000) });
         return n > max;   // true = over the limit
       });
+    },
+    noteFound: async (booking, address) => {
+      const short = v => crypto.createHash('sha256').update(salt() + '|' + v).digest('hex').slice(0, 16);
+      await db.collection('search_found').add({ at: Date.now(), booking: short(booking), address: short(address) });
     },
     signProof: payload => proof.sign(secrets.proofSecret, payload),
     verifyProof: token => proof.verify(secrets.proofSecret, token),

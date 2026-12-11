@@ -18,7 +18,7 @@ service cloud.firestore {
     function isInboxUser() { return isOwner() || googleAccount('nutsamargiani@gmail.com', '0d3bd73968d92b1ecb43b2c3b9da1aa2a1519cdb3d53fe46ce382d0aa9c2c730'); }
     // Written only by server code (which these rules do not apply to). The passport and sign-in records are also not
     // readable from a browser: nobody, the owner included, can edit a log line.
-    function serverOnly(c) { return c.matches('whatsapp_.*') || c.matches('inbox_.*') || c.matches('passport_(log|views|cleanup|sentry|state)') || c.matches('admin_signins') || c.matches('security_devices'); }
+    function serverOnly(c) { return c.matches('whatsapp_.*') || c.matches('inbox_.*') || c.matches('passport_(log|views|cleanup|sentry|state)') || c.matches('admin_signins') || c.matches('security_(devices|watch)') || c.matches('search_found'); }
 
     // Guest inbox: inbox users may read, and may change only done / doneAt on a conversation.
     match /inbox_conversations/{conv} {
