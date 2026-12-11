@@ -12,13 +12,15 @@ test('media catalog: bag storage = 2 photos, parking = 1 video, all by permanent
   assert.deepEqual(Object.keys(MEDIA).sort(), [BAG, HOT, PARK].sort());
   const bag = mediaFor(BAG);
   assert.deepEqual(bag.items.map((i) => i.type), ['image', 'image']);
-  assert.match(bag.items[0].link, /maxela\/info\/bag-storage-1-building\.jpg$/, 'building first');
-  assert.match(bag.items[1].link, /maxela\/info\/bag-storage-2-glass-door\.jpg$/, 'glass door second');
+  assert.match(bag.items[0].link, /info%2Fbag-storage-1-building\.jpg\?/, 'building first');
+  assert.match(bag.items[1].link, /info%2Fbag-storage-2-glass-door\.jpg\?/, 'glass door second');
   const park = mediaFor(PARK);
-  assert.deepEqual(park.items, [{ type: 'video', link: 'https://res.cloudinary.com/dlkjizhya/video/upload/f_mp4,vc_h264,ac_aac,q_auto,w_720,c_limit/maxela/info/parking.mp4' }]);
+  assert.equal(park.items.length, 1);
+  assert.equal(park.items[0].type, 'video');
+  assert.match(park.items[0].link, /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/sleepy-5c962[^/]*\/o\/site_media%2F.*parking\.mp4\?alt=media&token=/, 'the stored MP4, as it is');
   assert.deepEqual(mediaFor(HOT).items, [], 'hot water: no permanent file yet');
   for (const m of Object.values(MEDIA)) {
-    for (const i of m.items) assert.match(i.source, /^https:\/\/res\.cloudinary\.com\/dlkjizhya\//, 'never a Meta media id');
+    for (const i of m.items) assert.match(i.source, /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/sleepy-5c962/, 'our own storage, never a Meta media id');
   }
   assert.equal(mediaFor('123'), null, 'unknown id');
 });

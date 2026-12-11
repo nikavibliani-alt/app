@@ -3,12 +3,12 @@
 // The media the bot can send with a reply: a video (parking, hot water) or
 // photos (bag storage). The prompt keeps the old Meta media ids as the names in
 // its tags ([VIDEO:<id>], [VIDEO_SENT:<id>]); each tag maps to one or more
-// files sent by permanent public link (Cloudinary maxela/info/), never by Meta
+// files sent by permanent public link (our own storage, site_media/), never by Meta
 // media id: Meta deletes uploaded media after about 30 days (all three ids were
 // gone on 2026-10-16, so every video failed).
 //
-// Videos go through Cloudinary's on-the-fly conversion to what WhatsApp
-// accepts (MP4, H.264/AAC, max 720 px wide, well under WhatsApp's 16 MB).
+// The video file is stored already in the form WhatsApp accepts (MP4,
+// H.264/AAC, max 720 px wide, well under its 16 MB).
 //
 // If the media can't be sent, the guest gets `fallback` (a text-only version
 // in the reply's language) instead of a text that points at a photo or video.
@@ -17,8 +17,8 @@ const MEDIA = {
   '1804812277340997': {
     label: 'bag storage photos',
     items: [
-      { type: 'image', source: 'https://res.cloudinary.com/dlkjizhya/image/upload/v1792196074/maxela/info/bag-storage-1-building.jpg' },
-      { type: 'image', source: 'https://res.cloudinary.com/dlkjizhya/image/upload/v1792196075/maxela/info/bag-storage-2-glass-door.jpg' },
+      { type: 'image', source: 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fbag-storage-1-building.jpg?alt=media&token=8d025d14-9788-4e3d-b57b-95d9b07e2564' },
+      { type: 'image', source: 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fbag-storage-2-glass-door.jpg?alt=media&token=85bd6168-9aa9-46d9-81a8-67122d8b4ec4' },
     ],
     fallback: {
       en: 'You can leave your bags before check-in. At Zhiuli Shartava 35/37, take the entrance to the left of the Clean House shop, then the glass door on the left, next to the black metal door. The smart lock code is 13 24 13#. Please leave your bags under the camera, and keep passports, laptops and other valuables with you.',
@@ -37,7 +37,7 @@ const MEDIA = {
   '975338858914982': {
     label: 'parking video',
     items: [
-      { type: 'video', source: 'https://res.cloudinary.com/dlkjizhya/video/upload/v1792196077/maxela/info/parking.mp4' },
+      { type: 'video', source: 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fparking.mp4?alt=media&token=870a20a6-8e79-418f-b20d-f78f357d6194' },
     ],
     fallback: {
       en: 'We do not have private parking, but there is paid parking in the neighboring building, underneath Carrefour. Daily rate is 15 GEL, cash only. Location: https://maps.app.goo.gl/LArVmJASytmQdReJA',

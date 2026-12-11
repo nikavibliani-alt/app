@@ -414,11 +414,11 @@ module.exports = {
   "media": {
     "note": "Sent by permanent link, never by Meta media id (those expire). The bot maps policies.*.mediaId tags to these files in videos.js.",
     "bagStorage": [
-      "https://res.cloudinary.com/dlkjizhya/image/upload/v1792196074/maxela/info/bag-storage-1-building.jpg",
-      "https://res.cloudinary.com/dlkjizhya/image/upload/v1792196075/maxela/info/bag-storage-2-glass-door.jpg"
+      "https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fbag-storage-1-building.jpg?alt=media&token=8d025d14-9788-4e3d-b57b-95d9b07e2564",
+      "https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fbag-storage-2-glass-door.jpg?alt=media&token=85bd6168-9aa9-46d9-81a8-67122d8b4ec4"
     ],
     "parking": [
-      "https://res.cloudinary.com/dlkjizhya/video/upload/v1792196077/maxela/info/parking.mp4"
+      "https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fparking.mp4?alt=media&token=870a20a6-8e79-418f-b20d-f78f357d6194"
     ],
     "hotWater": []
   }
