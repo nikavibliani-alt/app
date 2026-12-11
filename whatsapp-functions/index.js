@@ -26,6 +26,7 @@ const { findCurrentGuestForm } = require('./guestLookup');
 const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom, propertyForRoom, returningGuestLines, stayLabel, stayLengthLines, stayTiming, stayTimingContextLines } = require('./stayRules');
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
+const { validMetaSignature } = require('./webhookSignature');
 const { checkIdPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
 const { sendOwnerAlert, ownerAlertGuest, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
 const { urgentPushPayload, sendOwnerPush } = require('./ownerPush');
@@ -430,7 +431,7 @@ async function enqueueBotWorker({ phone, batchToken, delaySeconds }) {
 // -----------------------------------------------------------------------------
 
 exports.whatsappWebhook = onRequest(
-  { region: 'europe-west1', cors: true, secrets: ['WEBHOOK_VERIFY_TOKEN', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY', 'AVAILABILITY_TEST_TOKEN'] },
+  { region: 'europe-west1', cors: true, secrets: ['WEBHOOK_VERIFY_TOKEN', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY', 'AVAILABILITY_TEST_TOKEN', 'META_APP_SECRET'] },
   async (req, res) => {
     // GET /availability — owner's test of check_availability (availability.js),
     // protected by the AVAILABILITY_TEST_TOKEN secret. Read-only, sends nothing.
@@ -457,6 +458,11 @@ exports.whatsappWebhook = onRequest(
     // POST — incoming message / echo. Architecture rule: no long waits here — accept
     // work, hand off delayed replies to the Cloud Tasks worker, return 200 fast.
     if (req.method === 'POST') {
+      // Only Meta may deliver messages (webhookSignature.js).
+      if (!validMetaSignature(req.rawBody, req.get('x-hub-signature-256'), process.env.META_APP_SECRET)) {
+        console.warn('whatsappWebhook: REJECTED a POST without a valid Meta signature');
+        return res.status(401).send('Unauthorized');
+      }
       try {
         const body  = req.body;
         const change = body?.entry?.[0]?.changes?.[0];
