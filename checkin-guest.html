@@ -4253,7 +4253,7 @@ try{
     const parkData=await _getParkingData();
     const _pm=parkData.parkingMediaUrl||'';
     const parkingMedia=_pm
-      ?(/\.(mp4|mov|webm|avi)$/i.test(_pm)||_pm.includes('/video/')
+      ?(/\.(mp4|mov|webm|avi)(\?|$)/i.test(_pm)||_pm.includes('/video/')
         ?`<video controls playsinline style="width:100%;border-radius:12px;margin-top:12px;" src="${esc(_pm)}"></video>`
         :`<img src="${esc(_pm)}" style="width:100%;border-radius:12px;margin-top:12px;object-fit:cover;max-height:220px;">`)
       :'';

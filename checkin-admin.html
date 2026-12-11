@@ -2406,7 +2406,7 @@ window.openGpEditor=function(ctx){
     const def=PARKING_INFO_DEFAULTS[gsProp]||{};
     const data={...def,...park};
     const media=data.parkingMediaUrl||'';
-    const isVideo=/\.(mp4|mov|webm|avi)$/i.test(media)||media.includes('/video/');
+    const isVideo=/\.(mp4|mov|webm|avi)(\?|$)/i.test(media)||media.includes('/video/');
     const mediaPreview=media
       ?`<div style="margin:8px 0">${isVideo?`<video controls playsinline style="width:100%;border-radius:12px" src="${esc(media)}"></video>`:`<img src="${esc(media)}" style="width:100%;border-radius:12px;object-fit:cover">`}
          <button type="button" class="btn" style="width:100%;margin-top:6px" onclick="gpSetParking('parkingMediaUrl','')">Remove photo/video</button></div>`
