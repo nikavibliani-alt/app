@@ -141,7 +141,10 @@ const isProbe = (key, mark, ms) => !!key && !!mark && [ms, ms - 3600 * 1000].som
 
 async function whoIs(ctx, token) {
   if (!token) return null;
-  try { return await ctx.verifyIdToken(token); } catch (e) { return null; }
+  try { return await ctx.verifyIdToken(token); } catch (e) {
+    console.warn('[passport] sign-in not accepted:', (e && (e.code || e.message)) || 'unknown');   // never the token
+    return null;
+  }
 }
 
 function logEntry(ctx, who, req, path) {
