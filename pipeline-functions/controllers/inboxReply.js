@@ -326,9 +326,7 @@ function bearerKey(req) {
 /** deps: { getKey(), db, now() } */
 async function handleOutbox(req, res, deps) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'method' });
-  const expected = deps.getKey();
-  const given = bearerKey(req);
-  if (!expected || !given || !safeEqual(given, expected)) return res.status(401).json({ ok: false, error: 'unauthorized' });
+  if (!require('./inboxEmailIngest').keyAccepted(deps, bearerKey(req))) return res.status(401).json({ ok: false, error: 'unauthorized' });
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   try {
     if (b.action === 'pull') return res.status(200).json(await pull(deps, b.source));
@@ -349,6 +347,7 @@ function registerCloudFunctions() {
   const { getFirestore, Timestamp } = require('firebase-admin/firestore');
   const INBOX_INGEST_KEY = defineSecret('INBOX_INGEST_KEY');
   const INBOX_SCRIPT_URL = defineSecret('INBOX_SCRIPT_URL');
+  const INBOX_INGEST_KEY_PREVIOUS = defineSecret('INBOX_INGEST_KEY_PREVIOUS');
   const region = 'europe-west1';
   const deps = () => ({ db: getFirestore(), now: () => Timestamp.now() });
   const wrap = fn => async request => {
@@ -370,8 +369,8 @@ function registerCloudFunctions() {
   );
   const inboxCheckinLink = onCall({ region, timeoutSeconds: 30, maxInstances: 5, memory: '256MiB' }, wrap(checkinLink));
   const inboxOutbox = onRequest(
-    { region, secrets: [INBOX_INGEST_KEY], timeoutSeconds: 60, maxInstances: 2, memory: '256MiB' },
-    (req, res) => handleOutbox(req, res, { getKey: () => INBOX_INGEST_KEY.value(), ...deps() })
+    { region, secrets: [INBOX_INGEST_KEY, INBOX_INGEST_KEY_PREVIOUS], timeoutSeconds: 60, maxInstances: 2, memory: '256MiB' },
+    (req, res) => handleOutbox(req, res, { getKey: () => INBOX_INGEST_KEY.value(), getPreviousKey: () => INBOX_INGEST_KEY_PREVIOUS.value(), ...deps() })
   );
   return { inboxSendReply, inboxCheckinLink, inboxOutbox };
 }

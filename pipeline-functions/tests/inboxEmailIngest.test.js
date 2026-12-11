@@ -55,3 +55,13 @@ test('cuts oversize HTML', async () => {
   await run({ headers: auth, body: { ...good, bodyHtml: 'x'.repeat(500000) } }, db);
   assert.strictEqual(db.store.get('inbox_raw_emails/abc123def456').bodyHtml.length, 200 * 1024);
 });
+
+test('while the key is being changed, the old one still works; a wrong or empty one never does', async () => {
+  const { keyAccepted } = require('../controllers/inboxEmailIngest');
+  const deps = { getKey: () => 'new-key', getPreviousKey: () => 'old-key' };
+  assert.equal(keyAccepted(deps, 'new-key'), true);
+  assert.equal(keyAccepted(deps, 'old-key'), true);
+  for (const bad of ['', 'other', 'old-key ', undefined]) assert.equal(keyAccepted(deps, bad), false, String(bad));
+  assert.equal(keyAccepted({ getKey: () => 'new-key' }, 'old-key'), false);
+  assert.equal(keyAccepted({ getKey: () => '', getPreviousKey: () => '' }, ''), false);
+});

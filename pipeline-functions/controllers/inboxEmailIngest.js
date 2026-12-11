@@ -62,9 +62,7 @@ function bearerKey(req) {
 async function handle(req, res, deps) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'method' });
 
-  const expected = deps.getKey();
-  const given = bearerKey(req);
-  if (!expected || !given || !safeEqual(given, expected)) {
+  if (!keyAccepted(deps, bearerKey(req))) {
     return res.status(401).json({ ok: false, error: 'unauthorized' });
   }
 
@@ -105,16 +103,23 @@ function registerCloudFunction() {
   const { defineSecret } = require('firebase-functions/params');
   const { getFirestore, Timestamp } = require('firebase-admin/firestore');
   const INBOX_INGEST_KEY = defineSecret('INBOX_INGEST_KEY');
+  const INBOX_INGEST_KEY_PREVIOUS = defineSecret('INBOX_INGEST_KEY_PREVIOUS');
 
   return onRequest(
-    { region: 'europe-west1', secrets: [INBOX_INGEST_KEY], timeoutSeconds: 30, maxInstances: 5, memory: '256MiB' },
+    { region: 'europe-west1', secrets: [INBOX_INGEST_KEY, INBOX_INGEST_KEY_PREVIOUS], timeoutSeconds: 30, maxInstances: 5, memory: '256MiB' },
     (req, res) =>
       handle(req, res, {
         getKey: () => INBOX_INGEST_KEY.value(),
+        getPreviousKey: () => INBOX_INGEST_KEY_PREVIOUS.value(),
         db: getFirestore(),
         now: () => Timestamp.now(),
       })
   );
 }
 
-module.exports = { handle, registerCloudFunction, cleanHeaders, COLLECTION };
+/** The current key, or the previous one while the script is still being given the new one. */
+function keyAccepted(deps, given) {
+  return !!given && [deps.getKey(), deps.getPreviousKey ? deps.getPreviousKey() : ''].some(k => !!k && safeEqual(given, k));
+}
+
+module.exports = { keyAccepted, handle, registerCloudFunction, cleanHeaders, COLLECTION };
