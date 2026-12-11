@@ -91,4 +91,25 @@ function askForUpload(plan, guestText) {
 
 const CONTEXT_LINE = 'The guest sent a picture of a passport or ID. You cannot see it and it is not kept. Do not say you received or checked it; the system adds the request to upload it on the check-in page.';
 
-module.exports = { looksLikeId, checkIdPhoto, namesIdDocument, askForUpload, CONTEXT_LINE, UPLOAD_PAGE };
+/**
+ * An ID photo is not kept where we can help it: Meta's copy is deleted and our reference to it removed.
+ * removeReference(mediaId) -> how many saved messages were cleared. Never throws.
+ */
+async function forgetPhoto({ mediaId, accessToken, removeReference, fetchImpl = fetch, log = console }) {
+  const out = { deletedAtMeta: false, cleared: 0 };
+  try {
+    const res = await fetchImpl(`https://graph.facebook.com/v19.0/${encodeURIComponent(mediaId)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } });
+    out.deletedAtMeta = res.ok;
+    if (!res.ok) log.warn(`idPhoto: Meta did not delete an ID picture (HTTP ${res.status})`);
+  } catch (err) {
+    log.warn(`idPhoto: could not ask Meta to delete an ID picture: ${err?.message || err}`);
+  }
+  try {
+    out.cleared = await removeReference(mediaId);
+  } catch (err) {
+    log.warn(`idPhoto: could not remove the saved reference to an ID picture: ${err?.message || err}`);
+  }
+  return out;
+}
+
+module.exports = { forgetPhoto, looksLikeId, checkIdPhoto, namesIdDocument, askForUpload, CONTEXT_LINE, UPLOAD_PAGE };

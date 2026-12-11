@@ -27,7 +27,7 @@ const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
 const { validMetaSignature } = require('./webhookSignature');
-const { checkIdPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
+const { checkIdPhoto, forgetPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
 const { sendOwnerAlert, ownerAlertGuest, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
 const { urgentPushPayload, sendOwnerPush } = require('./ownerPush');
 const { mediaFor, checkMediaLink, capMediaResend } = require('./videos');
@@ -915,13 +915,27 @@ exports.whatsappBotWorker = onRequest(
       // asked to upload it on their check-in page.
       const photos = photosToAttach(prepared.unanswered);
       const downloads = new Map();
-      let idSent = namesIdDocument(combinedGuestText);
+      // idPhoto on a saved message: an ID already dealt with by an earlier try of this run.
+      let idSent = namesIdDocument(combinedGuestText) || prepared.unanswered.some((m) => m?.idPhoto);
       for (const p of photos) {
         let d = await downloadMetaMedia({ mediaId: p.mediaId, accessToken: process.env.META_ACCESS_TOKEN });
         if (d.ok) {
           const seen = await checkIdPhoto({ base64: d.base64 });
           if (!seen.ok) d = { ok: false, reason: seen.reason };
-          else if (seen.identity) { idSent = true; d = { ok: false, reason: 'identity document, not passed on' }; }
+          else if (seen.identity) {
+            idSent = true;
+            d = { ok: false, reason: 'identity document, not passed on' };
+            const gone = await forgetPhoto({
+              mediaId: p.mediaId,
+              accessToken: process.env.META_ACCESS_TOKEN,
+              removeReference: async (id) => {
+                const hit = await convoRef.collection('messages').where('media.id', '==', id).get();
+                await Promise.all(hit.docs.map((doc) => doc.ref.update({ media: FieldValue.delete(), idPhoto: true })));
+                return hit.size;
+              },
+            });
+            console.log(`whatsappBotWorker: ID picture deleted at Meta: ${gone.deletedAtMeta}, saved references removed: ${gone.cleared}, for`, phone);
+          }
         }
         downloads.set(p.index, d);
         if (d.ok) console.log(`whatsappBotWorker: photo ${p.mediaId} attached (${d.mimeType}, ${d.bytes} bytes) for`, phone);

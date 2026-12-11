@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { looksLikeId, checkIdPhoto, namesIdDocument, askForUpload, UPLOAD_PAGE } = require('./idPhoto');
+const { forgetPhoto, looksLikeId, checkIdPhoto, namesIdDocument, askForUpload, UPLOAD_PAGE } = require('./idPhoto');
 
 test('passports and ID cards are recognised; doors, signs and receipts are not', () => {
   assert.ok(looksLikeId({ text: 'PASSPORT\nSurname DOE' }));
@@ -48,4 +48,16 @@ test('the guest is always told to upload it on the check-in page, in their langu
   assert.ok(askForUpload({ text: '' }, '[image] здравствуйте').text.startsWith('Пожалуйста'));
   const angry = { angry: true, text: '' };
   assert.equal(askForUpload(angry, '[image]'), angry);
+});
+
+test('an ID picture is deleted at Meta and its reference removed; a failure of one does not stop the other', async () => {
+  const calls = [];
+  const quiet = { warn() {} };
+  const fetchImpl = async (url, init) => { calls.push([init.method, url.split('/').pop()]); return { ok: true, status: 200 }; };
+  let r = await forgetPhoto({ mediaId: '123', accessToken: 't', fetchImpl, removeReference: async () => 1, log: quiet });
+  assert.deepEqual([r, calls], [{ deletedAtMeta: true, cleared: 1 }, [['DELETE', '123']]]);
+  r = await forgetPhoto({ mediaId: '123', accessToken: 't', fetchImpl: async () => { throw new Error('offline'); }, removeReference: async () => 2, log: quiet });
+  assert.deepEqual(r, { deletedAtMeta: false, cleared: 2 });
+  r = await forgetPhoto({ mediaId: '123', accessToken: 't', fetchImpl, removeReference: async () => { throw new Error('no database'); }, log: quiet });
+  assert.deepEqual(r, { deletedAtMeta: true, cleared: 0 });
 });
