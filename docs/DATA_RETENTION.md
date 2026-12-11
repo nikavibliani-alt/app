@@ -20,9 +20,8 @@ shortening this.)
 
 ## Who deletes
 
-- `passportCleanup`, once a day. **Deletion is switched off** (`DELETE_ENABLED` in
-  `pipeline-functions/controllers/passport.js`): the job only counts, in `passport_cleanup`. It is switched on only
-  after the owner has seen the count.
+- `passportCleanup`, once a day, **deletes** (switched on 11 Dec 2026: `DELETE_ENABLED` in
+  `pipeline-functions/controllers/passport.js`). Each run writes what it did to `passport_cleanup`.
 - `passportDelete`, on request from the admin page, only once the date has passed.
 
 A guest record with `passportHold: true` (a dispute, a claim, a legal matter) keeps its photo whatever the date.

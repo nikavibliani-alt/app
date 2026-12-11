@@ -261,15 +261,15 @@ test('deleting on request works only past the date, and clears the booking recor
   assert.equal(lines(ctx, 'delete').length, 1);
 });
 
-test('the daily cleanup only counts until deletion is switched on', async () => {
-  assert.equal(P.DELETE_ENABLED, false);
+test('the daily cleanup deletes what is past its date; with deletion off it only counts', async () => {
+  assert.equal(P.DELETE_ENABLED, true);
   const ctx = fakeCtx();
   await upload(ctx);
   const old = 'passport_uploads/oldfile11111/file11111111';
   await ctx.saveFile(old, Buffer.from('x'), { sealed: 'v1', bookingId: '100000002' });
-  let r = await P.runPassportCleanup(ctx);
+  let r = await P.runPassportCleanup(ctx, { enabled: false });
   assert.deepEqual([r.total, r.due, r.deleted, ctx.files.size], [2, 1, 0, 2]);
-  r = await P.runPassportCleanup(ctx, { enabled: true });
+  r = await P.runPassportCleanup(ctx);
   assert.deepEqual([r.deleted, ctx.files.size, ctx.files.has(old)], [1, 1, false]);
 });
 

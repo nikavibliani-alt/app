@@ -28,7 +28,7 @@ const KIND = 'passport';
 const LOG = 'passport_log';
 const BURST_LIMIT = 5;
 const BURST_MS = 10 * 60 * 1000;
-const DELETE_ENABLED = false;   // switched on only after the owner has seen how many would be deleted
+const DELETE_ENABLED = true;   // switched on by the owner on 11 Dec 2026, after seeing the count
 
 const no = (errorCode, message) => ({ ok: false, errorCode, message });
 const isCancelled = r => String(r.status || '').toUpperCase() === 'CANCELLED';
