@@ -4,7 +4,7 @@
  * approved phones. It only reads logs, counts and its own two collections.
  *
  *   reads     far more database reading than a busy hour (bulk scraping; a small, targeted copy would not show here)
- *   refused   many database requests without sign-in being turned away (someone probing)
+ *   refused   many database requests being turned away by the rules (someone probing)
  *   files     a passport file read by anything other than the passport functions
  *   searches  many different bookings found by the guest search, in total or by one visitor
  *
@@ -15,7 +15,7 @@ const PROJECT = 'sleepy-5c962';
 const VAULT = `passport-vault@${PROJECT}.iam.gserviceaccount.com`;
 
 const READS_PER_HOUR = 150000;      // a busy hour is about 40,000; one hour in six weeks went above this
-const REFUSED_PER_HOUR = 100;
+const REFUSED_PER_HOUR = 200;      // the most in the two days before this was written was 154, during the lock-down work
 const BOOKINGS_PER_HOUR = 12;
 const BOOKINGS_PER_VISITOR = 4;
 
@@ -33,7 +33,7 @@ async function checks(ctx, now, seen) {
   });
   await run('refused', async () => {
     const n = await ctx.refusedSince(now - HOUR);
-    if (n > REFUSED_PER_HOUR) alerts.push({ kind: 'refused', title: 'Someone is trying the database', body: `${n} requests without sign-in were refused in the last hour.` });
+    if (n > REFUSED_PER_HOUR) alerts.push({ kind: 'refused', title: 'Someone is trying the database', body: `${n} database requests were refused in the last hour.` });
   });
   await run('files', async () => {
     const fresh = (await ctx.passportReadsSince(now - HOUR)).filter(f => !seen.has(f.id));
@@ -86,14 +86,17 @@ function liveCtx() {
       data: { resourceNames: [`projects/${PROJECT}`], filter: `${filter} AND timestamp>="${new Date(since).toISOString()}"`, pageSize: 1000, orderBy: 'timestamp desc' } });
     return data.entries || [];
   };
+  // a Google counter summed since a moment; `result` picks one outcome of a rule evaluation
+  const counted = async (metric, since, result) => {
+    const filter = `metric.type="${metric}"` + (result ? ` AND metric.labels.result="${result}"` : '');
+    const data = await google({ url: `https://monitoring.googleapis.com/v3/projects/${PROJECT}/timeSeries`, params: {
+      filter, 'interval.startTime': new Date(since).toISOString(), 'interval.endTime': new Date().toISOString() } });
+    return (data.timeSeries || []).reduce((sum, s) => sum + (s.points || []).reduce((a, p) => a + Number(p.value.int64Value || 0), 0), 0);
+  };
   return {
     now: () => Date.now(),
-    readsSince: async since => {
-      const data = await google({ url: `https://monitoring.googleapis.com/v3/projects/${PROJECT}/timeSeries`, params: {
-        filter: 'metric.type="firestore.googleapis.com/document/read_count"', 'interval.startTime': new Date(since).toISOString(), 'interval.endTime': new Date().toISOString() } });
-      return (data.timeSeries || []).reduce((sum, s) => sum + (s.points || []).reduce((a, p) => a + Number(p.value.int64Value || 0), 0), 0);
-    },
-    refusedSince: async since => (await logs(`logName="projects/${PROJECT}/logs/cloudaudit.googleapis.com%2Fdata_access" AND protoPayload.serviceName="firestore.googleapis.com" AND protoPayload.status.code=7 AND NOT protoPayload.authenticationInfo.principalEmail:"@"`, since)).length,
+    readsSince: since => counted('firestore.googleapis.com/document/read_count', since),
+    refusedSince: since => counted('firestore.googleapis.com/rules/evaluation_count', since, 'DENY'),
     passportReadsSince: async since => (await logs(`logName="projects/${PROJECT}/logs/cloudaudit.googleapis.com%2Fdata_access" AND protoPayload.serviceName="storage.googleapis.com" AND protoPayload.methodName="storage.objects.get" AND protoPayload.resourceName:"/objects/passport_uploads/" AND NOT protoPayload.authenticationInfo.principalEmail="${VAULT}" AND NOT protoPayload.status.code>0`, since))
       .map(e => ({ id: e.insertId, who: String((e.protoPayload.authenticationInfo || {}).principalEmail || '').split('@')[0] })),
     foundSince: async since => (await db.collection('search_found').where('at', '>=', since).get()).docs.map(d => d.data()),

@@ -29,7 +29,7 @@ test('a normal quarter hour is silent', async () => {
 });
 
 test('mass reading, strangers being refused, and many bookings found each raise their own alert', async () => {
-  const ctx = make({ reads: 200000, refused: 150, found: found(13) });
+  const ctx = make({ reads: 200000, refused: 250, found: found(13) });
   await W.runSecurityWatch(ctx);
   assert.deepEqual(ctx.sent.map(p => p.tag.split('-')[1]).sort(), ['reads', 'refused', 'searches']);
 });
