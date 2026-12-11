@@ -3,26 +3,27 @@
  * staffData: the cleaner page's only way to the database. Same get / query / set / update it used with Firestore
  * (shared/server-db.js); what is allowed is decided here.
  *
- * Who: the token of an active staff link (hk_staff_links). It sees its own team's rooms: bookings (names, no
- * phone or email; the phone is replaced by a stand-in that only tells "same phone" apart), arrival forms without
- * contact or passport, cleaning status, damage reports, back-to-back answers. It may mark its rooms done, add
- * damage reports and photos, and open the door for an arrival that is due.
+ * Who: the token of an active staff link (hk_staff_links). It is told about its own team's ROOMS, not about people:
+ * dates, times, head count, "the same guest stays on" and "the guest has left". No names, phones, booking numbers or
+ * real record ids (the id of an arrival form is the key to that guest's page). It may mark its rooms done, add damage
+ * reports and photos, and open the door for an arrival that is due.
  */
 
+const crypto = require('crypto');
 const api = require('./guestApi');
-const { stayPhone } = require('../lib/stay-chain');
+const { stayLinkStatus } = require('../lib/stay-chain');
 const { tbilisiToday, normalizeStayDate } = require('../lib/guest-unlock');
 
 const ID = /^[A-Za-z0-9_-]{1,150}$/;
 const TOKEN = /^[0-9a-f]{32}$/i;
 const LINK_FIELDS = ['active', 'name', 'teamId', 'teamIds', 'canReportDamage', 'lastSeenAt'];
-const RES_FIELDS = ['roomCode', 'room', 'checkin', 'checkout', 'status', 'checkoutTime', 'checkinTime', 'guest', 'guests', 'guestCount',
-  'adults', 'children', 'child', 'kids', 'reservationNumber', 'source', 'firstName', 'lastName'];
+const BOOKING_FIELDS = ['checkin', 'checkout', 'status', 'checkoutTime', 'checkinTime'];
 const FORM_FIELDS = ['aptId', 'arrivalDate', 'checkoutDate', 'expectedCheckInWindow', 'expectedCheckInTime', 'guests',
-  'guestConfirmedCheckout', 'name', 'nameRoman', 'matchedReservationId', 'companionGuest'];
+  'guestConfirmedCheckout', 'companionGuest'];
 const DONE_FIELDS = ['done', 'roomCode', 'date', 'updatedAt', 'doneBy', 'doneByLinkId', 'doneAt', 'arrivalMirror', 'mirrorOf', 'source'];
 const REPORT_FIELDS = ['reportId', 'roomCode', 'reportDate', 'createdAt', 'clientCreatedAt', 'categories', 'description', 'urgent',
-  'photos', 'photoCount', 'guest', 'roomDoneAt', 'doneBeforeReport', 'claimDeadline', 'checkout'];
+  'photos', 'photoCount', 'roomDoneAt', 'doneBeforeReport', 'claimDeadline', 'checkout'];   // 'guest' is filled in by the server
+const REPORT_SHOWN = ['roomCode', 'reportDate', 'clientCreatedAt', 'categories', 'description', 'urgent'];
 
 const no = (errorCode = 'FORBIDDEN', message = 'Not allowed') => ({ ok: false, errorCode, message });
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => obj && obj[k] !== undefined).map(k => [k, obj[k]]));
@@ -58,6 +59,45 @@ async function scope(ctx, token) {
   return { token: token.toLowerCase(), link, cfg, has: room => !!room && codes.has(String(room).toLowerCase()) };
 }
 
+// ---------------------------------------------------------------- people stay on the server
+
+const standIn = (ctx, kind, id) => kind + '_' + crypto.createHmac('sha256', ctx.idKey || 'staff').update(kind + '|' + id).digest('hex').slice(0, 24);
+const today = ctx => (ctx.testClock && ctx.testClock.today) || tbilisiToday();
+const daysFrom = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const num = v => Math.max(parseInt(String(v == null ? '' : v), 10) || 0, 0);
+const headCount = r => num(r.guests) || num(r.guestCount) || num(r.adults) + num(r.children || r.child || r.kids);
+const bare = s => String(s || '').replace(/\s+0\d+\s+/, ' ').replace(/\s+/g, ' ').trim();   // room tags like " 02 " out of names
+const live = r => String(r.status || '').toUpperCase() !== 'CANCELLED';
+
+/** The booking an arrival form belongs to: the one it names, else the same name on the same dates. */
+function bookingOf(form, bookings) {
+  const ref = form.matchedReservationId;
+  if (ref) return (bookings.find(r => r.id === ref || r.reservationNumber === ref) || { id: ref }).id;
+  const name = bare(form.nameRoman || form.name).toLowerCase();
+  const arrival = normalizeStayDate(form.arrivalDate || '');
+  const leaving = normalizeStayDate(form.checkoutDate || '');
+  if (!name || !arrival || form.companionGuest) return '';
+  const hit = bookings.find(r => live(r) && bare(r.guest).toLowerCase() === name && r.checkin === arrival && (!leaving || !r.checkout || r.checkout === leaving));
+  return hit ? hit.id : '';
+}
+
+/** Who left the room on or last before that day, for the damage report the owner may claim with. */
+async function departingGuest(ctx, roomCode, reportDate) {
+  const list = (await ctx.queryWhere('reservations', [['roomCode', '==', roomCode]])).filter(r => live(r) && r.checkout);
+  const res = list.filter(r => r.checkout === reportDate).sort((a, b) => String(b.checkin).localeCompare(String(a.checkin)))[0]
+    || list.filter(r => r.checkout <= reportDate).sort((a, b) => b.checkout.localeCompare(a.checkout))[0];
+  if (!res) return null;
+  const forms = (await ctx.queryWhere('checkin_guests', [['arrivalDate', '==', res.checkin]])).filter(f => !f.companionGuest);
+  const linked = forms.filter(f => f.matchedReservationId && (f.matchedReservationId === res.id || f.matchedReservationId === res.reservationNumber));
+  const form = linked.find(f => f.aptId === roomCode) || linked[0]
+    || forms.find(f => !f.matchedReservationId && (f.aptId === roomCode || bare(f.nameRoman || f.name).toLowerCase() === bare(res.guest).toLowerCase())) || null;
+  return {
+    reservationDocId: res.id, reservationNumber: res.reservationNumber || null, guestName: bare(res.guest) || null, source: res.source || null,
+    checkin: res.checkin || null, checkout: res.checkout || null, guestCount: headCount(res) || num(form && form.guests) || null,
+    guestFormId: form ? form.id : null,
+  };
+}
+
 // ---------------------------------------------------------------- reading
 
 async function read(ctx, p, s) {
@@ -86,17 +126,24 @@ async function list(ctx, p, s) {
   if (!fields || !where.length || where.length > 2) return no();
   if (!where.every(([f, op, v]) => fields.includes(f) && ['==', '>=', '<='].includes(op) && typeof v === 'string' && v)) return no();
   const all = await ctx.queryWhere(p.col, where);
+  const shown = (list, kind, shape) => ({ ok: true, docs: list.map(d => ({ id: kind ? standIn(ctx, kind, d.id) : d.id, data: api.plain(shape(d)) })) });
   if (p.col === 'reservations') {
-    return rows(all.filter(d => s.has(d.roomCode)), d => {
-      const out = pick(d, RES_FIELDS);
-      const phone = stayPhone(d);
-      if (phone) out.phone = ctx.pseudonym(phone);
-      return out;
+    const decisions = Object.fromEntries((await ctx.listDocs('stay_links')).map(l => [l.id, l.status]));
+    const staysOn = a => all.some(b => b.roomCode === a.roomCode && b.checkin === a.checkout && ['auto', 'confirmed'].includes(stayLinkStatus(a, b, decisions)));
+    return shown(all.filter(d => s.has(d.roomCode)), 'r', d => ({ ...pick(d, BOOKING_FIELDS), roomCode: d.roomCode, guestCount: headCount(d), continues: staysOn(d) }));
+  }
+  if (p.col === 'checkin_guests') {
+    const bookings = await ctx.queryWhere('reservations', [['checkout', '>=', daysFrom(today(ctx), -14)]]);
+    return shown(all.filter(d => s.has(d.aptId)), 'f', d => {
+      const booking = bookingOf(d, bookings);
+      return { ...pick(d, FORM_FIELDS), ...(booking ? { matchedReservationId: standIn(ctx, 'r', booking) } : {}) };
     });
   }
-  if (p.col === 'checkin_guests') return rows(all.filter(d => s.has(d.aptId)), d => pick(d, FORM_FIELDS));
-  if (p.col === 'stay_links') return rows(all, d => pick(d, ['status']));
-  return rows(all.filter(d => s.has(d.roomCode)), d => d);   // damage reports and cleaning status carry no contact data
+  if (p.col === 'stay_links') return { ok: true, docs: [] };   // the bookings above already say who stays on
+  if (p.col === 'hk_damage_reports') {
+    return shown(all.filter(d => s.has(d.roomCode)), '', d => ({ ...pick(d, REPORT_SHOWN), photos: (d.photos || []).map(x => pick(x, ['url', 'name'])) }));
+  }
+  return shown(all.filter(d => s.has(d.roomCode)), '', ({ id, doneByLinkId, ...d }) => d);   // cleaning status, without another link's key
 }
 
 // ---------------------------------------------------------------- writing
@@ -123,11 +170,10 @@ async function write(ctx, p, s, data) {
   }
   if (col === 'checkin_guests') {
     if (p.op !== 'update' || data.manualUnlock !== true) return no();
-    const form = await ctx.getDocData(col, id);
-    const arrival = form && normalizeStayDate(form.arrivalDate || '');
-    const today = (ctx.testClock && ctx.testClock.today) || tbilisiToday();
-    if (!form || !s.has(form.aptId) || !arrival || arrival > today) return no();
-    await ctx.writeDoc(col, id, { manualUnlock: true, unlockedAt: ctx.serverTimestamp() }, true);
+    const due = await ctx.queryWhere(col, [['arrivalDate', '>=', daysFrom(today(ctx), -30)], ['arrivalDate', '<=', today(ctx)]]);
+    const form = due.find(f => standIn(ctx, 'f', f.id) === id);
+    if (!form || !s.has(form.aptId)) return no();
+    await ctx.writeDoc(col, form.id, { manualUnlock: true, unlockedAt: ctx.serverTimestamp() }, true);
     return { ok: true };
   }
   if (col === 'hk_damage_reports') {
@@ -135,7 +181,8 @@ async function write(ctx, p, s, data) {
     const existing = await ctx.getDocData(col, id);
     if (p.op === 'set' && !merge) {
       if (existing || !s.has(data.roomCode)) return no();
-      const record = { ...pick(data, REPORT_FIELDS), reportedBy: { name: s.link.name || '', linkId: s.token }, status: 'open' };
+      const record = { ...pick(data, REPORT_FIELDS), guest: await departingGuest(ctx, data.roomCode, String(data.reportDate || today(ctx))),
+        reportedBy: { name: s.link.name || '', linkId: s.token }, status: 'open' };
       await ctx.writeDoc(col, id, values(ctx, record), false);
       return { ok: true };
     }
@@ -186,7 +233,6 @@ async function cached(key, ms, load) {
 
 function liveCtx(secret) {
   const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-  const crypto = require('crypto');
   const base = api.buildLiveCtx({ proofSecret: secret });
   const db = getFirestore();
   const rows_ = snap => snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -199,8 +245,7 @@ function liveCtx(secret) {
     listDocs: async c => cached('all:' + c, 120000, async () => rows_(await db.collection(c).get())),
     arrayUnion: items => FieldValue.arrayUnion(...items),
     increment: n => FieldValue.increment(n),
-    // 12 digits that stand for a phone number: equal numbers stay equal, the number itself cannot be read back
-    pseudonym: phone => '1' + String(BigInt('0x' + crypto.createHmac('sha256', secret).update(phone).digest('hex').slice(0, 14)) % 100000000000n).padStart(11, '0'),
+    idKey: secret,   // makes the stand-in ids
   };
 }
 

@@ -584,7 +584,8 @@ function beddingHtml(roomCode,guests){
 // A label only: the guest leaving this day continues in the same unit (back-to-back stay, shared/stay-chain.js).
 function hkSameGuestContinues(roomCode,dateStr){
   const res=(_resCache||[]).filter(r=>r.roomCode===roomCode);
-  return res.some(a=>a.checkout===dateStr&&res.some(b=>b.checkin===dateStr&&['auto','confirmed'].includes(stayLinkStatus(a,b,stayDecisions))));
+  // the server sends the answer with the booking (a.continues): this page is not told who the guest is
+  return res.some(a=>a.checkout===dateStr&&(a.continues!==undefined?a.continues===true:res.some(b=>b.checkin===dateStr&&['auto','confirmed'].includes(stayLinkStatus(a,b,stayDecisions)))));
 }
 function buildCard(room,dateStr,tomorrowStr){
   const key=room.code+'_'+dateStr;
@@ -937,7 +938,7 @@ function subscribeData(){
     _resCache=snap.docs.map(d=>{const x=d.data();return{id:d.id,roomCode:x.roomCode,room:x.room,checkin:x.checkin,checkout:x.checkout,status:x.status,
       checkoutTime:x.checkoutTime,checkinTime:x.checkinTime,guest:x.guest,guests:x.guests,guestCount:x.guestCount,adults:x.adults,
       children:x.children,child:x.child,kids:x.kids,reservationNumber:x.reservationNumber,source:x.source,
-      phone:x.phone,firstName:x.firstName,lastName:x.lastName};})
+      phone:x.phone,firstName:x.firstName,lastName:x.lastName,continues:x.continues};})
       .filter(r=>teamCodeSet.has(r.roomCode));
     rebuildForms();
   },onErr('reservations')));

@@ -58,21 +58,44 @@ test('without an active link nothing is answered', async () => {
   assert.deepEqual([off.ok, off.doc.data.active], [true, false]);
 });
 
-test('a link sees only its own team: bookings without phone, email or lock codes', async () => {
-  const d = seed();
-  const r = await run(d, { op: 'query', col: 'reservations', where: [['checkout', '>=', '2026-10-01']] });
-  assert.deepEqual(ids(r), ['r1', 'r2']);
-  assert.ok(!JSON.stringify(r).match(/555|a@b\.c|999|34 600/), JSON.stringify(r));
-  const [a, b] = r.docs.map(x => x.data.phone);
-  assert.equal(a, b, 'the same phone stays recognisably the same');
-  assert.match(a, /^1\d{11}$/);
+const q = (d, col, field = col === 'checkin_guests' ? 'arrivalDate' : 'checkout') => run(d, { op: 'query', col, where: [[field, '>=', '2026-10-01']] });
+// what a cleaner may be told about a booking or an arrival form: room, dates, times, head count, two yes/no flags
+const BOOKING = ['checkin', 'checkinTime', 'checkout', 'checkoutTime', 'continues', 'guestCount', 'roomCode', 'status'];
+const FORM = ['aptId', 'arrivalDate', 'checkoutDate', 'companionGuest', 'expectedCheckInTime', 'expectedCheckInWindow', 'guestConfirmedCheckout', 'guests', 'matchedReservationId'];
+
+test('bookings carry room, dates and the back-to-back flag: no names, numbers, phones or real ids', async () => {
+  const r = await q(seed(), 'reservations');
+  assert.equal(r.docs.length, 2);
+  for (const d of r.docs) assert.deepEqual(Object.keys(d.data).filter(k => !BOOKING.includes(k)), []);
+  assert.ok(!JSON.stringify(r).match(/Ada|Test|555|a@b\.c|999|34 600|"r1"|"r2"/), JSON.stringify(r));
+  assert.deepEqual(r.docs.map(d => [d.data.checkout, d.data.continues]).sort(), [['2026-10-12', true], ['2026-10-15', false]]);
 });
 
-test('guest forms: own rooms only, no contact or passport', async () => {
+test('arrival forms never carry the guest\'s page key or name, and still point at their booking', async () => {
   const d = seed();
-  const r = await run(d, { op: 'query', col: 'checkin_guests', where: [['arrivalDate', '>=', '2026-10-01'], ['arrivalDate', '<=', '2026-11-01']] });
-  assert.deepEqual(ids(r), ['g1', 'g3']);
-  assert.ok(!JSON.stringify(r).match(/contact|passport|555/));
+  const forms = await q(d, 'checkin_guests');
+  assert.equal(forms.docs.length, 2);
+  for (const f of forms.docs) assert.deepEqual(Object.keys(f.data).filter(k => !FORM.includes(k)), []);
+  assert.ok(!JSON.stringify(forms).match(/Ada|Later|Test|555|"g1"|"g3"/), JSON.stringify(forms));
+  const second = (await q(d, 'reservations')).docs.find(x => x.data.checkout === '2026-10-15');
+  assert.equal(forms.docs.find(x => x.data.arrivalDate === '2026-10-12').data.matchedReservationId, second.id);
+});
+
+test('cleaning records and damage reports: no guest details and no other link\'s key', async () => {
+  const d = seed();
+  d['hk_status/6-1_2026-10-12'].doneByLinkId = OFF;
+  d['hk_damage_reports/d9'] = { roomCode: '6-1', reportDate: '2026-10-12', description: 'cup', photos: [{ url: 'u', name: 'n', by: 'x' }],
+    reportedBy: { name: 'Old', linkId: OFF }, guest: { guestName: 'Ada Test', reservationNumber: '77', guestFormId: 'b'.repeat(32) } };
+  const out = JSON.stringify([await q(d, 'hk_status', 'date'), await q(d, 'hk_damage_reports', 'reportDate')]);
+  assert.ok(!out.includes(OFF) && !out.match(/Ada|b{32}|guestName|reservationNumber|reportedBy/), out);
+  assert.ok(out.includes('cup'));
+});
+
+test('a damage report gets the departing guest from the server, whatever the page sends', async () => {
+  const d = seed();
+  await run(d, { op: 'set', col: 'hk_damage_reports', id: 'd1', data: { reportId: 'd1', roomCode: '6-1', reportDate: '2026-10-12', guest: { guestName: 'Forged' } } });
+  const guest = d['hk_damage_reports/d1'].guest;
+  assert.deepEqual([guest.guestName, guest.reservationDocId, guest.checkout], ['Ada Test', 'r1', '2026-10-12']);
 });
 
 test('settings, rooms and apartments: only what the board needs', async () => {
@@ -86,7 +109,7 @@ test('settings, rooms and apartments: only what the board needs', async () => {
   assert.deepEqual(ids(await run(d, { op: 'query', col: 'hk_status', where: [['date', '>=', '2026-10-01']] })), ['6-1_2026-10-12']);
   assert.deepEqual(ids(await run(d, { op: 'query', col: 'hk_damage_reports', where: [['reportDate', '>=', '2026-10-01']] })), []);
   const links = await run(d, { op: 'query', col: 'stay_links', where: [['nextCheckin', '>=', '2026-10-01']] });
-  assert.deepEqual(links.docs[0].data, { status: 'confirmed' });
+  assert.deepEqual(links.docs, []);   // the back-to-back flag now comes with the booking
   for (const col of ['hk_staff_links', 'search_failures', 'service_requests', 'checkin_type_codes']) denied(await run(d, { op: 'query', col, where: [] }));
   denied(await run(d, { op: 'get', col: 'reservations', id: 'r1' }));
 });
@@ -100,14 +123,18 @@ test('marking done: own rooms, signed with the link\'s own name', async () => {
   denied(await run(d, { op: 'set', col: 'hk_status', id: 'tab-1_2026-10-12', merge: true, data: { done: true, roomCode: 'tab-1' } }));
 });
 
-test('opening the door for today\'s arrival, and nothing else on a guest record', async () => {
+test('opening the door for today\'s arrival, by the stand-in id only, and nothing else on a guest record', async () => {
   const d = seed();
-  const r = await run(d, { op: 'update', col: 'checkin_guests', id: 'g1', data: { manualUnlock: true, unlockedAt: { __serverTimestamp: true }, aptId: 'tab-1' } });
-  assert.equal(r.ok, true, JSON.stringify(r));
+  const forms = (await q(d, 'checkin_guests')).docs;
+  const today = forms.find(f => f.data.arrivalDate === '2026-10-12').id;
+  const later = forms.find(f => f.data.arrivalDate === '2026-10-20').id;
+  const open = id => run(d, { op: 'update', col: 'checkin_guests', id, data: { manualUnlock: true, aptId: 'tab-1' } });
+  assert.equal((await open(today)).ok, true);
   assert.deepEqual([d['checkin_guests/g1'].manualUnlock, d['checkin_guests/g1'].aptId, d['checkin_guests/g1'].unlockedAt], [true, '6-1', 'SERVER_TIME']);
-  denied(await run(d, { op: 'update', col: 'checkin_guests', id: 'g2', data: { manualUnlock: true } }));
-  denied(await run(d, { op: 'update', col: 'checkin_guests', id: 'g3', data: { manualUnlock: true } }));   // arrives next week
-  denied(await run(d, { op: 'set', col: 'checkin_guests', id: 'g1', merge: true, data: { name: 'x' } }));
+  denied(await open(later));          // arrives next week
+  denied(await open('g1'));           // a real record id is no longer accepted
+  denied(await open('g2'));           // another team's room
+  denied(await run(d, { op: 'set', col: 'checkin_guests', id: today, merge: true, data: { name: 'x' } }));
 });
 
 test('damage reports and ready photos: own rooms; the reporter is the link', async () => {
