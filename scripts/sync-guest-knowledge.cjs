@@ -5,6 +5,10 @@
  * pipeline-functions/lib/guestKnowledge/. The WhatsApp files stay the source; nothing in
  * whatsapp-functions is changed or wired to the copies.
  *
+ * The copies are a snapshot (SNAPSHOT.json holds their checksums). The tests fail if a copy was changed by hand, not
+ * when the bot has moved on: bringing the drafter up to date is a piece of work of its own (the newer bot calls tools
+ * the drafter does not have, and its prompt must still never carry a code, map link or WiFi password).
+ *
  *   node scripts/sync-guest-knowledge.cjs          # copy the files
  *   node scripts/sync-guest-knowledge.cjs --check  # fail if a copy is out of date (also run by the tests)
  */
@@ -34,6 +38,11 @@ function outOfDate() {
   }).map(([, dst]) => dst);
 }
 
+const checksum = file => require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function writeSnapshot() {
+  fs.writeFileSync(path.join(TO, 'SNAPSHOT.json'), JSON.stringify(Object.fromEntries(FILES.map(([, dst]) => [dst, checksum(path.join(TO, dst))])), null, 2) + '\n');
+}
+
 if (require.main === module) {
   if (process.argv.includes('--check')) {
     const bad = outOfDate();
@@ -42,7 +51,8 @@ if (require.main === module) {
   } else {
     fs.mkdirSync(TO, { recursive: true });
     for (const [src, dst] of FILES) fs.copyFileSync(path.join(FROM, src), path.join(TO, dst));
+    writeSnapshot();
     console.log(`Copied ${FILES.length} files to pipeline-functions/lib/guestKnowledge/`);
   }
 }
-module.exports = { outOfDate, FILES };
+module.exports = { outOfDate, checksum, FILES };

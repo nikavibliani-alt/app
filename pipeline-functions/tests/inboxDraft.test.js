@@ -396,14 +396,13 @@ test('discard: both inbox users, nobody else', async () => {
 });
 
 // ---------------------------------------------------------------- the copies of the WhatsApp files
-test('the guestKnowledge copies match the WhatsApp originals (run scripts/sync-guest-knowledge.cjs if this fails)', () => {
-  const { FILES } = require('../../scripts/sync-guest-knowledge.cjs');
-  const root = path.join(__dirname, '..', '..');
-  for (const [src, dst] of FILES) {
-    const a = fs.readFileSync(path.join(root, 'whatsapp-functions', src));
-    const b = fs.readFileSync(path.join(root, 'pipeline-functions', 'lib', 'guestKnowledge', dst));
-    assert.strictEqual(crypto.createHash('sha256').update(a).digest('hex'), crypto.createHash('sha256').update(b).digest('hex'), dst);
-  }
+test('the guestKnowledge copies are the recorded snapshot, not edited by hand', t => {
+  const { FILES, checksum, outOfDate } = require('../../scripts/sync-guest-knowledge.cjs');
+  const dir = path.join(__dirname, '..', 'lib', 'guestKnowledge');
+  const snapshot = require('../lib/guestKnowledge/SNAPSHOT.json');
+  for (const [, dst] of FILES) assert.strictEqual(checksum(path.join(dir, dst)), snapshot[dst], `${dst} was changed: copy it with scripts/sync-guest-knowledge.cjs`);
+  const behind = outOfDate();   // information, not a failure: see the note in the sync script
+  if (behind.length) t.diagnostic(`the inbox drafter is behind the WhatsApp bot in: ${behind.join(', ')}`);
 });
 
 test('helpers: parse the model output, due time', () => {
