@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const M = require('../lib/guest-match');
 const { tbilisiToday } = require('../lib/guest-unlock');
+const S = require('../lib/stay-chain');
 const { roomGroup } = require('../lib/room-group');
 const { redactGuest } = require('../lib/guest-redact');
 const { PASSPORT_PATH } = require('../lib/passport-path');
@@ -223,7 +224,9 @@ async function write(ctx, p, s) {
   if (REQUEST_COLS.includes(p.col)) return writeRequest(ctx, p, s, data);
   if (p.col !== 'checkin_guests' || p.op !== 'set') return no();
   const today = (ctx.testClock && ctx.testClock.today) || tbilisiToday();
-  if (!s.reservations.some(r => String(r.checkout || r.checkOut || '') >= today)) return no('STAY_OVER', 'This stay has ended.');
+  // over only when no booking of theirs, nor the back-to-back booking that continues it, reaches today
+  const stays = await api.withStays(ctx, s.reservations, s.guest.matchedReservationId);
+  if (s.reservations.length && !stays.some(r => String(S.stayUntil(r) || r.checkout || r.checkOut || '') >= today)) return no('STAY_OVER', 'This stay has ended.');
   if (p.id !== s.token) {
     const r = await otherRecord(ctx, p, s, data);
     return r;
