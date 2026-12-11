@@ -187,6 +187,7 @@
     {
       "source": "tuya-functions",
       "codebase": "default",
+      "predeploy": ["node \"$PROJECT_DIR/scripts/require-latest-main.js\""],
       "ignore": [
         "node_modules",
         ".git",
@@ -198,6 +199,7 @@
     {
       "source": "pipeline-functions",
       "codebase": "pipeline",
+      "predeploy": ["node \"$PROJECT_DIR/scripts/require-latest-main.js\""],
       "ignore": [
         "node_modules",
         ".git",
@@ -210,7 +212,10 @@
     {
       "source": "whatsapp-functions",
       "codebase": "whatsapp",
-      "predeploy": ["node \"$RESOURCE_DIR/scripts/build-info.js\""],
+      "predeploy": [
+        "node \"$PROJECT_DIR/scripts/require-latest-main.js\"",
+        "node \"$RESOURCE_DIR/scripts/build-info.js\""
+      ],
       "ignore": [
         "node_modules",
         ".git",

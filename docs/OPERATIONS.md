@@ -71,6 +71,15 @@ firebase functions:list --project sleepy-5c962 | grep -E 'adminAction|guestRegis
 
 Callable names in production: **`adminAction`**, **`guestRegister`**.
 
+**Merge the latest main before any functions deploy (all three codebases).** Every `firebase deploy --only functions...`
+first runs `scripts/require-latest-main.js` (a `predeploy` step in `firebase.json`). It fetches `origin/main` and **refuses
+the deploy** if your copy does not contain everything on it, because an outdated copy would roll the live functions back
+and undo fixes made since (security fixes included). Fix: `git fetch origin && git merge origin/main`, run the tests,
+deploy again. Being ahead of main is fine. The one deliberate way past it, for a rollback only:
+`FORCE_DEPLOY_OUTDATED=yes firebase deploy ...`. The guard only exists in copies that already have this file, so an old
+copy (for example a long-lived feature branch) must merge main once before its first deploy, and until then
+must not deploy at all.
+
 ---
 
 ## Live URLs

@@ -11,7 +11,7 @@
 - Run `git status` and look at the staged changes before every commit. If the commit would delete files you did not mean to delete, or deletes a large number of files, stop: fix the index with `git reset` (it leaves the files on disk) and never commit it.
 - Clear a stale `.git/index.lock` only after checking that no git process is running (`pgrep -fl git`). Then run `git reset` and check `git status` again before committing.
 
-Read first: docs/GUEST_ADMIN_PLAN.md, docs/AGENT_HANDOFF.md, docs/OPERATIONS.md. Every push to main deploys the website live (Firebase Hosting); never run `firebase deploy` by hand for Hosting. Cloud Functions are not deployed by a push: the WhatsApp bot functions are deployed by hand with `firebase deploy --only functions:whatsapp --project sleepy-5c962`, which is OK.
+Read first: docs/GUEST_ADMIN_PLAN.md, docs/AGENT_HANDOFF.md, docs/OPERATIONS.md. Every push to main deploys the website live (Firebase Hosting); never run `firebase deploy` by hand for Hosting. Cloud Functions are not deployed by a push: the WhatsApp bot functions are deployed by hand with `firebase deploy --only functions:whatsapp --project sleepy-5c962`, which is OK. Before any functions deploy, merge the latest `origin/main` into your copy: the deploy is refused otherwise (`scripts/require-latest-main.js`, see docs/OPERATIONS.md). Never deploy from an outdated copy or branch.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
