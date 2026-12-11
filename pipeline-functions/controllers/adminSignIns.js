@@ -85,7 +85,7 @@ function liveCtx() {
     byDevice: async device => rows(await db.collection(LOG).where('device', '==', device).limit(500).get()),
     recent: async max => rows(await db.collection(LOG).orderBy('ms', 'desc').limit(max).get()),
     since: async ms => rows(await db.collection(LOG).where('ms', '>=', ms).get()),
-    push: payload => require('./pushNotifications').sendPushToAll(payload),
+    push: payload => require('../lib/security-push').sendSecurityPush(payload),
   };
 }
 

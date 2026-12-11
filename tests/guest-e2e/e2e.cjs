@@ -145,6 +145,11 @@ async function open(browser, { apiOn, startIso, viewport }) {
       } else if (name === 'passportInfo') {   // only the admin page calls it; the real function checks the Google login
         out = { ok: true, photos: Object.fromEntries(data.paths.map(p => [p, { exists: true, opened: calls.filter(c => c.name === 'passportView' && c.data.path === p).length, lastMs: Date.now(), until: '2027-02-12', due: false }])) };
       }
+      else if (name === 'securityDevices') out = { ok: true, devices: [
+        { key: 'k1', name: 'iPhone', registered: Date.parse('2026-09-07T16:45:00Z'), refreshed: Date.parse('2026-10-12T05:00:00Z'), approved: !data.off, current: false },
+        { key: 'k2', name: 'iPhone', registered: Date.parse('2026-10-17T00:39:00Z'), refreshed: 0, approved: calls.some(c => c.name === 'securityDeviceSet' && c.data.key === 'k2' && c.data.approved), current: false },
+      ] };
+      else if (name === 'securityDeviceSet') out = { ok: true };
       else if (name === 'adminSignIns') out = { ok: true, signIns: [
         { ms: Date.parse('2026-10-12T05:00:00Z'), page: 'admin', email: 'someone@example.com', ok: false, newDevice: false, device: 'Windows, Chrome', deviceTag: '', ip: '203.0.113.7', country: 'DE' },
         { ms: Date.parse('2026-10-12T04:00:00Z'), page: 'admin', email: 'someone@example.com', ok: true, newDevice: true, device: 'iPhone, Safari', deviceTag: 'abc123', ip: '198.51.100.4', country: '' },

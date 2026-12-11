@@ -398,7 +398,7 @@ function vaultOptions() {
   const [proofSecret, photoKey] = secrets;
   return {
     options: { region: 'europe-west1', serviceAccount: VAULT_ACCOUNT, secrets, maxInstances: 5 },
-    ctx: () => liveCtx({ proofSecret: proofSecret.value(), keyText: photoKey.value(), send: require('./pushNotifications').sendPushToAll }),
+    ctx: () => liveCtx({ proofSecret: proofSecret.value(), keyText: photoKey.value(), send: require('../lib/security-push').sendSecurityPush }),
   };
 }
 

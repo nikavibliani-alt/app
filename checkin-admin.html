@@ -307,6 +307,9 @@ html.standalone-hk.hk-authed #hk-pin-screen{display:none!important;}
 .passport-note p{margin-bottom:4px;}
 .passport-note .btn{margin-top:6px;}
 .signin p{font-size:13px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere;}
+.signin .btn{margin-top:10px;}
+.signin-head{font-size:15px;margin:6px 0 8px;}
+.signin-note{font-size:13px;color:var(--muted);margin-bottom:10px;line-height:1.45;}
 .passport-view{display:none;margin-bottom:14px;}
 .passport-view.show{display:block;}
 .passport-view img{width:100%;border-radius:var(--r);border:1px solid var(--line);max-height:320px;object-fit:contain;background:#111;}
@@ -945,6 +948,8 @@ html.inbox-typing #main-nav{display:none}
   </div>
 
   <div class="pane" id="pane-signins">
+    <div id="alert-devices"></div>
+    <h3 class="signin-head">Recent sign-ins</h3>
     <div id="signins-list"></div>
   </div>
 
@@ -3623,9 +3628,41 @@ const _passportInfoFn=httpsCallable(fns,'passportInfo'),_passportDeleteFn=httpsC
 const passports=createPassportViewer({token:()=>auth.currentUser.getIdToken(),info:async d=>(await _passportInfoFn(d)).data,remove:async d=>(await _passportDeleteFn(d)).data});
 let _openPhoto=null;
 const dropPhoto=()=>{if(_openPhoto){_openPhoto.close();_openPhoto=null;}};
+// Which phones get security alerts. A newly registered phone gets none until it is turned on here.
+const _devicesFn=httpsCallable(fns,'securityDevices'),_deviceSetFn=httpsCallable(fns,'securityDeviceSet');
+async function myPushAddress(){   // lets the list mark "this one"; only a fingerprint of the address is sent
+  try{
+    const sub=await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    if(!sub)return'';
+    const sum=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
+    return Array.from(new Uint8Array(sum),b=>b.toString(16).padStart(2,'0')).join('');
+  }catch(e){return'';}
+}
+async function renderAlertDevices(){
+  const box=document.getElementById('alert-devices');
+  box.innerHTML='<div class="empty">Loading</div>';
+  try{
+    const {data}=await _devicesFn({address:await myPushAddress()});
+    const when=ms=>ms?new Date(ms).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Tbilisi'}):'unknown';
+    box.innerHTML='<h3 class="signin-head">Phones that get security alerts</h3><p class="signin-note">Refused attempts, new sign-ins, passport openings and safety alarms. A newly registered phone gets none of these until you turn them on here.</p>'+
+      (data.devices.some(d=>d.approved)?'':'<p class="signin-note" style="color:var(--red)">No phone gets security alerts right now.</p>')+
+      data.devices.map(d=>`<div class="card signin"><div class="card__top"><b>${esc(d.name)}${d.current?' (this one)':''}</b><span class="pill" style="border:1px solid var(${d.approved?'--green':'--line'});color:var(${d.approved?'--green':'--muted'})">${d.approved?'Gets alerts':'No alerts'}</span></div>
+        <p>Registered ${esc(when(d.registered))} · last opened ${esc(when(d.refreshed))}</p>
+        <button type="button" class="btn" style="color:var(--ink)" data-key="${esc(d.key)}" data-on="${d.approved?'':'1'}" onclick="window.setAlertDevice(this)">${d.approved?'Turn off alerts':'Turn on alerts'}</button></div>`).join('');
+  }catch(e){console.warn('[alert devices]',e);box.innerHTML='<p class="signin-note">Could not load the phones.</p>';}
+}
+window.setAlertDevice=async function(button){
+  const on=button.dataset.on==='1';
+  if(!confirm(on?'Send security and passport alerts to this phone?':'Stop security and passport alerts to this phone?'))return;
+  button.disabled=true;
+  try{const {data}=await _deviceSetFn({key:button.dataset.key,approved:on});if(!data.ok)toast(data.message||'Could not change it');}
+  catch(e){toast('Could not change it');}
+  renderAlertDevices();
+};
 // Recent sign-ins to the admin, the inbox and the pricing pages, with refused attempts. Read only: it comes from the server.
 const _signInsFn=httpsCallable(fns,'adminSignIns');
 async function renderSignIns(){
+  renderAlertDevices();
   const list=document.getElementById('signins-list');
   list.innerHTML='<div class="empty">Loading</div>';
   try{
