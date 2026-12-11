@@ -160,8 +160,15 @@ test('a second-room record is built from the guest\'s own record; nothing else c
   d['reservations/100000001_002'] = { reservationNumber: '100000001_002', roomCode: '6-2', checkin: '2026-10-12', checkout: '2026-10-15', status: 'OK', guest: 'Ada Test' };
   const r = await asA(d, { op: 'set', col: 'checkin_guests', id: NEW, data: { matchedReservationId: '100000001_002', aptId: 'tab-1', manualUnlock: true, name: 'Hacker', submittedAt: { __serverTimestamp: true } } });
   assert.equal(r.ok, true, JSON.stringify(r));
-  const n = d['checkin_guests/' + NEW];
+  // the server picks the record's id, whatever the page asked for
+  assert.equal(d['checkin_guests/' + NEW], undefined);
+  const made = () => Object.keys(d).filter(k => k.startsWith('checkin_guests/') && d[k].matchedReservationId === '100000001_002');
+  assert.equal(made().length, 1);
+  assert.match(made()[0], /^checkin_guests\/[a-f0-9]{32}$/);
+  const n = d[made()[0]];
   assert.deepEqual([n.aptId, n.matchedReservationId, n.name, n.manualUnlock, n.primaryGuestId, n.submittedAt], ['6-2', '100000001_002', 'Ada Test', undefined, A, 'SERVER_TIME']);
+  assert.equal((await asA(d, { op: 'set', col: 'checkin_guests', id: 'b'.repeat(32), data: { matchedReservationId: '100000001_002' } })).ok, true);
+  assert.equal(made().length, 1, 'asking again does not make a second one');
   denied(await asA(d, { op: 'set', col: 'checkin_guests', id: 'd'.repeat(32), data: { matchedReservationId: '100000002_001' } }));
   const before = JSON.stringify(d['checkin_guests/' + E]);
   denied(await asA(d, { op: 'set', col: 'checkin_guests', id: E, data: { matchedReservationId: '100000001_001' } }));
@@ -202,6 +209,15 @@ test('cleaning status: only for the guest\'s own room, and only whether it is do
   assert.deepEqual(mine.doc.data, { done: true });
   const other = await asA(d, { op: 'get', col: 'hk_status', id: 'tab-1_2026-10-12' });
   assert.equal(other.doc, null);
+});
+
+test('once the stay is over the guest record can no longer be changed; requests still can', async () => {
+  const d = seed();
+  const later = { today: '2026-11-20', hour: 16, minute: 0 };
+  const r = await runGuestData(fakeCtx(d, later), { guestToken: A, op: 'set', col: 'checkin_guests', id: A, merge: true, data: { agreementSigned: true } }, { ip: '1' });
+  assert.deepEqual([r.ok, r.errorCode], [false, 'STAY_OVER']);
+  const q = await runGuestData(fakeCtx(d, later), { guestToken: A, op: 'add', col: 'service_requests', data: { guestId: A, note: 'I forgot a bag' } }, { ip: '1' });
+  assert.equal(q.ok, true, JSON.stringify(q));
 });
 
 test('after the stay, a forged check-out date does not open the old room again', async () => {

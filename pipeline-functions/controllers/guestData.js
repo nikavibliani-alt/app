@@ -11,7 +11,9 @@
  * their own bookings already have.
  */
 
+const crypto = require('crypto');
 const M = require('../lib/guest-match');
+const { tbilisiToday } = require('../lib/guest-unlock');
 const { roomGroup } = require('../lib/room-group');
 const { redactGuest } = require('../lib/guest-redact');
 const { PASSPORT_PATH } = require('../lib/passport-path');
@@ -152,7 +154,10 @@ async function ownPatch(ctx, s, data) {
   return patch;
 }
 
-/** A record for another room of the same stay (second room, or the booking was moved): built from their own one. */
+/**
+ * A record for another room of the same stay (second room, or the booking was moved): built from their own one.
+ * The server chooses the new record's id; the one the page sends only counts when it is already theirs.
+ */
 async function otherRecord(ctx, p, s, data) {
   const existing = await ctx.getDocData('checkin_guests', p.id);
   if (existing && !(existing.primaryGuestId === s.token && p.merge)) return no();
@@ -167,11 +172,16 @@ async function otherRecord(ctx, p, s, data) {
     await ctx.writeDoc('checkin_guests', p.id, { ...where, updatedAt: ctx.serverTimestamp() }, true);
     return { ok: true };
   }
+  const have = (await ctx.queryDocs('checkin_guests', 'matchedReservationId', res.id, 20)).find(g => g.primaryGuestId === s.token && g.aptId === res.roomCode);
+  if (have) {
+    await ctx.writeDoc('checkin_guests', have.id, { ...where, updatedAt: ctx.serverTimestamp() }, true);
+    return { ok: true };
+  }
   const { id, submittedAt, updatedAt, ...mine } = s.guest;
   const record = { ...mine, ...where, submittedAt: ctx.serverTimestamp() };
   if (res.id !== s.guest.matchedReservationId) record.primaryGuestId = s.token;
   if (s.rooms.has(data.movedFrom) || data.movedFrom === s.guest.aptId) record.movedFrom = data.movedFrom;
-  await ctx.writeDoc('checkin_guests', p.id, record, false);
+  await ctx.writeDoc('checkin_guests', crypto.randomBytes(16).toString('hex'), record, false);
   return { ok: true };
 }
 
@@ -212,6 +222,8 @@ async function write(ctx, p, s) {
   if (JSON.stringify(data).length > (p.col === 'checkin_guests' ? 20000 : 8000)) return no('TOO_LARGE', 'Too much text.');
   if (REQUEST_COLS.includes(p.col)) return writeRequest(ctx, p, s, data);
   if (p.col !== 'checkin_guests' || p.op !== 'set') return no();
+  const today = (ctx.testClock && ctx.testClock.today) || tbilisiToday();
+  if (!s.reservations.some(r => String(r.checkout || r.checkOut || '') >= today)) return no('STAY_OVER', 'This stay has ended.');
   if (p.id !== s.token) {
     const r = await otherRecord(ctx, p, s, data);
     return r;
