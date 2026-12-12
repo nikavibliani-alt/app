@@ -10,6 +10,7 @@
 // Pure apart from the injected `send`, so every path is unit-testable.
 // {{1}} is built by ownerAlertGuest: "<name> / <property> <room>".
 
+const console = require('./logSafe'); // masks phones
 const { propertyForRoom } = require('./stayRules');
 
 const TEMPLATE = 'owner_alert';

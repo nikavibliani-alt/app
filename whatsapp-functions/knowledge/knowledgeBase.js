@@ -13,6 +13,7 @@
 // This module only reads. It never reads door codes or lock ids from anywhere.
 // WiFi is not in the KB: it comes from the check-in page data (loadUnitWifi).
 
+const console = require('../logSafe'); // masks phones
 const SEED = require('./seed');
 const { SYSTEM_PROMPT_TEMPLATE } = require('./promptTemplate');
 

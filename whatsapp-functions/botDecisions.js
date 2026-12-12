@@ -10,6 +10,7 @@
 // The real phone number is never stored here, only a one-way hash of it
 // (`conversation`), the same for every run of that chat.
 
+const console = require('./logSafe'); // masks phones
 const crypto = require('node:crypto');
 
 const DECISIONS_COLLECTION = 'bot_decisions';

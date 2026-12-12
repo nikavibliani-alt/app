@@ -27,3 +27,6 @@ __pycache__/
 
 # whatsapp-functions — written at deploy time (deployed commit), not source
 whatsapp-functions/build-info.json
+
+# Local working notes, never committed
+WHATSAPP_BOT_CURSOR.md

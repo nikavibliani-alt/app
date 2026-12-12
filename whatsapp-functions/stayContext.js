@@ -11,6 +11,7 @@
 // checkout day, Tbilisi). No completed checkout -> no boundary -> history is
 // unchanged.
 
+const console = require('./logSafe'); // masks phones
 const { endsStay, roomReservations } = require('./guestLookup');
 
 const MARKER_COLLECTION = 'whatsapp_checkout_summaries';

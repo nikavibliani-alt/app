@@ -14,6 +14,7 @@
 // Pure apart from the injected loaders/senders. Never throws: a push failure
 // is logged and never stops the bot or the WhatsApp alert.
 
+const console = require('./logSafe'); // masks phones
 const { ownerAlertGuest, placeLabel, cleanParam } = require('./ownerAlert');
 
 const PUSH_KINDS = ['lockout', 'issue', 'waiting', 'angry', 'bot_error', 'escalation'];
@@ -61,11 +62,11 @@ async function sendOwnerPush({ payload, loadSubscriptions, send, log = console }
   try {
     subs = (await loadSubscriptions()).filter((s) => s && s.subscription);
   } catch (err) {
-    log.error(`owner push FAILED: could not read push_subscriptions (${err?.message || err}) — "${payload.title}"`);
+    log.error(`owner push FAILED: could not read push_subscriptions (${err?.message || err}) — "${console.withoutGuestName(payload.title)}"`);
     return { ok: false, sent: 0, failed: 0, devices: 0 };
   }
   if (!subs.length) {
-    log.error(`owner push FAILED: no subscribed devices (turn on notifications in the admin app) — "${payload.title}"`);
+    log.error(`owner push FAILED: no subscribed devices (turn on notifications in the admin app) — "${console.withoutGuestName(payload.title)}"`);
     return { ok: false, sent: 0, failed: 0, devices: 0 };
   }
   const results = await Promise.allSettled(subs.map((s) => Promise.resolve().then(() => send(s.subscription, payload))));
@@ -76,9 +77,9 @@ async function sendOwnerPush({ payload, loadSubscriptions, send, log = console }
     const why = code === 404 || code === 410
       ? `subscription expired (${code}), turn notifications on again in the admin app`
       : `${code || ''} ${r.reason?.message || r.reason}`.trim();
-    log.error(`owner push FAILED for device ${String(subs[i].id || '?').slice(0, 8)}…: ${why} — "${payload.title}"`);
+    log.error(`owner push FAILED for device ${String(subs[i].id || '?').slice(0, 8)}…: ${why} — "${console.withoutGuestName(payload.title)}"`);
   });
-  if (sent) log.log(`owner push sent to ${sent} of ${subs.length} device(s): "${payload.title}"`);
+  if (sent) log.log(`owner push sent to ${sent} of ${subs.length} device(s): "${console.withoutGuestName(payload.title)}"`);
   return { ok: sent > 0, sent, failed: subs.length - sent, devices: subs.length };
 }
 

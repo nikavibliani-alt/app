@@ -1,3 +1,4 @@
+const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
 const { isRoomReadyDateToday, isRoomReadyExcluded } = require('./roomReadyDate');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
@@ -475,7 +476,7 @@ exports.whatsappWebhook = onRequest(
         // can tell from Cloud Run logs alone whether smb_message_echoes (or any
         // other field) is actually being delivered, without needing dashboard access.
         if (field && field !== 'messages') {
-          console.log('whatsappWebhook: received non-messages field:', field, 'value:', JSON.stringify(value)?.slice(0, 1000));
+          console.log('whatsappWebhook: received non-messages field:', field, 'value:', console.webhookValueForLog(field, value));
         }
 
         // CHANGE 3 — coexistence owner echoes (owner/app replied from the WhatsApp Business app).
@@ -484,8 +485,9 @@ exports.whatsappWebhook = onRequest(
         const echoes = value?.smb_message_echoes || value?.message_echoes;
         if ((value?.smb_message_echoes !== undefined || value?.message_echoes !== undefined) && !(Array.isArray(echoes) && echoes.length > 0)) {
           // Echo field present on the payload but empty or not the array shape we expect —
-          // log the raw value so a mismatch in Meta's actual schema is visible, not silent.
-          console.log('whatsappWebhook: echo field present but empty/unmatched, raw value:', JSON.stringify(value)?.slice(0, 1000));
+          // log which parts it has (never the content: guests' messages and phones) so a
+          // mismatch in Meta's actual schema is visible, not silent.
+          console.log('whatsappWebhook: echo field present but empty/unmatched, value has:', console.webhookValueForLog(field, value));
         }
         if (Array.isArray(echoes) && echoes.length > 0) {
           console.log('whatsappWebhook: smb_message_echoes matched, count:', echoes.length);
@@ -1332,7 +1334,7 @@ exports.roomReadyNotification = onDocumentWritten(
           status: 'sent',
           metaMessageId,
         });
-        console.log(`roomReadyNotification: sent to ${name} (${phone}) — id=${metaMessageId}`);
+        console.log(`roomReadyNotification: sent for ${roomCode} / ${date} to ${phone} — id=${metaMessageId}`);
       } else {
         await writeRoomReadyRecord(db, {
           reservationNumber,

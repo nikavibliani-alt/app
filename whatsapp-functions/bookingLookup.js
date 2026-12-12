@@ -11,6 +11,7 @@
 // -> new bookings take up to 10 minutes to appear) and "never assume Shartava
 // when the booking isn't matched" (a found booking gives the room and dates).
 
+const console = require('./logSafe'); // masks phones
 const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_WINDOW_BEFORE_DAYS = 3;

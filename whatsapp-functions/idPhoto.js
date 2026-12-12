@@ -4,6 +4,7 @@
 // on their check-in page instead. Google's text reader (the same Google project; it stores nothing) decides what a
 // photo is. If it cannot be asked, the photo is withheld.
 
+const console = require('./logSafe'); // masks phones
 const VISION = 'https://vision.googleapis.com/v1/images:annotate';
 const UPLOAD_PAGE = 'https://app.maxelaapartments.com/checkin-guest';
 const TIMEOUT_MS = 10000;

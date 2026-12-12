@@ -11,6 +11,7 @@
 // the owner: this data only makes answers and alerts more accurate.
 // Never reads door codes: the unit lookup selects only checkInTime.
 
+const console = require('./logSafe'); // masks phones
 const { computeGuestUnlock, parseCheckInHour } = require('./guestUnlock');
 const { stayLabel } = require('./stayRules');
 

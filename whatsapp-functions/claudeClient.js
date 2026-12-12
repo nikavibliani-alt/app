@@ -4,6 +4,7 @@
 // and a classified result. Pure apart from the injected fetch/sleep, so it's
 // unit-testable. Never logs or returns the API key.
 
+const console = require('./logSafe'); // masks phones
 const API_URL = 'https://api.anthropic.com/v1/messages';
 // The one place the model is set, for both guest replies and post-checkout
 // summaries. Switching to Sonnet 5.5 is this one line once the owner approves
