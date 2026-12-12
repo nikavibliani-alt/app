@@ -6,7 +6,8 @@
 // Collect alert: the admin app's devices in push_subscriptions, the VAPID keys
 // and the payload shape sw.js shows ({ title, body, url, tag }).
 //
-// Kinds: 'lockout' ([URGENT:LOCKOUT]), 'issue' ([URGENT:ISSUE]), 'waiting'
+// Kinds: 'lockout' ([URGENT:LOCKOUT]), 'qr' (a guest cannot get in and the QR
+// code has not been updated), 'issue' ([URGENT:ISSUE]), 'waiting'
 // ([URGENT:WAITING], a guest waiting for someone to come), 'angry'
 // ([URGENT:ANGRY]), 'bot_error' (Claude or Meta failure, empty reply),
 // 'escalation' (normal [ESCALATE], other-property guests).
@@ -17,7 +18,7 @@
 const console = require('./logSafe'); // masks phones
 const { ownerAlertGuest, placeLabel, cleanParam } = require('./ownerAlert');
 
-const PUSH_KINDS = ['lockout', 'issue', 'waiting', 'angry', 'bot_error', 'escalation'];
+const PUSH_KINDS = ['lockout', 'qr', 'issue', 'waiting', 'angry', 'bot_error', 'escalation'];
 const MAX_SNIPPET = 100;
 const ADMIN_URL = '/checkin-admin';
 
@@ -33,6 +34,7 @@ function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone
   const said = cleanParam(guestText, MAX_SNIPPET, '');
   const titles = {
     lockout: `URGENT: ${place} locked out`,
+    qr: `URGENT: ${place} QR code not working`,
     issue: `URGENT: ${place} flooding or security issue`,
     waiting: `URGENT: ${place} guest is waiting for someone`,
     angry: `URGENT: ${place} angry guest`,
@@ -52,6 +54,19 @@ function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone
     // Urgent alerts: the address sw.js calls when the alert is opened, so the repeats stop.
     ...(ack ? { ack } : {}),
   };
+}
+
+/**
+ * The devices of an urgent alert: only the owner's own phone (globals/config
+ * urgentPushDevice, its push_subscriptions id), or every device when it is not
+ * set or no longer subscribed, so an emergency always rings somewhere.
+ */
+function urgentDevices(subs, deviceId, log = console) {
+  if (!deviceId) return subs;
+  const own = subs.filter((s) => s.id === deviceId && s.subscription);
+  if (own.length) return own;
+  log.error('owner push: the phone set for urgent alerts is not subscribed, sending to every device');
+  return subs;
 }
 
 /**
@@ -85,4 +100,4 @@ async function sendOwnerPush({ payload, loadSubscriptions, send, log = console }
   return { ok: sent > 0, sent, failed: subs.length - sent, devices: subs.length };
 }
 
-module.exports = { PUSH_KINDS, urgentPushPayload, sendOwnerPush };
+module.exports = { PUSH_KINDS, urgentDevices, urgentPushPayload, sendOwnerPush };

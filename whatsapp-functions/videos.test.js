@@ -2,18 +2,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MEDIA, mediaFor, whatsappVideoLink, textWithoutMedia, capMediaResend, checkMediaLink } = require('./videos');
+const { MEDIA, GLASS_DOOR_PHOTO, mediaFor, whatsappVideoLink, textWithoutMedia, capMediaResend, checkMediaLink } = require('./videos');
 
 const BAG = '1804812277340997';
 const HOT = '1819258012553462';
 const PARK = '975338858914982';
 
 test('media catalog: bag storage = 2 photos, parking = 1 video, all by permanent Cloudinary link', () => {
-  assert.deepEqual(Object.keys(MEDIA).sort(), [BAG, HOT, PARK].sort());
+  assert.deepEqual(Object.keys(MEDIA).sort(), [BAG, HOT, PARK, GLASS_DOOR_PHOTO].sort());
   const bag = mediaFor(BAG);
   assert.deepEqual(bag.items.map((i) => i.type), ['image', 'image']);
   assert.match(bag.items[0].link, /info%2Fbag-storage-1-building\.jpg\?/, 'building first');
   assert.match(bag.items[1].link, /info%2Fbag-storage-2-glass-door\.jpg\?/, 'glass door second');
+  assert.deepEqual(mediaFor(GLASS_DOOR_PHOTO).items, [bag.items[1]], 'only the glass door');
   const park = mediaFor(PARK);
   assert.equal(park.items.length, 1);
   assert.equal(park.items[0].type, 'video');
@@ -26,7 +27,9 @@ test('media catalog: bag storage = 2 photos, parking = 1 video, all by permanent
 });
 
 test('text-only versions: never mention a photo or video; bag storage has the code and the landmarks', () => {
-  for (const [id, m] of Object.entries(MEDIA)) {
+  const { STEPS } = require('./urgentWait');
+  for (const step of Object.values(STEPS).filter((x) => x.photo)) for (const t of [step.en, step.ka]) assert.equal(textWithoutMedia(t, GLASS_DOOR_PHOTO), t, 'the question about the door stands on its own');
+  for (const [id, m] of Object.entries(MEDIA).filter(([k]) => k !== GLASS_DOOR_PHOTO)) {
     assert.ok(m.fallback.en && m.fallback.ka, id);
     assert.doesNotMatch(m.fallback.en, /video|photo|picture/i, id);
     assert.doesNotMatch(m.fallback.ka, /ვიდეო|ფოტო/, id);

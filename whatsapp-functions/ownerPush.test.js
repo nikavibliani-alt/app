@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { urgentPushPayload, sendOwnerPush, PUSH_KINDS } = require('./ownerPush');
+const { urgentPushPayload, urgentDevices, sendOwnerPush, PUSH_KINDS } = require('./ownerPush');
 
 const quiet = () => {
   const lines = [];
@@ -24,7 +24,18 @@ test('urgentPushPayload: one title per alert type, property + room like the What
   assert.equal(err.body, 'Bot could not reply: Claude credit is empty. Anna Petrova: The lock is not opening, battery dead I think');
   assert.equal(urgentPushPayload({ ...base, kind: 'waiting', guestText: 'no one came' }).title, 'URGENT: Shartava 6-2 guest is waiting for someone');
   assert.equal(urgentPushPayload({ ...base, kind: 'waiting', guestText: 'no one came' }).body, 'Anna Petrova: no one came');
-  assert.deepEqual(PUSH_KINDS, ['lockout', 'issue', 'waiting', 'angry', 'bot_error', 'escalation']);
+  assert.deepEqual(PUSH_KINDS, ['lockout', 'qr', 'issue', 'waiting', 'angry', 'bot_error', 'escalation']);
+});
+
+test('urgent alerts go only to the owner\'s phone; to every phone when it is not set or not subscribed any more', () => {
+  const subs = [{ id: 'a', subscription: {} }, { id: 'b', subscription: {} }, { id: 'c', subscription: null }];
+  const { log, lines } = quiet();
+  assert.deepEqual(urgentDevices(subs, 'b', log).map((s) => s.id), ['b']);
+  assert.equal(urgentDevices(subs, undefined, log).length, 3);
+  assert.equal(lines.length, 0);
+  assert.equal(urgentDevices(subs, 'gone', log).length, 3);
+  assert.equal(urgentDevices(subs, 'c', log).length, 3, 'without a subscription');
+  assert.equal(lines.filter(([l]) => l === 'error').length, 2);
 });
 
 test('urgentPushPayload: a normal escalation has the WhatsApp label as title, reason + start of message as body', () => {

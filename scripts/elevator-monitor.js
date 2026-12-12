@@ -9,6 +9,9 @@ const { decide, alertTexts, tbilisiTime } = require('./elevator-monitor-logic');
 const FIREBASE_BASE = 'https://sleepy-5c962-default-rtdb.europe-west1.firebasedatabase.app';
 const ELEVATOR_URL = `${FIREBASE_BASE}/elevator_code.json`;
 const MONITOR_URL = `${FIREBASE_BASE}/elevator_monitor.json`;
+// The WhatsApp bot's own check: more than 24 h 15 min without a new code is an urgent alert on the owner's phone
+// (whatsapp-functions/qrWatch.js). It only asks for the check, nothing is sent with it.
+const QR_CHECK_URL = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/whatsappWebhook/qr-check';
 
 const FROM = 'onboarding@resend.dev';
 const TO = 'nikavibliani@gmail.com';
@@ -68,7 +71,16 @@ async function queuePush(title, body) {
   console.log('Push queued');
 }
 
+async function askForQrCheck() {
+  if (DRY || process.env.ELEVATOR_FIXTURE) { console.log('[dry run] would ask for the QR check'); return; }
+  try {
+    const res = await fetch(QR_CHECK_URL, { signal: AbortSignal.timeout(20000) });
+    console.log(`QR check asked: ${res.status}`);
+  } catch (e) { console.error('QR check not asked:', e.message); }
+}
+
 async function main() {
+  await askForQrCheck();   // first, so a problem below never stops it
   const now = Date.now();
   let data, monitor;
   if (process.env.ELEVATOR_FIXTURE) {

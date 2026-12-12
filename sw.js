@@ -28,8 +28,8 @@ self.addEventListener('push', event => {
     data: { url: data.url || '/checkin-admin', ack: data.ack || '' }
   };
   event.waitUntil((async () => {
-    // An urgent WhatsApp alert is repeated every 5 minutes (it has an ack address). iPhone does not replace a
-    // notification with the same tag, so the earlier ones are closed here: one alert on the screen, not twelve.
+    // An urgent WhatsApp alert is repeated every 10 minutes (it has an ack address). iPhone does not replace a
+    // notification with the same tag, so the earlier ones are closed here: one alert on the screen, not six.
     const earlier = data.ack && data.tag ? await self.registration.getNotifications({ tag: data.tag }).catch(() => []) : [];
     await self.registration.showNotification(title, options);
     earlier.forEach(n => n.close());

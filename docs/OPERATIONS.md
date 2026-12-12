@@ -52,7 +52,13 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 
 ## Urgent WhatsApp alerts: the push repeats
 
-`[URGENT:...]` alerts (locked out, flooding, waiting for someone, angry) go out once on WhatsApp and as a push. The push alone is repeated every 5 minutes until the notification is tapped, the host writes in that chat, the guest says it is solved, or one hour has passed. The bot's handover to the host and its 20-minute updates are push only and start a new hour. Repeats are Cloud Tasks of `whatsappBotWorker` (`{ urgentRepeat }`), no extra function. A tap makes `sw.js` call `whatsappWebhook/alert-seen?t=<random token>`. Opening the admin app from its icon does not stop them.
+Only real emergencies are urgent (a guest still locked out after the bot's steps, flooding, security, waiting for someone who did not come, the QR code not updated). They go out once on WhatsApp and as a push, also during the quiet time after the host writes. The push alone is repeated every 10 minutes until the notification is tapped, the host writes in that chat, the guest says it is solved, or one hour has passed. Each of the bot's updates to the guest (at most 3, 20 minutes apart) is one more push, without a new hour. An angry guest is one urgent alert without repeats. Repeats are Cloud Tasks of `whatsappBotWorker` (`{ urgentRepeat }`), no extra function. A tap makes `sw.js` call `whatsappWebhook/alert-seen?t=<random token>`. Opening the admin app from its icon does not stop them.
+
+Urgent pushes go only to the owner's phone: `globals/config` `urgentPushDevice` = the id of its document in `push_subscriptions`. Not set, or that phone no longer subscribed: every registered phone gets them. Normal pushes go to every phone.
+
+## QR code watch
+
+`scripts/elevator-monitor.js` (every 15 minutes) calls `whatsappWebhook/qr-check`. The bot reads only the time of the last update (`globals/elevator_code` and RTDB `/elevator_code/updatedAt`, the newer one counts, like on the check-in page). After 24 hours 15 minutes (`qrWatch.js` `QR_STALE_MS`) the owner gets one urgent alert per stale period (`whatsapp_alert_throttle/qr_stale_<time>`), repeated like the others until it is tapped or a new code comes. The monitor's own email and push (30 minutes after `expires_at`) stay as they were.
 
 iPhone web push cannot choose a sound, vibrate, stay on screen or break through Silent mode or a Focus; only the iPhone's own settings can (Settings, Notifications, Maxela; and Focus, Sleep, allowed apps).
 

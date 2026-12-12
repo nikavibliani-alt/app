@@ -25,6 +25,15 @@ const MEDIA = {
       ka: 'ბარგის დატოვება check-in-მდე შეგიძლიათ. ჟიული შარტავას 35/37-ში შედით Clean House-ის მაღაზიის მარცხნივ მდებარე შესასვლელით, შემდეგ კი მარცხენა შუშის კარით, შავი რკინის კარის გვერდით. კარის კოდია 13 24 13#. გთხოვთ, ბარგი დატოვოთ კამერის ქვეშ, ხოლო პასპორტები, ლეპტოპები და სხვა ძვირფასი ნივთები თან იქონიოთ.',
     },
   },
+  // Only the second bag storage photo: the glass door of the 0- rooms (urgentWait.js, messages 6 and 8). Not a Meta id.
+  '1804812277340002': {
+    label: 'glass door photo',
+    items: [
+      { type: 'image', source: 'https://firebasestorage.googleapis.com/v0/b/sleepy-5c962.firebasestorage.app/o/site_media%2Fcloudinary%2Fmaxela%2Finfo%2Fbag-storage-2-glass-door.jpg?alt=media&token=85bd6168-9aa9-46d9-81a8-67122d8b4ec4' },
+    ],
+    // The text stands on its own (it does not mention the photo), so it is sent as it is.
+    fallback: null,
+  },
   '1819258012553462': {
     label: 'hot water video',
     // No permanent file yet (the old Meta upload expired): the mixer text is sent on its own.
@@ -45,6 +54,8 @@ const MEDIA = {
     },
   },
 };
+
+const GLASS_DOOR_PHOTO = '1804812277340002';
 
 const WHATSAPP_VIDEO_TRANSFORM = 'f_mp4,vc_h264,ac_aac,q_auto,w_720,c_limit';
 
@@ -144,6 +155,7 @@ async function checkMediaLink(link, type, { fetchImpl = fetch, timeoutMs = 20000
 
 module.exports = {
   MEDIA,
+  GLASS_DOOR_PHOTO,
   MAX_SENDS_PER_MEDIA,
   mediaFor,
   whatsappVideoLink,

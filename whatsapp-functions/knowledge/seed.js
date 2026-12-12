@@ -77,7 +77,7 @@ module.exports = {
   },
   "policies": {
     "access": {
-      "facts": "There is no key box or lock box at any of our properties. Keys are inside the apartment."
+      "facts": "There is no key box or lock box at any of our properties. Keys are inside the apartment. The Shartava building has a left and a right side. Entrance 3, on the left side, is not ours. Both our entrances are on the right side, in its corners: in the left corner, on the Clean House side, a glass door with a smart lock, for the units starting 0- (the same door as the bag storage); in the right corner, a black door, for the units starting 6- and 7-, opened with the QR code from the check-in page. The round button on the handle of a smart lock is a fingerprint reader: pressing it shows an error or turns the keypad red. Touch the screen first so the digits appear, then type the code and press #."
     },
     "earlyCheckin": {
       "reply": {

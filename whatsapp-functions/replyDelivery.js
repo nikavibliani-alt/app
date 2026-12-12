@@ -200,7 +200,7 @@ function shouldNotifyNow(lastNotifiedMs, nowMs, windowMs) {
  *   sendVideo(id) / sendText(body) -> { ok, id } | { ok: false, code, reason },
  *   storeAssistant(content), writeAlert(fields), notifyOwner(issue, opts),
  *   notifyOwnerThrottled(key, issue, opts), finishPending(), log
- *   opts: { push: 'lockout'|'issue'|'waiting'|'angry'|'bot_error'|'escalation', reason } also
+ *   opts: { push: 'lockout'|'qr'|'issue'|'waiting'|'angry'|'bot_error'|'escalation', reason } also
  *   sends a push notification
  * (the caller adds the guest name / room to owner alerts; `issue` is the reason
  * plus the guest's message)
@@ -232,11 +232,11 @@ async function deliverReply(plan, who, deps) {
   // Urgent issues page the owner ahead of the guest-facing send.
   if (plan.urgent) {
     const urgentAlert = {
-      LOCKOUT: ['URGENT, guest is locked out', 'lockout'],
+      LOCKOUT: plan.qrSystem ? ['URGENT, the QR code has not been updated and a guest cannot get in', 'qr'] : ['URGENT, guest is locked out', 'lockout'],
       WAITING: [`URGENT, guest is waiting for someone: ${who.guestText}`, 'waiting'],
     }[plan.urgent] || [`URGENT: ${who.guestText}`, 'issue'];
-    // pushOnly: the host already got this alert on WhatsApp, only the phone rings again.
-    await deps.notifyOwner(urgentAlert[0], { push: urgentAlert[1], ...(plan.pushOnly ? { pushOnly: true } : {}) });
+    // pushOnly: the host already got this alert on WhatsApp, only the phone rings again; reminder: once, without new repeats.
+    await deps.notifyOwner(urgentAlert[0], { push: urgentAlert[1], ...(plan.pushOnly ? { pushOnly: true } : {}), ...(plan.reminder ? { reminder: true } : {}) });
   }
 
   // Leaked reply: nothing to the guest, the owner gets the guest's message (WhatsApp + push).

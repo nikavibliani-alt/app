@@ -31,7 +31,7 @@ const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia
 const { validMetaSignature } = require('./webhookSignature');
 const { checkIdPhoto, forgetPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
 const { sendOwnerAlert, ownerAlertGuest, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
-const { urgentPushPayload, sendOwnerPush } = require('./ownerPush');
+const { urgentPushPayload, urgentDevices, sendOwnerPush } = require('./ownerPush');
 const { mediaFor, checkMediaLink, capMediaResend } = require('./videos');
 const { SEED: KB_SEED, renderSystemPrompt, loadKnowledgeBase, unitFactLines, loadUnitWifi, propertyIdForRoom } = require('./knowledge/knowledgeBase');
 const { lookupBooking, bookingLookupLines, guestTextsFrom } = require('./bookingLookup');
@@ -42,7 +42,8 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
-const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, SAID_WINDOW_MS, waitContextLines, applyWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
+const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
+const { RTDB_URL, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
 if (!getApps().length) initializeApp();
@@ -221,15 +222,17 @@ async function notifyOwner(ownerPhone, { guest, issue }) {
  * bot error (ownerPush.js). Never throws; failures are logged as "owner push
  * FAILED". The worker waits for this before it finishes the batch, so a stuck
  * device is cut off: a worker timeout would retry and answer the guest twice.
+ * `urgent`: only the owner's own phone (globals/config urgentPushDevice).
  */
 const PUSH_TIMEOUT_MS = 10000;
 let vapidSet = false;
-async function pushToAdminDevices(payload, options = {}) {
+async function pushToAdminDevices(payload, options = {}, { urgent = false } = {}) {
   try {
+    const own = urgent ? (await getGlobalsConfig(getFirestore())).urgentPushDevice : null;
     return await sendOwnerPush({
       payload,
-      loadSubscriptions: async () => (await getFirestore().collection('push_subscriptions').get())
-        .docs.map((d) => ({ id: d.id, subscription: d.data().subscription })),
+      loadSubscriptions: async () => urgentDevices((await getFirestore().collection('push_subscriptions').get())
+        .docs.map((d) => ({ id: d.id, subscription: d.data().subscription })), own),
       send: (subscription, p) => {
         // eslint-disable-next-line global-require
         const webpush = require('web-push');
@@ -250,23 +253,57 @@ async function pushToAdminDevices(payload, options = {}) {
 const ALERT_SEEN_URL = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/whatsappWebhook/alert-seen';
 
 /**
- * Urgent alerts ([URGENT:...]): the push goes out at once, and again every 5
- * minutes until it is opened or the owner writes in the chat, for one hour at
- * most (urgentWait.js). Push only, never another WhatsApp message. The series
- * is kept in whatsapp_urgent_waits/{phone}.repeat; a newer alert replaces it.
+ * An urgent alert's push: at once, and again every 10 minutes until it is
+ * opened or the owner writes in the chat, for one hour at most (urgentWait.js).
+ * Push only, never another WhatsApp message. The series is kept in
+ * whatsapp_urgent_waits/{docId}.repeat (docId: the guest's phone, or
+ * QR_WAIT_ID); a newer alert replaces it.
  */
-async function pushUrgentRepeating(fields) {
+async function pushRepeating(docId, payloadWithoutAck) {
   const db = getFirestore();
   const id = crypto.randomUUID();
   const ackToken = crypto.randomBytes(24).toString('hex');
-  const payload = urgentPushPayload({ ...fields, ack: `${ALERT_SEEN_URL}?t=${ackToken}` });
+  const payload = { ...payloadWithoutAck, ack: `${ALERT_SEEN_URL}?t=${ackToken}` };
   try {
-    await db.collection(WAITS_COLLECTION).doc(fields.phone).set({ repeat: newRepeat({ id, ackToken, payload, nowMs: Date.now() }) }, { mergeFields: ['repeat'] });
-    await enqueueWorkerTask({ urgentRepeat: { phone: fields.phone, id, n: 1 } }, REPEAT_EVERY_MS / 1000);
+    await db.collection(WAITS_COLLECTION).doc(docId).set({ repeat: newRepeat({ id, ackToken, payload, nowMs: Date.now() }) }, { mergeFields: ['repeat'] });
+    await enqueueWorkerTask({ urgentRepeat: { phone: docId, id, n: 1 } }, REPEAT_EVERY_MS / 1000);
   } catch (err) {
     console.error('urgent push: could not start the repeats, sending it once:', err.message || err);
   }
-  return pushToAdminDevices(payload, { urgency: 'high' });
+  return pushToAdminDevices(payload, { urgency: 'high' }, { urgent: true });
+}
+
+/** The push of an update to a waiting guest: once, no new hour of repeats; opening it stops the ones still running. */
+async function pushReminder(fields) {
+  let ack = null;
+  try {
+    ack = (await getFirestore().collection(WAITS_COLLECTION).doc(fields.phone).get()).data()?.repeat?.payload?.ack || null;
+  } catch (err) {
+    console.warn('urgent push: repeat state not read:', err.message || err);
+  }
+  return pushToAdminDevices(urgentPushPayload({ ...fields, ack }), { urgency: 'high' }, { urgent: true });
+}
+
+/** When the QR / elevator code was last updated, from the two stores the check-in page uses (qrWatch.js). Read only, never the code. */
+const readQr = () => readQrState({
+  readFirestore: async () => (await getFirestore().collection('globals').where('__name__', '==', getFirestore().doc('globals/elevator_code')).select('updatedAt').get()).docs[0]?.get('updatedAt'),
+  readRtdb: async () => {
+    // eslint-disable-next-line global-require
+    const { getDatabaseWithUrl } = require('firebase-admin/database');
+    return (await getDatabaseWithUrl(RTDB_URL).ref('elevator_code/updatedAt').get()).val();
+  },
+});
+
+/** The QR code is more than 24 h 15 min old: one urgent alert per stale period (WhatsApp and repeated push). */
+async function alertStaleQr() {
+  const db = getFirestore();
+  const qr = await readQr();
+  if (!qr.stale) return console.log('qr watch: the code is current');
+  if (!(await claimOncePerStay(db, staleKey(qr.updatedAtMs)))) return console.log('qr watch: still not updated, the owner was already alerted');
+  const { whatsapp, push } = qrAlert(qr);
+  const { ownerPhone } = await getGlobalsConfig(db);
+  await Promise.all([ownerPhone ? notifyOwner(ownerPhone, whatsapp) : null, pushRepeating(QR_WAIT_ID, push)]);
+  return console.log('qr watch: the code is not updated, owner alerted');
 }
 
 /** One repeat of an urgent push (a Cloud Task of the worker): send it, then plan the next one. */
@@ -275,12 +312,14 @@ async function runUrgentRepeat({ phone, id, n }) {
   const ref = db.collection(WAITS_COLLECTION).doc(String(phone));
   const repeat = (await ref.get()).data()?.repeat;
   let latestOwnerMs = NaN;
-  if (repeat) {
+  if (repeat && phone !== QR_WAIT_ID) {
     const snap = await db.collection('whatsapp_conversations').doc(String(phone)).collection('messages')
       .where('role', '==', 'owner').where('timestamp', '>=', new Date(repeat.startedAtMs)).get();
     latestOwnerMs = Math.max(...snap.docs.map((d) => toJsDate(d.data().timestamp)?.getTime()).filter(Number.isFinite), -Infinity);
   }
-  const d = repeatDecision({ repeat, id, n, latestOwnerMs, nowMs: Date.now() });
+  // The alert about the QR code itself also ends when a new code came.
+  const fixed = !!repeat && phone === QR_WAIT_ID && !(await readQr()).stale;
+  const d = repeatDecision({ repeat, id, n, latestOwnerMs, nowMs: Date.now(), fixed });
   if (!d.push) {
     console.log(`urgent push repeat ${n}: stopped, ${d.reason}, for`, phone);
     return;
@@ -288,7 +327,7 @@ async function runUrgentRepeat({ phone, id, n }) {
   await ref.update({ 'repeat.count': n });
   if (!d.last) await enqueueWorkerTask({ urgentRepeat: { phone, id, n: n + 1 } }, REPEAT_EVERY_MS / 1000);
   // A phone that is off gets one reminder when it is back, not all of them.
-  await pushToAdminDevices(repeatPayload(repeat, n), { urgency: 'high', TTL: REPEAT_EVERY_MS / 1000 });
+  await pushToAdminDevices(repeatPayload(repeat, n), { urgency: 'high', TTL: REPEAT_EVERY_MS / 1000 }, { urgent: true });
   console.log(`urgent push repeat ${n} sent${d.last ? ' (the last one, one hour is over)' : ''}, for`, phone);
 }
 
@@ -304,8 +343,10 @@ async function markAlertSeen(ackToken) {
 /** Builds and sends one alert's push. Never throws, so it cannot stop the bot or the WhatsApp alert. */
 async function pushOwnerAlert(fields) {
   try {
-    if (REPEAT_KINDS.includes(fields.kind) && fields.phone) return await pushUrgentRepeating(fields);
-    return await pushToAdminDevices(urgentPushPayload(fields));
+    if (REPEAT_KINDS.includes(fields.kind) && fields.phone) {
+      return await (fields.reminder ? pushReminder(fields) : pushRepeating(fields.phone, urgentPushPayload(fields)));
+    }
+    return await pushToAdminDevices(urgentPushPayload(fields), {}, { urgent: fields.kind === 'angry' });
   } catch (err) {
     console.error('owner push FAILED:', err.message || err);
     return { ok: false };
@@ -493,6 +534,8 @@ async function enqueueWorkerTask(body, delaySeconds) {
 
 // -----------------------------------------------------------------------------
 
+let qrCheckedAtMs = 0; // /qr-check: at most one check a minute per instance
+
 exports.whatsappWebhook = onRequest(
   { region: 'europe-west1', cors: true, secrets: ['WEBHOOK_VERIFY_TOKEN', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'ANTHROPIC_API_KEY', 'AVAILABILITY_TEST_TOKEN', 'META_APP_SECRET'] },
   async (req, res) => {
@@ -514,6 +557,23 @@ exports.whatsappWebhook = onRequest(
         console.log(`whatsappWebhook: urgent alert ${seen ? 'opened, repeats stopped' : 'opened, but its token is unknown or replaced'}`);
       } catch (err) {
         console.error('whatsappWebhook: alert-seen failed:', err.message || err);
+      }
+      return res.sendStatus(204);
+    }
+    // /qr-check — called every 15 minutes by scripts/elevator-monitor.js: is the QR
+    // code still current? The worker checks again and alerts (it has the push
+    // keys). Open to anyone: it returns nothing and can only cause a check.
+    if (/\/qr-check\/?$/.test(req.path || '')) {
+      try {
+        if (Date.now() - qrCheckedAtMs > 60 * 1000) {
+          qrCheckedAtMs = Date.now();
+          const qr = await readQr();
+          const inSeconds = qr.stale ? 0 : dueSoonSeconds(qr);
+          const alerted = qr.stale && (await getFirestore().collection('whatsapp_alert_throttle').doc(staleKey(qr.updatedAtMs)).get()).exists;
+          if (inSeconds !== null && !alerted) await enqueueWorkerTask({ qrCheck: true }, inSeconds);
+        }
+      } catch (err) {
+        console.error('whatsappWebhook: qr-check failed:', err.message || err);
       }
       return res.sendStatus(204);
     }
@@ -747,6 +807,11 @@ exports.whatsappBotWorker = onRequest(
         return res.sendStatus(200);
       }
 
+      if (req.body?.qrCheck) {
+        await alertStaleQr();
+        return res.sendStatus(200);
+      }
+
       const { phone, batchToken } = req.body || {};
       if (!phone || !batchToken) {
         console.error('whatsappBotWorker: STOPPED — missing phone or batchToken in payload');
@@ -831,14 +896,29 @@ exports.whatsappBotWorker = onRequest(
         await recordSilent('owner_replied');
         return res.sendStatus(200);
       }
-      if (decision.action === 'defer') {
-        // Guest wrote during the owner's mute: keep the batch and answer when the
-        // mute expires, unless the owner replies again first (their echo clears
-        // whatsapp_pending, so the deferred run then finds nothing and stays silent).
-        const deferSeconds = Math.ceil((decision.deferUntilMs - Date.now()) / 1000) + 2;
+      // Guest wrote during the owner's mute: the guest gets nothing now. The batch
+      // is kept and answered when the mute expires, unless the owner replies again
+      // first (their echo clears whatsapp_pending, so the deferred run then finds
+      // nothing and stays silent). But a real emergency must not wait (owner, 13
+      // Dec): the first run of the batch ("quiet") still works out the reply and,
+      // when that is a new urgent alert, tells the owner, and only the owner.
+      const quiet = decision.action === 'defer';
+      const deferToMuteEnd = async () => {
+        const deferSeconds = Math.max(0, Math.ceil((decision.deferUntilMs - Date.now()) / 1000)) + 2;
         console.log('whatsappBotWorker: DEFERRED — owner mute active, re-enqueueing in', deferSeconds, 's for', phone);
         await enqueueBotWorker({ phone, batchToken, delaySeconds: deferSeconds });
         return res.sendStatus(200);
+      };
+      /** Marks this batch (unless the guest wrote again meanwhile); false when it was replaced or answered. */
+      const markPending = (fields) => db.runTransaction(async (tx) => {
+        const now = await tx.get(pendingRef);
+        if (!now.exists || now.data().batchToken !== batchToken) return false;
+        tx.update(pendingRef, fields);
+        return true;
+      });
+      if (quiet) {
+        if (pending.quietCheckedFor === batchToken) return await deferToMuteEnd();
+        if (!(await markPending({ quietCheckedFor: batchToken }))) return res.sendStatus(200);
       }
 
       // The messages of the CURRENT stay (after the phone's most recent
@@ -863,17 +943,19 @@ exports.whatsappBotWorker = onRequest(
       // answered. A nudge is then not silenced below (it gets an update, at most
       // one every 20 minutes), and neither is a photo sent meanwhile.
       const waitRef = db.collection(WAITS_COLLECTION).doc(phone);
-      const wait = openWait((await waitRef.get()).data(), toJsDate(lastOwnerMsg?.timestamp)?.getTime(), Date.now());
+      const waitState = (await waitRef.get()).data();
+      const wait = openWait(waitState, toJsDate(lastOwnerMsg?.timestamp)?.getTime(), Date.now());
       // After the handover a plain nudge needs no model call; before it, it gets the next step.
       const nudgeInWait = !!wait?.handedAtMs && isWaitingNudge(combinedGuestText);
       if (lastOwnerMsg) {
         const ownerAt = toJsDate(lastOwnerMsg.timestamp);
         const withinWindow = ownerAt && (Date.now() - ownerAt.getTime()) < ownerSilenceWindowMinutes * 60 * 1000;
-        if (withinWindow && (
+        if (withinWindow && !awaitsDoorAnswer(wait) && (
           isShortAcknowledgement(combinedGuestText)
           || (!wait && isWaitingFollowUpAfterEscalation(combinedGuestText, lastOwnerMsg.content))
           || (!wait && isNonTextPlaceholderOnly(combinedGuestText))
         )) {
+          if (quiet) return await deferToMuteEnd();
           console.log('whatsappBotWorker: STOPPED — owner continuation silence (within window + short ack/waiting nudge/non-text) for', phone);
           await deletePendingIfTokenMatches(db, phone, batchToken);
           await recordSilent('owner_recently_active');
@@ -883,7 +965,9 @@ exports.whatsappBotWorker = onRequest(
 
       // CHANGE 6 — guest only said "okay"/"thanks" after the host (or the bot)
       // already closed the topic in the immediately preceding turn.
-      if (!(wait && isWaitingNudge(combinedGuestText)) && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
+      // ("Yes" to "Are you at the glass door?" is an answer, not an "okay".)
+      if (!(wait && isWaitingNudge(combinedGuestText)) && !awaitsDoorAnswer(wait) && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
+        if (quiet) return await deferToMuteEnd();
         console.log('whatsappBotWorker: STOPPED — short-ack-after-owner/assistant silence for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('closed_topic');
@@ -933,6 +1017,7 @@ exports.whatsappBotWorker = onRequest(
       const bookingRoom = roomCode || guestMatch?.form?.aptId || '';
       const otherProperty = otherPropertyForRoom(bookingRoom);
       rec.set({ room: bookingRoom || null, property: propertyForRoom(bookingRoom) });
+      if (otherProperty && quiet) return await deferToMuteEnd();
       if (otherProperty) {
         const stayKey = guestMatch?.reservation?.reservationNumber
           || String(guestMatch?.form?.matchedReservationId || '').split('_')[0]
@@ -990,6 +1075,7 @@ exports.whatsappBotWorker = onRequest(
       // fallback reply). Nothing unanswered -> nothing to reply to.
       const prepared = prepareClaudeHistory(recentNewestFirst, Date.now());
       if (prepared.silent) {
+        if (quiet) return await deferToMuteEnd();
         console.log('whatsappBotWorker: STOPPED — no unanswered guest message (history ends with a bot/Host reply), Claude not called, for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('nothing_unanswered');
@@ -1065,7 +1151,7 @@ exports.whatsappBotWorker = onRequest(
         ...(idSent ? [ID_CONTEXT_LINE] : []),
         ...bookingLookupLines(lookup, kb.properties?.[propertyIdForRoom(kb, lookup?.roomCode)]?.name),
         ...liveContextLines(live),
-        ...waitContextLines(wait, Date.now()),
+        ...waitContextLines(wait, Date.now(), bookingRoom),
       ].join('\n') + memoryContext;
 
       const modeContext = buildModeContext(effectiveMode, config.ownerPhone);
@@ -1117,7 +1203,7 @@ exports.whatsappBotWorker = onRequest(
       let staleMinutes = null;
       let staleAlertSent = false;
       const alertStalePriceData = async () => {
-        if (staleMinutes === null || staleAlertSent) return;
+        if (staleMinutes === null || staleAlertSent || quiet) return;
         staleAlertSent = true;
         const age = staleMinutes < 0 ? 'missing' : `${staleMinutes} minutes old`;
         const issue = `Price data (live_rates) is ${age}: live_rates_sync has not run. Guests get the Booking.com link without a price until it runs.`;
@@ -1147,8 +1233,12 @@ exports.whatsappBotWorker = onRequest(
       const label = ownerAlertGuest(guestName, bookingRoom);
       // Push notification for escalations, urgent alerts and bot errors (opts.push = kind).
       const pushUrgent = (opts) => pushOwnerAlert({
-        kind: opts.push, guestName, roomCode: bookingRoom, guestText: combinedGuestText, reason: opts.reason, phone,
+        kind: opts.push, guestName, roomCode: bookingRoom, guestText: combinedGuestText, reason: opts.reason, phone, reminder: opts.reminder,
       });
+      if (!claude.ok && quiet) {
+        console.error(`whatsappBotWorker: Claude failed (${claude.errorType}) while the host's quiet time runs, no urgent check, for`, phone);
+        return await deferToMuteEnd();
+      }
       if (!claude.ok) {
         // Nothing is sent to the guest (no generic fallback). The pending batch is
         // kept, so the guest's message is answered together with their next one.
@@ -1200,15 +1290,21 @@ exports.whatsappBotWorker = onRequest(
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
       });
-      // Urgent problems (urgentWait.js): steps first, one handover to the host,
-      // then at most 3 updates, one per 20 minutes. Fixed wording, no repeats.
+      // A guest who cannot get in, and emergencies (urgentWait.js): steps first,
+      // without an alert; then one handover with the urgent alert, and at most 3
+      // updates, one per 20 minutes. Fixed wording, no sentence twice.
       const botTexts = recentNewestFirst.filter((m) => m.role === 'assistant');
+      const qr = needsQrCheck(planned, combinedGuestText, bookingRoom) ? await readQr() : null;
       const waited = applyWait(planned, {
         wait,
         nowMs: Date.now(),
         guestText: combinedGuestText,
         assistantTexts: botTexts.filter((m) => Date.now() - (toJsDate(m.timestamp)?.getTime() || 0) < SAID_WINDOW_MS).map((m) => m.content),
         ctx: {
+          roomCode: bookingRoom,
+          emergency: recentEmergency(waitState, Date.now()),
+          lastUpdateAtMs: waitState?.wait?.lastUpdateAtMs || null,
+          qrStale: !!qr?.stale,
           property: propertyForRoom(bookingRoom),
           arrivalDay: timing.arrivalDay,
           checkinOpen: timing.checkinOpen,
@@ -1218,16 +1314,31 @@ exports.whatsappBotWorker = onRequest(
           stayTexts: botTexts.map((m) => m.content),
         },
       });
+      if (quiet) {
+        // A new emergency: the owner hears it now; the guest gets the message at the end of the quiet time.
+        if (waited.firstAlert) {
+          const now = await pendingRef.get();
+          const go = preSendDecision({ pendingExists: now.exists, pendingToken: now.data()?.batchToken, batchToken, muteAction: now.exists ? (await muteDecision()).action : undefined });
+          if (go !== 'send') return res.sendStatus(200); // the owner answered, or the guest's newer message is on its way
+          const alertOnly = { ...waited.plan, text: '', videoId: null };
+          await deliverReply(alertOnly, { name: guestName, room: roomCode, guestText: combinedGuestText, mode: effectiveMode }, {
+            log: console,
+            preSendCheck: async () => 'send',
+            writeAlert: (fields) => writeAlert(db, { phone, guestName, room: roomCode, message: combinedGuestText, mode: effectiveMode, ...fields }),
+            notifyOwner: async (issue, opts) => {
+              await Promise.all([config.ownerPhone && !opts?.pushOnly ? notifyOwner(config.ownerPhone, { guest: label, issue }) : null, opts?.push ? pushUrgent(opts) : null]);
+            },
+            finishPending: async () => {},
+          });
+          await waitRef.set({ wait: quietWait(waited, wait, Date.now()) }, { mergeFields: ['wait'] });
+          console.log('whatsappBotWorker: urgent alert sent during the host quiet time, nothing sent to the guest, for', phone);
+        }
+        return await deferToMuteEnd();
+      }
       if (waited.action === 'defer' && !idSent) {
         // Too early for the next update: the batch is kept and answered when the
         // 20 minutes are over, unless the host replies first (that clears it).
-        const current = await db.runTransaction(async (tx) => {
-          const now = await tx.get(pendingRef);
-          if (!now.exists || now.data().batchToken !== batchToken) return false;
-          tx.update(pendingRef, { waitUpdateFor: batchToken });
-          return true;
-        });
-        if (current) {
+        if (await markPending({ waitUpdateFor: batchToken })) {
           const inSeconds = Math.ceil((waited.dueMs - Date.now()) / 1000) + 2;
           console.log('whatsappBotWorker: DEFERRED — open urgent wait, next update to the guest in', inSeconds, 's for', phone);
           await enqueueBotWorker({ phone, batchToken, delaySeconds: inSeconds });
