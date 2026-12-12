@@ -42,7 +42,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
-const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, waitContextLines, applyWait, nextWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
+const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, SAID_WINDOW_MS, waitContextLines, applyWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
 if (!getApps().length) initializeApp();
@@ -864,7 +864,8 @@ exports.whatsappBotWorker = onRequest(
       // one every 20 minutes), and neither is a photo sent meanwhile.
       const waitRef = db.collection(WAITS_COLLECTION).doc(phone);
       const wait = openWait((await waitRef.get()).data(), toJsDate(lastOwnerMsg?.timestamp)?.getTime(), Date.now());
-      const nudgeInWait = !!wait && isWaitingNudge(combinedGuestText);
+      // After the handover a plain nudge needs no model call; before it, it gets the next step.
+      const nudgeInWait = !!wait?.handedAtMs && isWaitingNudge(combinedGuestText);
       if (lastOwnerMsg) {
         const ownerAt = toJsDate(lastOwnerMsg.timestamp);
         const withinWindow = ownerAt && (Date.now() - ownerAt.getTime()) < ownerSilenceWindowMinutes * 60 * 1000;
@@ -882,7 +883,7 @@ exports.whatsappBotWorker = onRequest(
 
       // CHANGE 6 — guest only said "okay"/"thanks" after the host (or the bot)
       // already closed the topic in the immediately preceding turn.
-      if (!nudgeInWait && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
+      if (!(wait && isWaitingNudge(combinedGuestText)) && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
         console.log('whatsappBotWorker: STOPPED — short-ack-after-owner/assistant silence for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('closed_topic');
@@ -1134,12 +1135,10 @@ exports.whatsappBotWorker = onRequest(
 
       // In an open urgent wait, a plain nudge ("hello?") and a batch that an
       // earlier run already kept for the next update need no model call.
-      const heldUpdate = wait && pending.waitUpdate?.batchToken === batchToken ? pending.waitUpdate.lang : null;
-      const guestWords = recentNewestFirst.filter((m) => m.role === 'user' && /\p{L}/u.test(String(m.content || '').replace(/\[[^\]]*\]/g, ''))).map((m) => m.content);
-      const presetLang = heldUpdate || (nudgeInWait ? (/[Ⴀ-ჿ]/.test(guestWords[0] || '') ? 'ka' : 'en') : null);
-      if (!presetLang) console.log('whatsappBotWorker: calling Claude for phone:', phone);
-      const claude = presetLang
-        ? { ok: true, text: `[WAIT_UPDATE:${presetLang.toUpperCase()}]`, model: null, calls: 0, attempts: 0, usages: [] }
+      const preset = nudgeInWait || (!!wait?.handedAtMs && pending.waitUpdateFor === batchToken);
+      if (!preset) console.log('whatsappBotWorker: calling Claude for phone:', phone);
+      const claude = preset
+        ? { ok: true, text: '[WAIT_UPDATE]', model: null, calls: 0, attempts: 0, usages: [] }
         : await askClaude(system);
       console.log(`whatsappBotWorker: Claude usage (${claude.model}, ${claude.calls} call(s), ${claude.attempts} attempt(s) on the last): ${claude.usages.map(formatUsage).join(' | ')}`);
       rec.set({ model: claude.model || null });
@@ -1201,17 +1200,22 @@ exports.whatsappBotWorker = onRequest(
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
       });
-      // Urgent replies and everything sent while the host has not answered an
-      // urgent alert: fixed wording, no repeats, one update per 20 minutes.
+      // Urgent problems (urgentWait.js): steps first, one handover to the host,
+      // then at most 3 updates, one per 20 minutes. Fixed wording, no repeats.
+      const botTexts = recentNewestFirst.filter((m) => m.role === 'assistant');
       const waited = applyWait(planned, {
         wait,
         nowMs: Date.now(),
         guestText: combinedGuestText,
-        assistantTexts: recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content),
+        assistantTexts: botTexts.filter((m) => Date.now() - (toJsDate(m.timestamp)?.getTime() || 0) < SAID_WINDOW_MS).map((m) => m.content),
         ctx: {
           property: propertyForRoom(bookingRoom),
           arrivalDay: timing.arrivalDay,
+          checkinOpen: timing.checkinOpen,
+          formFilled: hasFilledForm,
+          hostTexts: recentNewestFirst.filter((m) => m.role === 'owner' && Date.now() - (toJsDate(m.timestamp)?.getTime() || 0) < 24 * 3600 * 1000).map((m) => m.content),
           guestTexts: recentNewestFirst.filter((m) => m.role === 'user').map((m) => m.content),
+          stayTexts: botTexts.map((m) => m.content),
         },
       });
       if (waited.action === 'defer' && !idSent) {
@@ -1220,7 +1224,7 @@ exports.whatsappBotWorker = onRequest(
         const current = await db.runTransaction(async (tx) => {
           const now = await tx.get(pendingRef);
           if (!now.exists || now.data().batchToken !== batchToken) return false;
-          tx.update(pendingRef, { waitUpdate: { batchToken, lang: waited.lang } });
+          tx.update(pendingRef, { waitUpdateFor: batchToken });
           return true;
         });
         if (current) {
@@ -1241,11 +1245,24 @@ exports.whatsappBotWorker = onRequest(
         leak: retried ? { first: firstLeak || null, final: plan.leak || null } : null,
       });
 
+      const saveWait = async ({ wait: next, solved }) => {
+        try {
+          await waitRef.set({ wait: next }, { mergeFields: ['wait'] });
+          if (solved) {
+            await waitRef.update({ 'repeat.seenAtMs': Date.now() });
+            console.log('whatsappBotWorker: the guest says the urgent problem is solved, repeats stopped, for', phone);
+          }
+        } catch (err) {
+          console.error('whatsappBotWorker: could not save the urgent wait:', err.message || err);
+        }
+      };
+
       // CHANGE 7 — [SILENT]: the model asked to send nothing (host already
       // handled it, or the topic is explicitly out of scope). An angry-guest tag
       // still wins: it sends nothing either, but alerts the owner.
       if (plan.silent && !plan.angry) {
         console.log(`whatsappBotWorker: STOPPED — [SILENT] tag for ${phone}`);
+        if (waited.solved) await saveWait(waited);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('silent_tag');
         return res.sendStatus(200);
@@ -1325,7 +1342,7 @@ exports.whatsappBotWorker = onRequest(
         // opts.push: also a push notification, side by side with WhatsApp.
         notifyOwner: async (issue, opts) => {
           await Promise.all([
-            config.ownerPhone ? notifyOwner(config.ownerPhone, { guest: label, issue }) : null,
+            config.ownerPhone && !opts?.pushOnly ? notifyOwner(config.ownerPhone, { guest: label, issue }) : null,
             opts?.push ? pushUrgent(opts) : null,
           ]);
         },
@@ -1333,14 +1350,8 @@ exports.whatsappBotWorker = onRequest(
         finishPending: () => deletePendingIfTokenMatches(db, phone, batchToken),
       });
 
-      // The urgent wait, for the next message: opened by a new problem, or its last update.
-      if (plan.urgent && ['sent', 'escalated_only'].includes(outcome)) {
-        try {
-          await waitRef.set({ wait: nextWait(wait, plan.urgent, { nowMs: Date.now(), textSent: waited.waitText && !!sent.text }) }, { mergeFields: ['wait'] });
-        } catch (err) {
-          console.error('whatsappBotWorker: could not save the urgent wait:', err.message || err);
-        }
-      }
+      // The urgent wait, for the next message. Solved: it ends, and so do the repeated pushes.
+      if (waited.wait !== undefined && ['sent', 'escalated_only'].includes(outcome)) await saveWait(waited);
 
       const OUTCOME_LOG = {
         stopped_newer: 'STOPPED — newer guest message arrived while the reply was being generated; not sending, no alerts, the newer run will answer everything',

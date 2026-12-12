@@ -62,7 +62,8 @@ function tagsFromPlan(plan) {
   if (!plan) return [];
   const tags = [];
   if (plan.silent) tags.push('SILENT');
-  if (plan.waitUpdate) tags.push('WAIT_UPDATE');
+  if (plan.step) tags.push(`STEP:${plan.step}`);
+  for (const [field, tag] of [['solved', 'SOLVED'], ['who', 'WHO'], ['waitUpdate', 'WAIT_UPDATE']]) if (plan[field]) tags.push(tag);
   if (plan.angry) tags.push('URGENT:ANGRY');
   if (plan.urgent) tags.push(`URGENT:${plan.urgent}`);
   else if (plan.escalate) tags.push('ESCALATE');

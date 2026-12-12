@@ -30,7 +30,7 @@ function fakeDeps({ decision = 'send', sendText = { ok: true, id: 'wamid.T' }, s
 
 test('parseAiReply', async (t) => {
   await t.test('tag-only escalation leaves no text', () => {
-    assert.deepEqual(parseAiReply('[ESCALATE]'), { text: '', videoId: null, escalate: true, urgent: null, angry: false, silent: false, waitUpdate: null });
+    assert.deepEqual(parseAiReply('[ESCALATE]'), { text: '', videoId: null, escalate: true, urgent: null, angry: false, silent: false, step: null, solved: false, who: false, waitUpdate: false, georgian: false });
     assert.equal(parseAiReply('  [ESCALATE] [URGENT:LOCKOUT] ').text, '');
   });
   await t.test('video, text and urgent tags', () => {
@@ -47,11 +47,13 @@ test('parseAiReply', async (t) => {
   });
 });
 
-test('parseAiReply: [WAIT_UPDATE] is read with its language and never sent', () => {
-  assert.equal(parseAiReply('[WAIT_UPDATE:KA]').waitUpdate, 'ka');
-  assert.equal(parseAiReply('[WAIT_UPDATE]').waitUpdate, 'en');
-  assert.equal(parseAiReply('[WAIT_UPDATE:EN]').text, '');
-  assert.equal(parseAiReply('Check-in starts at 3pm.').waitUpdate, null);
+test('parseAiReply: the urgent tags are read and never sent', () => {
+  const p = parseAiReply('[URGENT:LOCKOUT] [STEP:REFRESH] [KA]');
+  assert.deepEqual([p.text, p.urgent, p.step, p.georgian, p.escalate], ['', 'LOCKOUT', 'REFRESH', true, true]);
+  assert.equal(parseAiReply('[SOLVED]').solved, true);
+  assert.equal(parseAiReply('[WHO] [STEP:NONE]').who, true);
+  assert.equal(parseAiReply('[WAIT_UPDATE]').waitUpdate, true);
+  assert.equal(parseAiReply('Check-in starts at 3pm.').step, null);
 });
 
 test('interpretMetaResponse', () => {

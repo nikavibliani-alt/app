@@ -107,7 +107,7 @@ function buildModeContext(effectiveMode, ownerPhone) {
       : 'There is no night contact number: for urgent problems escalate as the scenarios say.';
     return `NIGHT MODE: The owner is off for the night. ${urgent}\nFor anything else that needs the team, say we will get back to you first thing in the morning instead of "shortly", and never give the night contact number for it.\n${hostRule}`;
   }
-  return `AVAILABLE MODE: A human host may reply manually. ${hostRule} Guest should never be told they are talking to a bot.`;
+  return `AVAILABLE MODE: A human host may reply manually. ${hostRule} Do not bring up on your own that you are an assistant; when the guest asks, answer honestly (see WHO YOU ARE).`;
 }
 
 module.exports = {

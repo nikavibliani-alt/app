@@ -15,8 +15,8 @@ const CHECKIN_PAGE_URL = KB.properties.shartava.checkinPageUrl;
 /**
  * Parses Claude's raw reply (time labels already stripped) into a plan:
  * { text, videoId, escalate, urgent ('LOCKOUT'|'ISSUE'|'WAITING'|null), angry, silent,
- *   waitUpdate ('en'|'ka'|null) }.
- * The guest text of an urgent reply and of [WAIT_UPDATE] is set later (urgentWait.js).
+ *   step ('SIGNIN'|...|'NONE'|null), solved, who, waitUpdate, georgian }.
+ * The guest text that belongs to these urgent tags is set later (urgentWait.js).
  * `text` is the exact guest-facing text: tags removed, tone guard applied.
  */
 function parseAiReply(raw) {
@@ -34,13 +34,15 @@ function parseAiReply(raw) {
   const silent = /\[SILENT\]/i.test(text);
   const urgentMatch = text.match(/\[URGENT:(LOCKOUT|ISSUE|WAITING)\]/i);
   const escalate = /\[ESCALATE\]/i.test(text) || !!urgentMatch;
-  const waitMatch = text.match(/\[WAIT_UPDATE(?::(EN|KA))?\]/i);
+  const stepMatch = text.match(/\[STEP:([A-Z]+)\]/i);
+  const has = (tag) => new RegExp(`\\[${tag}\\]`, 'i').test(text);
+  const tags = { step: stepMatch ? stepMatch[1].toUpperCase() : null, solved: has('SOLVED'), who: has('WHO'), waitUpdate: has('WAIT_UPDATE'), georgian: has('KA') };
   text = text
     .replace(/\s*\[ESCALATE\]\s*/gi, ' ')
     .replace(/\s*\[URGENT:(?:LOCKOUT|ISSUE|WAITING|ANGRY)\]\s*/gi, ' ')
     .replace(/\s*\[VIDEO_SENT:\d+\]\s*/gi, ' ')
     .replace(/\s*\[SILENT\]\s*/gi, ' ')
-    .replace(/\s*\[WAIT_UPDATE(?::[A-Z]*)?\]\s*/gi, ' ')
+    .replace(/\s*\[(?:STEP:[A-Z]*|SOLVED|WHO|WAIT_UPDATE|KA)\]\s*/gi, ' ')
     .trim();
   return {
     text: applyToneGuard(text),
@@ -49,7 +51,7 @@ function parseAiReply(raw) {
     urgent: urgentMatch ? urgentMatch[1].toUpperCase() : null,
     angry,
     silent,
-    waitUpdate: waitMatch ? (waitMatch[1] || 'en').toLowerCase() : null,
+    ...tags,
   };
 }
 
@@ -233,7 +235,8 @@ async function deliverReply(plan, who, deps) {
       LOCKOUT: ['URGENT, guest is locked out', 'lockout'],
       WAITING: [`URGENT, guest is waiting for someone: ${who.guestText}`, 'waiting'],
     }[plan.urgent] || [`URGENT: ${who.guestText}`, 'issue'];
-    await deps.notifyOwner(urgentAlert[0], { push: urgentAlert[1] });
+    // pushOnly: the host already got this alert on WhatsApp, only the phone rings again.
+    await deps.notifyOwner(urgentAlert[0], { push: urgentAlert[1], ...(plan.pushOnly ? { pushOnly: true } : {}) });
   }
 
   // Leaked reply: nothing to the guest, the owner gets the guest's message (WhatsApp + push).

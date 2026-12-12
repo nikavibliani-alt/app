@@ -69,7 +69,7 @@ test('replyDelaySeconds: owner-first wait in Available, at most 3 s in Away/Nigh
 });
 
 test('buildModeContext', () => {
-  assert.match(buildModeContext('available'), /^AVAILABLE MODE: .*never be told they are talking to a bot\.$/);
+  assert.match(buildModeContext('available'), /^AVAILABLE MODE: .*when the guest asks, answer honestly \(see WHO YOU ARE\)\.$/);
   const away = buildModeContext('away');
   assert.match(away, /^AWAY MODE: .*replaced by this one, so the reply has exactly one follow-up sentence: I have noted this and someone from our team will follow up as soon as possible\. Example: .*Never write both sentences\./);
   const n = buildModeContext('night', '+995 555 12-34-56');
