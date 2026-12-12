@@ -6,7 +6,7 @@ const {
   extensionResult, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nightStates, nameAskedIn, CHECK_WITH_HOST, CHECK_EXTENSION_TOOL,
 } = require('./extension');
 
-const NOW = Date.parse('2026-12-09T08:00:00Z'); // 12:00 in Tbilisi
+const NOW = Date.parse('2027-12-09T08:00:00Z'); // 12:00 in Tbilisi
 const deals = {
   genius_pct: 10,
   types: {
@@ -21,13 +21,13 @@ const nightsFrom = (from, n, extra = {}) => Object.fromEntries(Array.from({ leng
 }));
 const data = (extra = {}, updatedMinutesAgo = 5) => ({
   deals,
-  rates: { MAXELA: { updatedAt: new Date(NOW - updatedMinutesAgo * 60000).toISOString(), nights: nightsFrom('2026-12-10', 30, extra) } },
+  rates: { MAXELA: { updatedAt: new Date(NOW - updatedMinutesAgo * 60000).toISOString(), nights: nightsFrom('2027-12-10', 30, extra) } },
 });
-const stay = { roomCode: '7-1', checkout: '2026-12-15', guests: 1, unitType: 'superior' };
+const stay = { roomCode: '6-4', checkout: '2027-12-15', guests: 1, unitType: 'superior' };
 
 test('all extra nights free: the exact price reply with the link, and the owner is told the link was sent', () => {
-  const out = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, stay, data(), NOW);
-  const link = 'https://www.booking.com/hotel/ge/maxela-apartments.html?checkin=2026-12-15&checkout=2026-12-18&group_adults=1&no_rooms=1';
+  const out = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, stay, data(), NOW);
+  const link = 'https://www.booking.com/hotel/ge/maxela-apartments.html?checkin=2027-12-15&checkout=2027-12-18&group_adults=1&no_rooms=1';
   assert.equal(out.result.available, true);
   assert.equal(out.result.replyEnglish, `Good news, those nights are available. On Booking.com it's about 540–600 GEL for 3 nights (the lower price is for Booking members, in the app). You can book the extra nights here: ${link}. Please choose "Superior Apartment" there, and send us a message once it's booked so we can keep you in the same apartment.`);
   assert.equal(out.result.replyGeorgian, `კარგი ამბავია, ეს ღამეები თავისუფალია. Booking.com-ზე 3 ღამე დაახლოებით 540–600 ლარი ღირს (დაბალი ფასი Booking-ის წევრებისთვისაა, აპლიკაციაში). დამატებითი ღამეების დაჯავშნა შეგიძლიათ აქ: ${link} გთხოვთ, იქ აირჩიოთ „Superior Apartment“ და დაჯავშნის შემდეგ მოგვწეროთ, რათა იმავე ბინაში დაგტოვოთ.`);
@@ -40,11 +40,11 @@ test('all extra nights free: the exact price reply with the link, and the owner 
 test('a number of extra nights gives the new checkout', () => {
   const out = extensionResult({ newCheckOut: '', extraNights: 2, guests: 0 }, stay, data(), NOW);
   assert.match(out.result.replyEnglish, /for 2 nights/);
-  assert.match(out.result.replyEnglish, /checkin=2026-12-15&checkout=2026-12-17/);
+  assert.match(out.result.replyEnglish, /checkin=2027-12-15&checkout=2027-12-17/);
 });
 
 test('a closed or taken night: "check with the host" and each night\'s state for the owner', () => {
-  const out = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, stay, data({ '2026-12-16': { closed: true }, '2026-12-17': { free: 0 } }), NOW);
+  const out = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, stay, data({ '2027-12-16': { closed: true }, '2027-12-17': { free: 0 } }), NOW);
   assert.equal(out.result.available, false);
   assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.equal(out.result.replyGeorgian, 'მასპინძელთან შევამოწმებ და მალე მოგწერთ.');
@@ -52,23 +52,23 @@ test('a closed or taken night: "check with the host" and each night\'s state for
   assert.equal(out.alert.ok, false);
   assert.equal(out.alert.issue, 'Stay extension, the bot said it will check with you: current checkout 15 Dec, extra nights 15 Dec free, 16 Dec closed, 17 Dec taken (new checkout 18 Dec), Superior Apartment. Reason: a night is closed.');
   assert.equal(out.alert.pushBody, 'Extra nights 15 Dec free, 16 Dec closed, 17 Dec taken, a night is closed. Bot said it will check with you.');
-  assert.ok(extensionPush(out.alert, { guestName: 'Alina K', roomCode: '7-1', phone: '' }).body.length < 180);
+  assert.ok(extensionPush(out.alert, { guestName: 'Test Guest', roomCode: '6-4', phone: '' }).body.length < 180);
 });
 
 test('the minimum stay, closed to arrival or departure, too many guests: check with the host', () => {
-  const one = extensionResult({ newCheckOut: '2026-12-16', extraNights: 0, guests: 0 }, stay, data(), NOW);
+  const one = extensionResult({ newCheckOut: '2027-12-16', extraNights: 0, guests: 0 }, stay, data(), NOW);
   assert.equal(one.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.match(one.alert.issue, /extra nights 15 Dec free \(new checkout 16 Dec\).*Reason: the extension is shorter than the minimum stay \(2 nights\)\./);
-  const arrival = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, stay, data({ '2026-12-15': { closedArrival: true } }), NOW);
+  const arrival = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, stay, data({ '2027-12-15': { closedArrival: true } }), NOW);
   assert.match(arrival.alert.issue, /Reason: 15 Dec is closed to arrival\./);
-  const departure = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, stay, data({ '2026-12-18': { closedDeparture: true } }), NOW);
+  const departure = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, stay, data({ '2027-12-18': { closedDeparture: true } }), NOW);
   assert.match(departure.alert.issue, /Reason: 18 Dec is closed to departure\./);
-  const many = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, { ...stay, guests: 7 }, data(), NOW);
+  const many = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, { ...stay, guests: 7 }, data(), NOW);
   assert.match(many.alert.issue, /Reason: 7 guests is more than the Superior Apartment fits \(6\)\./);
 });
 
 test('price data older than 30 minutes: check with the host, no price, staleMinutes for the hourly alert', () => {
-  const out = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, stay, data({}, 45), NOW);
+  const out = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, stay, data({}, 45), NOW);
   assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.equal(out.staleMinutes, 45);
   assert.match(out.alert.issue, /extra nights 15 Dec free, 16 Dec free, 17 Dec free .*Reason: the price data is 45 minutes old\./);
@@ -80,9 +80,9 @@ test('booking not matched: ask for the full name first, then (still not found) c
   assert.equal(first.result.needName, true);
   assert.match(first.result.note, /Could you send me the full name on your booking and until which date you would like to stay\? \(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა\.\)/);
   assert.equal(first.alert, null);
-  const withDate = extensionResult({ newCheckOut: '2026-12-19', extraNights: 0 }, unmatched, {}, NOW);
+  const withDate = extensionResult({ newCheckOut: '2027-12-19', extraNights: 0 }, unmatched, {}, NOW);
   assert.match(withDate.result.note, /Ask only, in one short message: Could you send me the full name on your booking\? \(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი\.\)/);
-  const out = extensionResult({ newCheckOut: '2026-12-19', extraNights: 0, guests: 0 }, { ...unmatched, nameAsked: true }, {}, NOW);
+  const out = extensionResult({ newCheckOut: '2027-12-19', extraNights: 0, guests: 0 }, { ...unmatched, nameAsked: true }, {}, NOW);
   assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.equal(out.alert.issue, 'Stay extension, the bot said it will check with you: new checkout 19 Dec. Reason: the guest\'s booking is not matched, also not by the name they were asked for, so the nights were not checked.');
   assert.equal(out.alert.pushBody, 'New checkout 19 Dec, booking not found. Bot said it will check with you.');
@@ -94,34 +94,34 @@ test('booking not matched: ask for the full name first, then (still not found) c
 
 test('no date, a date that is not later, no guest count: the model is told what to ask', () => {
   assert.equal(extensionResult({ newCheckOut: '', extraNights: 0 }, stay, data(), NOW).result.needDate, true);
-  const earlier = extensionResult({ newCheckOut: '2026-12-15', extraNights: 0 }, stay, data(), NOW);
+  const earlier = extensionResult({ newCheckOut: '2027-12-15', extraNights: 0 }, stay, data(), NOW);
   assert.equal(earlier.result.notLater, true);
   assert.equal(earlier.alert, null);
-  assert.equal(extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, { ...stay, guests: 0 }, data(), NOW).result.needGuests, true);
-  assert.equal(extensionResult({ newCheckOut: '2026-12-18', extraNights: 0, guests: 2 }, { ...stay, guests: 0 }, data(), NOW).result.available, true);
+  assert.equal(extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, { ...stay, guests: 0 }, data(), NOW).result.needGuests, true);
+  assert.equal(extensionResult({ newCheckOut: '2027-12-18', extraNights: 0, guests: 2 }, { ...stay, guests: 0 }, data(), NOW).result.available, true);
 });
 
 test('only the guest\'s own unit type is checked', () => {
-  const rates = { ...data().rates, ROOMS: { updatedAt: new Date(NOW).toISOString(), nights: nightsFrom('2026-12-10', 30, { '2026-12-16': { free: 0 } }) } };
-  const room = extensionResult({ newCheckOut: '2026-12-18', extraNights: 0 }, { ...stay, roomCode: '0-2', unitType: 'triple' }, { deals, rates }, NOW);
+  const rates = { ...data().rates, ROOMS: { updatedAt: new Date(NOW).toISOString(), nights: nightsFrom('2027-12-10', 30, { '2027-12-16': { free: 0 } }) } };
+  const room = extensionResult({ newCheckOut: '2027-12-18', extraNights: 0 }, { ...stay, roomCode: '0-2', unitType: 'triple' }, { deals, rates }, NOW);
   assert.match(room.alert.issue, /16 Dec taken, 17 Dec free .*Triple Room with Private Bathroom/);
-  assert.equal(extensionResult({ newCheckOut: '2026-12-18', extraNights: 0 }, stay, { deals, rates }, NOW).result.available, true);
+  assert.equal(extensionResult({ newCheckOut: '2027-12-18', extraNights: 0 }, stay, { deals, rates }, NOW).result.available, true);
 });
 
 test('runExtensionTool loads only when it can check, and never throws', async () => {
   let loads = 0;
-  const ok = await runExtensionTool({ newCheckOut: '2026-12-18', extraNights: 0, guests: 0 }, { stay, load: async () => { loads += 1; return data(); }, nowMs: NOW });
+  const ok = await runExtensionTool({ newCheckOut: '2027-12-18', extraNights: 0, guests: 0 }, { stay, load: async () => { loads += 1; return data(); }, nowMs: NOW });
   assert.equal(ok.result.available, true);
   assert.equal(loads, 1);
-  await runExtensionTool({ newCheckOut: '2026-12-18' }, { stay: {}, load: async () => { loads += 1; return data(); }, nowMs: NOW });
+  await runExtensionTool({ newCheckOut: '2027-12-18' }, { stay: {}, load: async () => { loads += 1; return data(); }, nowMs: NOW });
   assert.equal(loads, 1);
-  const failed = await runExtensionTool({ newCheckOut: '2026-12-18' }, { stay, load: async () => { throw new Error('boom'); }, nowMs: NOW });
+  const failed = await runExtensionTool({ newCheckOut: '2027-12-18' }, { stay, load: async () => { throw new Error('boom'); }, nowMs: NOW });
   assert.equal(failed.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.equal(failed.alert.ok, false);
 });
 
 test('enforceExtensionReply: the exact reply first, late checkout wording replaced, other answers kept', () => {
-  const ext = extensionResult({ newCheckOut: '2026-12-18' }, stay, data(), NOW).result;
+  const ext = extensionResult({ newCheckOut: '2027-12-18' }, stay, data(), NOW).result;
   const late = 'Let me check availability based on the next guest arrival and I will get back to you shortly.';
   assert.equal(enforceExtensionReply(late, ext), ext.replyEnglish);
   const mixed = `Good news, those nights are available! On Booking.com it's 540 GEL.\n\nYes, there is parking nearby.`;
@@ -134,13 +134,13 @@ test('enforceExtensionReply: the exact reply first, late checkout wording replac
 });
 
 test('extensionPush and nightStates', () => {
-  const out = extensionResult({ newCheckOut: '2026-12-18' }, stay, data(), NOW);
-  assert.deepEqual(extensionPush(out.alert, { guestName: 'Alina K', roomCode: '7-1', phone: '+995 555 12 7149' }), {
-    title: 'Stay extension: Shartava 7-1',
-    body: 'Alina K: Extra nights 15 Dec to 17 Dec (new checkout 18 Dec), about 540–600 GEL. Guest was sent the link to book the extension.',
+  const out = extensionResult({ newCheckOut: '2027-12-18' }, stay, data(), NOW);
+  assert.deepEqual(extensionPush(out.alert, { guestName: 'Test Guest', roomCode: '6-4', phone: '+995 500 00 0000' }), {
+    title: 'Stay extension: Shartava 6-4',
+    body: 'Test Guest: Extra nights 15 Dec to 17 Dec (new checkout 18 Dec), about 540–600 GEL. Guest was sent the link to book the extension.',
     url: '/checkin-admin',
-    tag: 'wa-extension-127149',
+    tag: 'wa-extension-000000',
   });
-  assert.deepEqual(nightStates(['2026-12-15', '2026-12-16'], { '2026-12-15': { free: 1 } }), [{ date: '2026-12-15', state: 'free' }, { date: '2026-12-16', state: 'no data' }]);
+  assert.deepEqual(nightStates(['2027-12-15', '2027-12-16'], { '2027-12-15': { free: 1 } }), [{ date: '2027-12-15', state: 'free' }, { date: '2027-12-16', state: 'no data' }]);
   assert.deepEqual(CHECK_EXTENSION_TOOL.input_schema.required, ['newCheckOut', 'extraNights', 'guests']);
 });

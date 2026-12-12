@@ -78,7 +78,7 @@ function normalizePhone(phone) {
   return String(phone || '').replace(/[\s\-().]/g, '').replace(/^\+/, '').replace(/\D/g, '');
 }
 
-/** matchedReservationId may be "007004653_001" — base reservation number is before first _. */
+/** matchedReservationId may be "999000001_001" — base reservation number is before first _. */
 function baseReservationNumber(matchedReservationId) {
   const raw = String(matchedReservationId || '').trim();
   if (!raw) return '';

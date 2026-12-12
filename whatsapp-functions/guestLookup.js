@@ -74,7 +74,7 @@ function pickCurrentForm(candidates, today) {
   return upcoming[0] || null;
 }
 
-/** matchedReservationId may be "007004653_001" — base reservation number is before first _. */
+/** matchedReservationId may be "999000001_001" — base reservation number is before first _. */
 function baseReservationNumber(matchedReservationId) {
   const raw = String(matchedReservationId || '').trim();
   return raw ? raw.split('_')[0] : '';

@@ -6,7 +6,7 @@ const { NOT_MATCHED_NOTE, confirmationNumbersIn, nameWrittenBy, lookupBooking, b
 
 test('confirmationNumbersIn: booking numbers yes; phones, dates, prices and links no', () => {
   assert.deepEqual(confirmationNumbersIn(['My booking number is 5123456789']), ['5123456789']);
-  assert.deepEqual(confirmationNumbersIn(['5 123 456 789', 'res 007004653']), ['5123456789', '007004653']);
+  assert.deepEqual(confirmationNumbersIn(['5 123 456 789', 'res 999000001']), ['5123456789', '999000001']);
   assert.deepEqual(confirmationNumbersIn(['call me +995 555 123 456', '995555123456', 'arriving 17.10.2026', '2026-10-17', '50 GEL', 'https://x.com/1234567890']), []);
   assert.deepEqual(confirmationNumbersIn(['1111111', '2222222', '3333333', '4444444']).length, 3, 'at most 3 numbers');
 });
@@ -39,15 +39,15 @@ function fakeDb(reservations, { fail = false } = {}) {
 
 const NOW = Date.UTC(2026, 9, 17, 8, 0); // 12:00 in Tbilisi
 const RES = [
-  { reservationNumber: '007004653', bookingId: '5123456789', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', firstName: 'Anna', lastName: 'Berg', status: 'OK' },
-  { reservationNumber: '007004700', bookingId: '5999999999', roomCode: 'tab-2', checkin: '2026-10-18', checkout: '2026-10-20', firstName: 'Luka', lastName: 'Beridze', status: 'CL' },
-  { reservationNumber: '007004701', roomCode: '7-1', checkin: '2026-12-30', checkout: '2027-01-02', firstName: 'Mark', lastName: 'Stone', status: 'OK' },
+  { reservationNumber: '999000001', bookingId: '5123456789', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', firstName: 'Anna', lastName: 'Berg', status: 'OK' },
+  { reservationNumber: '999000002', bookingId: '5999999999', roomCode: 'tab-2', checkin: '2026-10-18', checkout: '2026-10-20', firstName: 'Luka', lastName: 'Beridze', status: 'CL' },
+  { reservationNumber: '999000003', roomCode: '7-1', checkin: '2026-12-30', checkout: '2027-01-02', firstName: 'Mark', lastName: 'Stone', status: 'OK' },
 ];
 
 test('lookupBooking: by confirmation number (Booking.com id or ours), then by name, else not found / no details', async () => {
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['the form cannot find 5123456789'], nowMs: NOW }),
-    { status: 'found', via: 'confirmation number', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', reservationNumber: '007004653', guests: 0 });
-  assert.equal((await lookupBooking(fakeDb(RES), { guestTexts: ['007004653'], nowMs: NOW })).roomCode, '6-2');
+    { status: 'found', via: 'confirmation number', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-19', reservationNumber: '999000001', guests: 0 });
+  assert.equal((await lookupBooking(fakeDb(RES), { guestTexts: ['999000001'], nowMs: NOW })).roomCode, '6-2');
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['booking 5999999999'], nowMs: NOW }), { status: 'not_found', via: 'confirmation number' }, 'a cancelled booking does not count');
   assert.deepEqual(await lookupBooking(fakeDb(RES), { guestTexts: ['booked just now, number 5888888888'], nowMs: NOW }), { status: 'not_found', via: 'confirmation number' });
   const byName = await lookupBooking(fakeDb(RES), { guestTexts: ['Hi, Anna Berg here'], nowMs: NOW });
