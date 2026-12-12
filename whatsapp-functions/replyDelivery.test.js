@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, findForbiddenCode, SAFE_CODE_REPLY, dropGreetingPrefix, WAITING_REPLIES } = require('./replyDelivery');
+const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, findForbiddenCode, SAFE_CODE_REPLY, dropGreetingPrefix } = require('./replyDelivery');
 
 const WHO = { name: 'Anna Petrova', room: '6-2', guestText: 'I am locked out, the code does not work', mode: 'available' };
 
@@ -30,7 +30,7 @@ function fakeDeps({ decision = 'send', sendText = { ok: true, id: 'wamid.T' }, s
 
 test('parseAiReply', async (t) => {
   await t.test('tag-only escalation leaves no text', () => {
-    assert.deepEqual(parseAiReply('[ESCALATE]'), { text: '', videoId: null, escalate: true, urgent: null, angry: false, silent: false });
+    assert.deepEqual(parseAiReply('[ESCALATE]'), { text: '', videoId: null, escalate: true, urgent: null, angry: false, silent: false, waitUpdate: null });
     assert.equal(parseAiReply('  [ESCALATE] [URGENT:LOCKOUT] ').text, '');
   });
   await t.test('video, text and urgent tags', () => {
@@ -47,18 +47,11 @@ test('parseAiReply', async (t) => {
   });
 });
 
-test('parseAiReply: the waiting reply is sent word for word, with nothing added before or after it', () => {
-  const EN = "Sorry for the wait, I've let the host know you're waiting. They'll message you shortly.";
-  const KA = 'ბოდიში ლოდინისთვის, მასპინძელს შევატყობინე, რომ ელოდებით. მალე მოგწერთ.';
-  assert.equal(WAITING_REPLIES.en, EN);
-  assert.equal(WAITING_REPLIES.ka, KA);
-  const p = parseAiReply(`The host is on their way and will message you shortly. ${EN} [ESCALATE] [URGENT:WAITING]`);
-  assert.equal(p.text, EN, 'an invented "on their way" before it is dropped');
-  assert.equal(p.urgent, 'WAITING');
-  assert.equal(parseAiReply(`The host mentioned 13:00 today.\n${EN}\nSee you soon! [ESCALATE]`).text, EN);
-  assert.equal(parseAiReply(`გასაგებია. ${KA} [ESCALATE] [URGENT:WAITING]`).text, KA);
-  assert.equal(parseAiReply('Of course, feel free to go. I\'ve passed that on to the host too. [ESCALATE]').text, "Of course, feel free to go. I've passed that on to the host too.", 'other replies untouched');
-  assert.equal(parseAiReply('Sorry for the wait. Let me check. [ESCALATE]').text, 'Sorry for the wait. Let me check.', 'only the exact sentence triggers it');
+test('parseAiReply: [WAIT_UPDATE] is read with its language and never sent', () => {
+  assert.equal(parseAiReply('[WAIT_UPDATE:KA]').waitUpdate, 'ka');
+  assert.equal(parseAiReply('[WAIT_UPDATE]').waitUpdate, 'en');
+  assert.equal(parseAiReply('[WAIT_UPDATE:EN]').text, '');
+  assert.equal(parseAiReply('Check-in starts at 3pm.').waitUpdate, null);
 });
 
 test('interpretMetaResponse', () => {

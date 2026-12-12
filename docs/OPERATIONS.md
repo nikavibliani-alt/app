@@ -50,6 +50,12 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 
 ---
 
+## Urgent WhatsApp alerts: the push repeats
+
+`[URGENT:...]` alerts (locked out, flooding, waiting for someone, angry) go out once on WhatsApp and as a push. The push alone is repeated every 5 minutes until the notification is tapped, the host writes in that chat, or one hour has passed; a newer urgent alert of the same guest starts a new hour. Repeats are Cloud Tasks of `whatsappBotWorker` (`{ urgentRepeat }`), no extra function. A tap makes `sw.js` call `whatsappWebhook/alert-seen?t=<random token>`. Opening the admin app from its icon does not stop them.
+
+iPhone web push cannot choose a sound, vibrate, stay on screen or break through Silent mode or a Focus; only the iPhone's own settings can (Settings, Notifications, Maxela; and Focus, Sleep, allowed apps).
+
 ## Health monitor — MiniHotel check caveat
 
 `scripts/health-monitor.js` samples `reservations.syncedAt`. A failure like "Last syncedAt ~298h ago" may be:

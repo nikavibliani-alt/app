@@ -8,6 +8,7 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const crypto = require('node:crypto');
 const {
   isShortAcknowledgement,
+  isWaitingNudge,
   isWaitingFollowUpAfterEscalation,
   shouldStaySilentFromHistory,
   findMostRecentOwnerMessage,
@@ -41,6 +42,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
+const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, waitContextLines, applyWait, nextWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
 if (!getApps().length) initializeApp();
@@ -222,7 +224,7 @@ async function notifyOwner(ownerPhone, { guest, issue }) {
  */
 const PUSH_TIMEOUT_MS = 10000;
 let vapidSet = false;
-async function pushToAdminDevices(payload) {
+async function pushToAdminDevices(payload, options = {}) {
   try {
     return await sendOwnerPush({
       payload,
@@ -235,7 +237,7 @@ async function pushToAdminDevices(payload) {
           webpush.setVapidDetails('mailto:nikavibliani@gmail.com', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
           vapidSet = true;
         }
-        return webpush.sendNotification(subscription, JSON.stringify(p), { timeout: PUSH_TIMEOUT_MS });
+        return webpush.sendNotification(subscription, JSON.stringify(p), { timeout: PUSH_TIMEOUT_MS, ...options });
       },
     });
   } catch (err) {
@@ -244,9 +246,65 @@ async function pushToAdminDevices(payload) {
   }
 }
 
+// Where sw.js reports that an urgent alert was opened (a path of whatsappWebhook, see below).
+const ALERT_SEEN_URL = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/whatsappWebhook/alert-seen';
+
+/**
+ * Urgent alerts ([URGENT:...]): the push goes out at once, and again every 5
+ * minutes until it is opened or the owner writes in the chat, for one hour at
+ * most (urgentWait.js). Push only, never another WhatsApp message. The series
+ * is kept in whatsapp_urgent_waits/{phone}.repeat; a newer alert replaces it.
+ */
+async function pushUrgentRepeating(fields) {
+  const db = getFirestore();
+  const id = crypto.randomUUID();
+  const ackToken = crypto.randomBytes(24).toString('hex');
+  const payload = urgentPushPayload({ ...fields, ack: `${ALERT_SEEN_URL}?t=${ackToken}` });
+  try {
+    await db.collection(WAITS_COLLECTION).doc(fields.phone).set({ repeat: newRepeat({ id, ackToken, payload, nowMs: Date.now() }) }, { mergeFields: ['repeat'] });
+    await enqueueWorkerTask({ urgentRepeat: { phone: fields.phone, id, n: 1 } }, REPEAT_EVERY_MS / 1000);
+  } catch (err) {
+    console.error('urgent push: could not start the repeats, sending it once:', err.message || err);
+  }
+  return pushToAdminDevices(payload, { urgency: 'high' });
+}
+
+/** One repeat of an urgent push (a Cloud Task of the worker): send it, then plan the next one. */
+async function runUrgentRepeat({ phone, id, n }) {
+  const db = getFirestore();
+  const ref = db.collection(WAITS_COLLECTION).doc(String(phone));
+  const repeat = (await ref.get()).data()?.repeat;
+  let latestOwnerMs = NaN;
+  if (repeat) {
+    const snap = await db.collection('whatsapp_conversations').doc(String(phone)).collection('messages')
+      .where('role', '==', 'owner').where('timestamp', '>=', new Date(repeat.startedAtMs)).get();
+    latestOwnerMs = Math.max(...snap.docs.map((d) => toJsDate(d.data().timestamp)?.getTime()).filter(Number.isFinite), -Infinity);
+  }
+  const d = repeatDecision({ repeat, id, n, latestOwnerMs, nowMs: Date.now() });
+  if (!d.push) {
+    console.log(`urgent push repeat ${n}: stopped, ${d.reason}, for`, phone);
+    return;
+  }
+  await ref.update({ 'repeat.count': n });
+  if (!d.last) await enqueueWorkerTask({ urgentRepeat: { phone, id, n: n + 1 } }, REPEAT_EVERY_MS / 1000);
+  // A phone that is off gets one reminder when it is back, not all of them.
+  await pushToAdminDevices(repeatPayload(repeat, n), { urgency: 'high', TTL: REPEAT_EVERY_MS / 1000 });
+  console.log(`urgent push repeat ${n} sent${d.last ? ' (the last one, one hour is over)' : ''}, for`, phone);
+}
+
+/** An urgent alert was opened on a phone (sw.js): its repeats stop. */
+async function markAlertSeen(ackToken) {
+  if (!/^[0-9a-f]{48}$/.test(String(ackToken || ''))) return false;
+  const snap = await getFirestore().collection(WAITS_COLLECTION).where('repeat.ackToken', '==', ackToken).limit(1).get();
+  if (snap.empty) return false;
+  if (!snap.docs[0].data().repeat.seenAtMs) await snap.docs[0].ref.update({ 'repeat.seenAtMs': Date.now() });
+  return true;
+}
+
 /** Builds and sends one alert's push. Never throws, so it cannot stop the bot or the WhatsApp alert. */
 async function pushOwnerAlert(fields) {
   try {
+    if (REPEAT_KINDS.includes(fields.kind) && fields.phone) return await pushUrgentRepeating(fields);
     return await pushToAdminDevices(urgentPushPayload(fields));
   } catch (err) {
     console.error('owner push FAILED:', err.message || err);
@@ -393,10 +451,14 @@ async function deletePendingIfTokenMatches(db, phone, batchToken) {
   });
 }
 
-/** Enqueues a Cloud Task that calls whatsappBotWorker after `delaySeconds`. Logs and no-ops on failure. */
+/** Enqueues the run that answers a guest's batch after `delaySeconds`. */
 async function enqueueBotWorker({ phone, batchToken, delaySeconds }) {
   console.log(`enqueueBotWorker called for phone: ${phone}`);
+  await enqueueWorkerTask({ phone, batchToken }, delaySeconds);
+}
 
+/** Enqueues a Cloud Task that calls whatsappBotWorker with `body` after `delaySeconds`. Logs and no-ops on failure. */
+async function enqueueWorkerTask(body, delaySeconds) {
   const workerUrl = WHATSAPP_BOT_WORKER_URL.value();
   if (!workerUrl) {
     console.error('enqueueBotWorker: WHATSAPP_BOT_WORKER_URL is not configured — see README "Cloud Tasks setup"');
@@ -414,7 +476,7 @@ async function enqueueBotWorker({ phone, batchToken, delaySeconds }) {
         httpMethod: 'POST',
         url: workerUrl,
         headers: { 'Content-Type': 'application/json' },
-        body: Buffer.from(JSON.stringify({ phone, batchToken })).toString('base64'),
+        body: Buffer.from(JSON.stringify(body)).toString('base64'),
         ...(invokerSa ? { oidcToken: { serviceAccountEmail: invokerSa } } : {}),
       },
       scheduleTime: { seconds: Math.floor(Date.now() / 1000) + Math.max(0, Math.round(delaySeconds)) },
@@ -443,6 +505,17 @@ exports.whatsappWebhook = onRequest(
         load: () => loadAvailabilityData(getFirestore()),
       });
       return res.status(status).json(body);
+    }
+    // /alert-seen — sw.js on the owner's phone: an urgent alert was opened, stop
+    // repeating it. The random token in the alert is the only key; nothing is returned.
+    if (/\/alert-seen\/?$/.test(req.path || '')) {
+      try {
+        const seen = await markAlertSeen(req.query?.t);
+        console.log(`whatsappWebhook: urgent alert ${seen ? 'opened, repeats stopped' : 'opened, but its token is unknown or replaced'}`);
+      } catch (err) {
+        console.error('whatsappWebhook: alert-seen failed:', err.message || err);
+      }
+      return res.sendStatus(204);
     }
     // GET — Meta webhook verification
     if (req.method === 'GET') {
@@ -669,6 +742,11 @@ exports.whatsappBotWorker = onRequest(
     try {
       console.log('whatsappBotWorker: request received', JSON.stringify(req.body).substring(0, 200));
 
+      if (req.body?.urgentRepeat) {
+        await runUrgentRepeat(req.body.urgentRepeat);
+        return res.sendStatus(200);
+      }
+
       const { phone, batchToken } = req.body || {};
       if (!phone || !batchToken) {
         console.error('whatsappBotWorker: STOPPED — missing phone or batchToken in payload');
@@ -781,13 +859,19 @@ exports.whatsappBotWorker = onRequest(
       // ownerSilenceWindowMinutes) and the guest's follow-up isn't a clear new
       // topic (approximated here the same way CHANGE 6 does: a short ack).
       const lastOwnerMsg = findMostRecentOwnerMessage(recentNewestFirst);
+      // Open urgent wait (urgentWait.js): an urgent alert the host has not
+      // answered. A nudge is then not silenced below (it gets an update, at most
+      // one every 20 minutes), and neither is a photo sent meanwhile.
+      const waitRef = db.collection(WAITS_COLLECTION).doc(phone);
+      const wait = openWait((await waitRef.get()).data(), toJsDate(lastOwnerMsg?.timestamp)?.getTime(), Date.now());
+      const nudgeInWait = !!wait && isWaitingNudge(combinedGuestText);
       if (lastOwnerMsg) {
         const ownerAt = toJsDate(lastOwnerMsg.timestamp);
         const withinWindow = ownerAt && (Date.now() - ownerAt.getTime()) < ownerSilenceWindowMinutes * 60 * 1000;
         if (withinWindow && (
           isShortAcknowledgement(combinedGuestText)
-          || isWaitingFollowUpAfterEscalation(combinedGuestText, lastOwnerMsg.content)
-          || isNonTextPlaceholderOnly(combinedGuestText)
+          || (!wait && isWaitingFollowUpAfterEscalation(combinedGuestText, lastOwnerMsg.content))
+          || (!wait && isNonTextPlaceholderOnly(combinedGuestText))
         )) {
           console.log('whatsappBotWorker: STOPPED — owner continuation silence (within window + short ack/waiting nudge/non-text) for', phone);
           await deletePendingIfTokenMatches(db, phone, batchToken);
@@ -798,7 +882,7 @@ exports.whatsappBotWorker = onRequest(
 
       // CHANGE 6 — guest only said "okay"/"thanks" after the host (or the bot)
       // already closed the topic in the immediately preceding turn.
-      if (shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
+      if (!nudgeInWait && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
         console.log('whatsappBotWorker: STOPPED — short-ack-after-owner/assistant silence for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('closed_topic');
@@ -980,6 +1064,7 @@ exports.whatsappBotWorker = onRequest(
         ...(idSent ? [ID_CONTEXT_LINE] : []),
         ...bookingLookupLines(lookup, kb.properties?.[propertyIdForRoom(kb, lookup?.roomCode)]?.name),
         ...liveContextLines(live),
+        ...waitContextLines(wait, Date.now()),
       ].join('\n') + memoryContext;
 
       const modeContext = buildModeContext(effectiveMode, config.ownerPhone);
@@ -1047,8 +1132,15 @@ exports.whatsappBotWorker = onRequest(
         return r;
       };
 
-      console.log('whatsappBotWorker: calling Claude for phone:', phone);
-      const claude = await askClaude(system);
+      // In an open urgent wait, a plain nudge ("hello?") and a batch that an
+      // earlier run already kept for the next update need no model call.
+      const heldUpdate = wait && pending.waitUpdate?.batchToken === batchToken ? pending.waitUpdate.lang : null;
+      const guestWords = recentNewestFirst.filter((m) => m.role === 'user' && /\p{L}/u.test(String(m.content || '').replace(/\[[^\]]*\]/g, ''))).map((m) => m.content);
+      const presetLang = heldUpdate || (nudgeInWait ? (/[Ⴀ-ჿ]/.test(guestWords[0] || '') ? 'ka' : 'en') : null);
+      if (!presetLang) console.log('whatsappBotWorker: calling Claude for phone:', phone);
+      const claude = presetLang
+        ? { ok: true, text: `[WAIT_UPDATE:${presetLang.toUpperCase()}]`, model: null, calls: 0, attempts: 0, usages: [] }
+        : await askClaude(system);
       console.log(`whatsappBotWorker: Claude usage (${claude.model}, ${claude.calls} call(s), ${claude.attempts} attempt(s) on the last): ${claude.usages.map(formatUsage).join(' | ')}`);
       rec.set({ model: claude.model || null });
 
@@ -1109,7 +1201,36 @@ exports.whatsappBotWorker = onRequest(
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
       });
-      const plan = idSent ? askForUpload(planned, combinedGuestText) : planned;
+      // Urgent replies and everything sent while the host has not answered an
+      // urgent alert: fixed wording, no repeats, one update per 20 minutes.
+      const waited = applyWait(planned, {
+        wait,
+        nowMs: Date.now(),
+        guestText: combinedGuestText,
+        assistantTexts: recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content),
+        ctx: {
+          property: propertyForRoom(bookingRoom),
+          arrivalDay: timing.arrivalDay,
+          guestTexts: recentNewestFirst.filter((m) => m.role === 'user').map((m) => m.content),
+        },
+      });
+      if (waited.action === 'defer' && !idSent) {
+        // Too early for the next update: the batch is kept and answered when the
+        // 20 minutes are over, unless the host replies first (that clears it).
+        const current = await db.runTransaction(async (tx) => {
+          const now = await tx.get(pendingRef);
+          if (!now.exists || now.data().batchToken !== batchToken) return false;
+          tx.update(pendingRef, { waitUpdate: { batchToken, lang: waited.lang } });
+          return true;
+        });
+        if (current) {
+          const inSeconds = Math.ceil((waited.dueMs - Date.now()) / 1000) + 2;
+          console.log('whatsappBotWorker: DEFERRED — open urgent wait, next update to the guest in', inSeconds, 's for', phone);
+          await enqueueBotWorker({ phone, batchToken, delaySeconds: inSeconds });
+        }
+        return res.sendStatus(200);
+      }
+      const plan = idSent ? askForUpload(waited.plan, combinedGuestText) : waited.plan;
       if (retried) console.error(`whatsappBotWorker: reply leaked reasoning (${firstLeak}), called Claude again: ${plan.leak ? `still leaked (${plan.leak}), nothing will be sent` : 'clean reply'}, for`, phone);
       if (plan.videoCapped) console.log('whatsappBotWorker: video/photos already sent twice in this conversation, not sending them again; escalating, for', phone);
       rec.set({
@@ -1211,6 +1332,15 @@ exports.whatsappBotWorker = onRequest(
         notifyOwnerThrottled: (key, issue, opts) => notifyOwnerThrottled(db, config.ownerPhone, key, { guest: label, issue }, opts?.push ? () => pushUrgent(opts) : null),
         finishPending: () => deletePendingIfTokenMatches(db, phone, batchToken),
       });
+
+      // The urgent wait, for the next message: opened by a new problem, or its last update.
+      if (plan.urgent && ['sent', 'escalated_only'].includes(outcome)) {
+        try {
+          await waitRef.set({ wait: nextWait(wait, plan.urgent, { nowMs: Date.now(), textSent: waited.waitText && !!sent.text }) }, { mergeFields: ['wait'] });
+        } catch (err) {
+          console.error('whatsappBotWorker: could not save the urgent wait:', err.message || err);
+        }
+      }
 
       const OUTCOME_LOG = {
         stopped_newer: 'STOPPED — newer guest message arrived while the reply was being generated; not sending, no alerts, the newer run will answer everything',

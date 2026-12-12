@@ -12,23 +12,11 @@ const { SEED: KB } = require('./knowledge/knowledgeBase');
 
 const CHECKIN_PAGE_URL = KB.properties.shartava.checkinPageUrl;
 
-// The reply to a guest waiting for someone who has not come (prompt scenario
-// "Guest is waiting for a person"). It is sent word for word: the model tends
-// to add a sentence before it about the agreed time or where the host is
-// ("The host is on their way"), which it cannot know.
-const WAITING_REPLIES = {
-  en: "Sorry for the wait, I've let the host know you're waiting. They'll message you shortly.",
-  ka: 'ბოდიში ლოდინისთვის, მასპინძელს შევატყობინე, რომ ელოდებით. მალე მოგწერთ.',
-};
-
-/** A reply that contains the waiting reply becomes exactly that reply; any other text is unchanged. */
-function exactWaitingReply(text) {
-  return Object.values(WAITING_REPLIES).find((r) => text.includes(r)) || text;
-}
-
 /**
  * Parses Claude's raw reply (time labels already stripped) into a plan:
- * { text, videoId, escalate, urgent ('LOCKOUT'|'ISSUE'|'WAITING'|null), angry, silent }.
+ * { text, videoId, escalate, urgent ('LOCKOUT'|'ISSUE'|'WAITING'|null), angry, silent,
+ *   waitUpdate ('en'|'ka'|null) }.
+ * The guest text of an urgent reply and of [WAIT_UPDATE] is set later (urgentWait.js).
  * `text` is the exact guest-facing text: tags removed, tone guard applied.
  */
 function parseAiReply(raw) {
@@ -46,19 +34,22 @@ function parseAiReply(raw) {
   const silent = /\[SILENT\]/i.test(text);
   const urgentMatch = text.match(/\[URGENT:(LOCKOUT|ISSUE|WAITING)\]/i);
   const escalate = /\[ESCALATE\]/i.test(text) || !!urgentMatch;
+  const waitMatch = text.match(/\[WAIT_UPDATE(?::(EN|KA))?\]/i);
   text = text
     .replace(/\s*\[ESCALATE\]\s*/gi, ' ')
     .replace(/\s*\[URGENT:(?:LOCKOUT|ISSUE|WAITING|ANGRY)\]\s*/gi, ' ')
     .replace(/\s*\[VIDEO_SENT:\d+\]\s*/gi, ' ')
     .replace(/\s*\[SILENT\]\s*/gi, ' ')
+    .replace(/\s*\[WAIT_UPDATE(?::[A-Z]*)?\]\s*/gi, ' ')
     .trim();
   return {
-    text: exactWaitingReply(applyToneGuard(text)),
+    text: applyToneGuard(text),
     videoId,
     escalate,
     urgent: urgentMatch ? urgentMatch[1].toUpperCase() : null,
     angry,
     silent,
+    waitUpdate: waitMatch ? (waitMatch[1] || 'en').toLowerCase() : null,
   };
 }
 
@@ -100,7 +91,7 @@ const REASONING_RE = /\b(?:the guest(?:'s)? (?:newest|latest) message|guest(?:'s
 const SELF_CORRECTION_RE = /(?:^|[.!?:]\s+|\n)\s*(?:(?:wait|hold on|oops|scratch that|on second thought)\s*[,.!:;—–-]|hmm+\b)/i;
 const ACTUALLY_RE = /(?:[.!?:]\s+|\n)\s*actually,?\s|^\s*actually,?\s+(?:let me|I (?:should|need|will|'ll|must)|the guest|wait|no\b|scratch)/i;
 const THIRD_PERSON_RE = /\b(?:the|this) guest(?:'s)? (?:is|was|has|had|wants?|wanted|asks?|asked|asking|says?|said|writes?|wrote|mentions?|mentioned|seems?|needs?|just|now|probably|already|message|question|request(?:s|ed)?|newest|latest|first|did|does|didn't|doesn't)\b|\bthis guest\b/i;
-const META_RE = /\blet me (?:address|respond to|reply to|focus on|re-?read|reconsider|rethink|correct (?:that|this|myself))\b|\bI (?:should|need to|will now|must) (?:reply|respond|answer|address|use|apply|follow)\b|\b(?:address|answer)(?:ing)? (?:that|this|it) directly\b|\bmy (?:previous|first|earlier) (?:reply|answer|draft|response)\b/i;
+const META_RE = /\bthis is a (?:new|different|genuine) (?:question|request)\b|\bso I(?:'ll| will)? answer\b|\b(?:the prompt|my instructions)\b|\blet me (?:address|respond to|reply to|focus on|re-?read|reconsider|rethink|correct (?:that|this|myself))\b|\bI (?:should|need to|will now|must) (?:reply|respond|answer|address|use|apply|follow)\b|\b(?:address|answer)(?:ing)? (?:that|this|it) directly\b|\bmy (?:previous|first|earlier) (?:reply|answer|draft|response)\b/i;
 // Two answers in one message: a greeting question, then more text after it.
 const HOW_CAN_I_HELP_RE = /how can i help(?: you)?(?: today)?\?|რით შემიძლია დაგეხმაროთ\?/i;
 const OPENING_RE = /^(?:hi|hello|hey|good (?:morning|afternoon|evening)|good to hear from you|გამარჯობა|დილა მშვიდობისა)\b/i;
@@ -352,7 +343,6 @@ module.exports = {
   findForbiddenCode,
   SAFE_CODE_REPLY,
   parseAiReply,
-  WAITING_REPLIES,
   interpretMetaResponse,
   shouldNotifyNow,
   deliverReply,

@@ -19,6 +19,7 @@ function fixProse(text) {
     .replace(/!+\?+|\?+!+[!?]*/g, '?') // "!?", "?!", "?!!" -> "?"
     .replace(/!+/g, '.') // "!", "!!" -> "."
     .replace(/\.{2,}/g, (dots) => (dots.length === 3 ? dots : '.')) // "!." -> ".", keep a real "..."
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1') // **bold**: WhatsApp shows the stars
     .replace(/[ \t]*—[ \t]*/g, ', ') // em dash -> ", "
     .replace(/,[ \t]*([,.?:;])/g, '$1') // ", ." / ", ," left behind by a dash
     .replace(/, \n/g, ',\n'); // no trailing space before a line break

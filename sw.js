@@ -25,16 +25,28 @@ self.addEventListener('push', event => {
     badge: '/assets/icons/icon-192.png',
     tag: data.tag || 'maxela-notification',
     renotify: true,
-    data: { url: data.url || '/checkin-admin' }
+    data: { url: data.url || '/checkin-admin', ack: data.ack || '' }
   };
-  event.waitUntil(
-    self.registration.showNotification(title, options)
-  );
+  event.waitUntil((async () => {
+    // An urgent WhatsApp alert is repeated every 5 minutes (it has an ack address). iPhone does not replace a
+    // notification with the same tag, so the earlier ones are closed here: one alert on the screen, not twelve.
+    const earlier = data.ack && data.tag ? await self.registration.getNotifications({ tag: data.tag }).catch(() => []) : [];
+    await self.registration.showNotification(title, options);
+    earlier.forEach(n => n.close());
+  })());
 });
+
+// Tells the bot that an urgent alert was opened, so it stops repeating it. Only ever our own function's address.
+const ALERT_SEEN = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/whatsappWebhook/alert-seen?';
+function reportSeen(ack) {
+  if (!ack || !String(ack).startsWith(ALERT_SEEN)) return Promise.resolve();
+  return fetch(ack, { method: 'POST', mode: 'no-cors', keepalive: true }).catch(() => {});
+}
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const url = event.notification.data?.url || '/checkin-admin';
+  event.waitUntil(reportSeen(event.notification.data?.ack));
   event.waitUntil(
     clients.matchAll({type:'window'}).then(clientList => {
       // A full web address (the Booking.com Extranet answer for a check-in time request): open it as it is.

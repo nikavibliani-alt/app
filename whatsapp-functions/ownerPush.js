@@ -27,7 +27,7 @@ const ADMIN_URL = '/checkin-admin';
  * 'escalation' has the WhatsApp alert's label as its title:
  * title "Anna Petrova / Shartava 6-2", body "Guest needs help: Can we check out at 3pm?".
  */
-function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone }) {
+function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone, ack }) {
   const place = placeLabel(roomCode);
   const name = cleanParam(guestName, 40, 'Guest');
   const said = cleanParam(guestText, MAX_SNIPPET, '');
@@ -49,6 +49,8 @@ function urgentPushPayload({ kind, guestName, roomCode, guestText, reason, phone
     body,
     url: ADMIN_URL,
     tag: `wa-${kind}-${String(phone || '').replace(/\D/g, '').slice(-6) || 'guest'}`,
+    // Urgent alerts: the address sw.js calls when the alert is opened, so the repeats stop.
+    ...(ack ? { ack } : {}),
   };
 }
 

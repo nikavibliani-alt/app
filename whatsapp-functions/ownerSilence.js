@@ -141,6 +141,12 @@ function isEscalationMessage(text) {
   return ESCALATION_PHRASE_RE.test(String(text || ''));
 }
 
+/** True if every line of the guest's text is only a nudge ("hello?", "any update", "???"). */
+function isWaitingNudge(guestText) {
+  const lines = String(guestText || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length > 0 && lines.every((l) => l.length <= 60 && WAITING_FOLLOWUP_PATTERNS.some((re) => re.test(l)));
+}
+
 /**
  * CATEGORY 4 — should a guest's "waiting for an update" nudge stay silent?
  * Only when the specific previous message being checked against actually
@@ -259,6 +265,7 @@ module.exports = {
   isShortAcknowledgement,
   isSilentAiReply,
   isEscalationMessage,
+  isWaitingNudge,
   isWaitingFollowUpAfterEscalation,
   shouldStaySilentFromHistory,
   findMostRecentOwnerMessage,
