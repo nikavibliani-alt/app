@@ -9,7 +9,7 @@ const { decide, alertTexts, tbilisiTime } = require('./elevator-monitor-logic');
 const FIREBASE_BASE = 'https://sleepy-5c962-default-rtdb.europe-west1.firebasedatabase.app';
 const ELEVATOR_URL = `${FIREBASE_BASE}/elevator_code.json`;
 const MONITOR_URL = `${FIREBASE_BASE}/elevator_monitor.json`;
-// The WhatsApp bot's own check: more than 24 h 15 min without a new code is an urgent alert on the owner's phone
+// The WhatsApp bot's own check: more than 24 h 31 min without a new code is an urgent alert on the owner's phone
 // (whatsapp-functions/qrWatch.js). It only asks for the check, nothing is sent with it.
 const QR_CHECK_URL = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/whatsappWebhook/qr-check';
 

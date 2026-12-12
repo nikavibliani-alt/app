@@ -58,7 +58,7 @@ Urgent pushes go only to the owner's phone: `globals/config` `urgentPushDevice` 
 
 ## QR code watch
 
-`scripts/elevator-monitor.js` (every 15 minutes) calls `whatsappWebhook/qr-check`. The bot reads only the time of the last update (`globals/elevator_code` and RTDB `/elevator_code/updatedAt`, the newer one counts, like on the check-in page). After 24 hours 15 minutes (`qrWatch.js` `QR_STALE_MS`) the owner gets one urgent alert per stale period (`whatsapp_alert_throttle/qr_stale_<time>`), repeated like the others until it is tapped or a new code comes. The monitor's own email and push (30 minutes after `expires_at`) stay as they were.
+`scripts/elevator-monitor.js` (every 15 minutes) calls `whatsappWebhook/qr-check`. The bot reads only the time of the last update (`globals/elevator_code` and RTDB `/elevator_code/updatedAt`, the newer one counts, like on the check-in page). After 24 hours 31 minutes (`qrWatch.js` `QR_STALE_MS`) the owner gets one urgent alert per stale period (`whatsapp_alert_throttle/qr_stale_<time>`), repeated like the others until it is tapped or a new code comes. The monitor's own email and push (30 minutes after `expires_at`) stay as they were.
 
 iPhone web push cannot choose a sound, vibrate, stay on screen or break through Silent mode or a Focus; only the iPhone's own settings can (Settings, Notifications, Maxela; and Focus, Sleep, allowed apps).
 

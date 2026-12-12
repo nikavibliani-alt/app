@@ -294,7 +294,7 @@ const readQr = () => readQrState({
   },
 });
 
-/** The QR code is more than 24 h 15 min old: one urgent alert per stale period (WhatsApp and repeated push). */
+/** The QR code is more than 24 h 31 min old: one urgent alert per stale period (WhatsApp and repeated push). */
 async function alertStaleQr() {
   const db = getFirestore();
   const qr = await readQr();
