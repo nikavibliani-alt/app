@@ -179,6 +179,19 @@ def _date_rule(rt: str, ds: str, rules: list):
     return found
 
 
+def _room_dead_zone(info: dict, cur: str, hol_kind) -> float | None:
+    """A room's own dead zone in this currency (room setting "dead_zone_abs", for example {"GEL": 5, "USD": 1}), or None to use the global one.
+    Only for ordinary nights: holiday and hold nights keep the global dead zone. A value that is not a positive number is ignored; never wider than 50."""
+    dz = info.get("dead_zone_abs") if isinstance(info, dict) else None
+    if hol_kind is not None or not isinstance(dz, dict):
+        return None
+    try:
+        v = float(dz.get(cur))
+    except (TypeError, ValueError):
+        return None
+    return min(v, 50.0) if v > 0 else None
+
+
 def _aim_min_rule(rt: str, ds: str, rules: list):
     """The last matching "New listing: aim for minimum" rule for this room type and date, or None. A rule ends by itself after its To date."""
     found = None
@@ -838,7 +851,8 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                         dec["why"].append(f"{days_out} days or fewer before arrival: the normal rules apply again.")
 
                 # ---- 4. direction and speed ----
-                dz = max(calm["dead_zone_pct"] * current, calm["dead_zone_abs"].get(cur, 0))
+                own_dz = _room_dead_zone(info, cur, hol_kind)             # a room's own, smaller dead zone (never on holiday or hold nights)
+                dz = max(calm["dead_zone_pct"] * current, own_dz if own_dz is not None else calm["dead_zone_abs"].get(cur, 0))
                 if small_last:
                     dz = 1e-6                    # last 3 days of a small room: no dead zone, only an exact match is "no change"
                 if abs(target - current) < dz:

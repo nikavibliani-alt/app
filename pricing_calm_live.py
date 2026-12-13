@@ -173,7 +173,7 @@ def live_room_types(rules: dict, settings: dict) -> dict:
             print(f"  {rt} is set to live but has no minimum/start/maximum: skipped.")
             continue
         out[rt] = {**ps.ROOM_TYPES[rt], "fill_missing": True,
-                   **{k: v for k, v in over.items() if k in ("style", "portals", "window_days", "fill_missing")},
+                   **{k: v for k, v in over.items() if k in ("style", "portals", "window_days", "fill_missing", "dead_zone_abs")},
                    "status": "live"}
         out[rt]["fill_missing"] = out[rt]["fill_missing"] is True
         if "window_days" in out[rt]:

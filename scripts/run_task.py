@@ -98,6 +98,12 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "xcv_speed_change":
+        import xcv_speed_change as m
+        return m.main(flag)
+    if task == "xcv_speed_undo":
+        import xcv_speed_change as m
+        return m.main(flag + ["--undo"])
     if task == "jan_feb_compare_probe":
         import jan_feb_compare_probe as m
         return m.main()
