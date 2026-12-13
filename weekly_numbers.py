@@ -181,13 +181,27 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
 
     fx = data.get("fx") or FX_DEFAULT
     deals = data.get("deals") or {}
-    off = 1.0                                              # the biggest discount that could stack on one stay (Genius, mobile, last-minute, listing deal)
-    for k in ("genius_pct", "mobile_pct", "last_minute_pct", "listing_pct"):
+
+    def pct(k):
         try:
-            off *= 1 - max(0.0, min(float(deals.get(k) or 0), 50.0)) / 100
+            return max(0.0, min(float(deals.get(k) or 0), 50.0)) / 100
         except (TypeError, ValueError):
-            pass
-    deal_factor = off                                      # 1.0 = no discounts known: the floor is the list minimum
+            return 0.0
+
+    def deal_factor(stay):
+        """The biggest discount that could apply to this stay: Genius and mobile on Booking.com / Expedia stays (or a stay of unknown channel),
+        last-minute only when it was booked within the last-minute window of its check-in. Airbnb and direct stays: no discount (the factor is 1)."""
+        src = str(stay.get("source") or "")
+        if src and not any(x in src for x in ("booking", "expedia")):
+            return 1.0
+        f = (1 - pct("genius_pct")) * (1 - pct("mobile_pct"))
+        try:
+            ahead = (date.fromisoformat(stay["checkin"]) - date.fromisoformat(stay["created"])).days
+        except (KeyError, TypeError, ValueError):
+            ahead = 99
+        if ahead <= int(deals.get("last_minute_days") or 1):
+            f *= 1 - pct("last_minute_pct")
+        return f
     all_prices = []
     for rt in rooms:
         r = rooms[rt]
@@ -216,8 +230,9 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
                     at_min += p <= mn * (1 + DEEP)
                     at_max += p >= mx * (1 - DEEP)
                     below_min += p < mn * (1 - DEEP)
-                    floors.append(mn * deal_factor)
-                    below_floor += p < mn * deal_factor * (1 - DEEP)
+                    fl = mn * deal_factor(s)
+                    floors.append(fl)
+                    below_floor += p < fl * (1 - DEEP)
         r.update({"bookings_made": len(new_stays), "nights_sold": n_nights, "avg_sold_price_gel": _avg(sold_prices),
                   "avg_start_gel": _avg(starts), "avg_min_gel": _avg(mins), "avg_max_gel": _avg(maxs),
                   "sold_at_or_near_min": at_min, "sold_at_or_near_max": at_max, "sold_below_list_min": below_min,
@@ -487,9 +502,10 @@ def load(db, now: datetime) -> dict:
     try:
         bd = db.collection("settings").document("booking_deals").get()
         b = (bd.to_dict() or {}) if bd.exists else {}
-        deals = {"genius_pct": b.get("genius_pct"), "mobile_pct": b.get("mobile_pct"), "last_minute_pct": (b.get("last_minute") or {}).get("pct")}
-    except Exception:
-        pass
+        lm = b.get("last_minute") if isinstance(b.get("last_minute"), dict) else {}
+        deals = {"genius_pct": b.get("genius_pct"), "mobile_pct": b.get("mobile_pct"), "last_minute_pct": lm.get("pct"), "last_minute_days": lm.get("max_days_before")}
+    except Exception as e:  # noqa: BLE001
+        print(f"  Booking deals could not be read ({type(e).__name__}): sold prices are judged against the list minimum.")
     ssum = db.collection("pricing_scorecard").document("_summary").get()
     cancel_class = changed_cancellations(db, by_day("pmslog_booking_events"))
     return {"price_events": by_day("pmslog_price_events"), "booking_events": by_day("pmslog_booking_events"),

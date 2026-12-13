@@ -81,7 +81,7 @@ def priced_stays(db, today: str, back_days: int = 460) -> list:
         debit = r.get("debit")
         per = round(float(debit) / n, 2) if n > 0 and isinstance(debit, (int, float)) and debit else None
         out.append({"rt": rt, "checkin": ci, "checkout": co, "created": ps._iso_day(r.get("creationDate")),
-                    "per_night": per, "currency": r.get("currency")})
+                    "per_night": per, "currency": r.get("currency"), "source": str(r.get("source") or "").lower()})
     return out
 
 

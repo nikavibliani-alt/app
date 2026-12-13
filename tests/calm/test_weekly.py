@@ -395,7 +395,7 @@ def test_a_structured_reply_is_used_even_when_the_text_would_not_be_valid_json()
 
 def test_a_sold_price_below_the_list_minimum_is_normal_it_is_judged_after_the_discounts():
     d = sample()
-    d["deals"] = {"genius_pct": 10, "mobile_pct": 10, "last_minute_pct": 16, "listing_pct": 0}            # stacked: 1 - 0.9 * 0.9 * 0.84 = 32% off at most
+    d["deals"] = {"genius_pct": 10, "mobile_pct": 10, "last_minute_pct": 16, "last_minute_days": 1}            # stacked: 1 - 0.9 * 0.9 * 0.84 = 32% off at most
     d["stays"] = [{"rt": "M", "checkin": "2026-10-12", "checkout": "2026-10-13", "created": "2026-10-12", "per_night": 80.0, "currency": "GEL"},        # 20% under the list minimum 100: discounts explain it
                   {"rt": "M", "checkin": "2026-10-13", "checkout": "2026-10-14", "created": "2026-10-12", "per_night": 50.0, "currency": "GEL"}]        # 50% under: not explained
     m = wn.build(d, FROM, TO)["rooms"]["M"]
@@ -407,3 +407,34 @@ def test_a_sold_price_below_the_list_minimum_is_normal_it_is_judged_after_the_di
 def test_without_the_deals_the_floor_is_the_list_minimum():
     m = wn.build(sample(), FROM, TO)["rooms"]["M"]
     assert m["sold_below_floor_after_deals"] == m["sold_below_list_min"]
+
+
+def test_the_discount_floor_is_for_booking_stays_and_last_minute_only_when_booked_late():
+    d = sample()
+    d["deals"] = {"genius_pct": 10, "mobile_pct": 10, "last_minute_pct": 16, "last_minute_days": 1}
+    st = lambda created, src, price, ci="2026-10-13", co="2026-10-14": {"rt": "M", "checkin": ci, "checkout": co, "created": created, "per_night": price, "currency": "GEL", "source": src}   # noqa: E731
+    d["stays"] = [st("2026-10-12", "booking", 70.0),      # booked a day ahead on Booking: floor 68, 70 is fine
+                  st("2026-10-07", "booking", 70.0, "2026-10-20", "2026-10-21"),      # booked 13 days ahead: no last-minute discount, floor 81: below
+                  st("2026-10-12", "", 70.0),             # unknown channel: treated like Booking (floor 68): fine
+                  st("2026-10-12", "direct", 70.0)]       # direct: no discounts, floor 100: below
+    m = wn.build(d, FROM, TO)["rooms"]["M"]
+    assert m["sold_below_floor_after_deals"] == 2
+
+
+def test_a_structured_reply_cut_off_at_the_limit_is_tried_again_longer():
+    n = wn.build(sample(), FROM, TO)
+    full = {"headline": {"verdict": "yes", "fixed_text": ""}, "items": []}
+
+    class Cut:
+        def __init__(self):
+            self.messages, self.calls = self, 0
+
+        def create(self, **kw):
+            self.calls += 1
+
+            class B:
+                type = "tool_use"
+                input = {"headline": {"verdict": "yes", "fixed_text": ""}} if self.calls == 1 else full
+            return type("M", (), {"content": [B()], "stop_reason": "max_tokens" if self.calls == 1 else "tool_use"})()
+    c = Cut()
+    assert ai.checker(n, {"headline": "x"}, "k", c) == full and c.calls == 2

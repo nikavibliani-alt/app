@@ -80,9 +80,13 @@ def _call(client, system: str, payload: str, schema: dict | None = None) -> dict
             kw["tools"] = [{"name": "submit", "description": "Submit the answer.", "input_schema": schema}]
             kw["tool_choice"] = {"type": "tool", "name": "submit"}
         msg = client.messages.create(**kw)
+        cut = getattr(msg, "stop_reason", "") == "max_tokens"                      # a structured reply cut off at the limit is not complete: the longer try follows
         for b in msg.content:
             if getattr(b, "type", "") == "tool_use" and isinstance(getattr(b, "input", None), dict):
-                return b.input
+                if schema and not all(k in b.input for k in schema.get("required", [])):
+                    cut = True
+                if not cut or tokens == 12000:
+                    return b.input
         try:
             return claude_pricing.parse_analyst_reply("".join(getattr(b, "text", "") for b in msg.content))
         except Exception as e:  # noqa: BLE001
