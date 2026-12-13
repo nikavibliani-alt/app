@@ -142,23 +142,26 @@ def main(argv=None, db=None, post=requests.post, now=None, env=os.environ):
     # The channel push and the safety stops are judged on the LAST run: a clean run after a failed one clears them.
     run_view = None
     if last:
+        real = [r for r in runs if not r.get("failed")]            # a run that crashed carries no push or safety result: those come from the last run that finished
+        base = real[-1] if real else {}
         run_view = {"ok": last.get("ok") is not False,
-                    "failed_portals": sorted(last.get("failed_portals") or []),
-                    "stopped_room_types": sorted(last.get("stopped_room_types") or [])}
-    late = missing_morning_issue(runs, now)       # noon or later and no successful morning run: a problem, also when nothing ran at all
+                    "failed_portals": sorted(base.get("failed_portals") or []),
+                    "stopped_room_types": sorted(base.get("stopped_room_types") or [])}
+    late = missing_morning_issue(runs, now, by_hour=int((cfg.get("calm") or {}).get("main_run_latest_hour", 12)))       # noon or later and no successful morning run: a problem, also when nothing ran at all
     if not runs and not late:                     # nothing has run yet today (for example just after midnight): nothing to judge
         doc = {"ts": now.isoformat(), "day": today, "status": "waiting", "counts": {}, "checked": 0, "issues": [], "total_issues": 0,
                "main_run_done": False, "rooms": sorted(live_rts), "paused": False, "notes": season_notes(db)}
         print("Watchdog: waiting | no run yet today, nothing checked")
         db.collection("pricing_watchdog").document("latest").set(doc)
         return {"result": {"status": "waiting", "issues": [], "counts": {}, "checked": 0}, "doc": doc}
-    result = check(daily, states, run_view, cfg, now, live_rts=live_rts)
-    if late:
-        result["issues"] = [i for i in result["issues"] if not (i["code"] == "room_stopped" and i["text"] == "No run found today.")] + [late]
-        result["counts"] = {}
-        for i in result["issues"]:
-            result["counts"][i["code"]] = result["counts"].get(i["code"], 0) + 1
-        result["status"] = "red"
+    if late and not runs:                          # nothing ran at all: the one problem is the missing morning run (not "no prices" for every room)
+        result = {"status": "red", "issues": [late], "counts": {"no_main_run": 1}, "checked": 0}
+    else:
+        result = check(daily, states, run_view, cfg, now, live_rts=live_rts)
+        if late:
+            result["issues"] = result["issues"] + [late]
+            result["counts"]["no_main_run"] = 1
+            result["status"] = "red"
     paused = bool(last and last.get("paused"))
 
     try:

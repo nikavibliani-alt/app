@@ -591,7 +591,7 @@ def record_failed_run(db, now, error) -> None:
     """Save a run that failed (nothing was written), so the watchdog and the weekly report can see it. Only the kind of error is stored, never its text."""
     try:
         db.collection("pricing_calm_runs").add({"ts": now.isoformat(), "day": now.date().isoformat(), "ok": False, "failed": True, "error": type(error).__name__,
-                                                "main_run": False, "stopped_room_types": [], "alerts": [f"The run failed ({type(error).__name__}): MiniHotel did not answer or the run stopped."],
+                                                "main_run": False, "stopped_room_types": [], "alerts": [f"The run stopped with an error ({type(error).__name__})."],
                                                 "warnings": [], "moves": 0, "considered": 0, "corrections": 0, "writes": 0, "hour": now.hour})
     except Exception as e:  # noqa: BLE001
         print(f"  Could not save the failed run: {type(e).__name__}")

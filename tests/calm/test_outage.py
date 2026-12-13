@@ -137,3 +137,27 @@ def test_the_weekly_numbers_count_failed_runs_apart_and_say_so():
     assert "runs_failed" in wn.GUIDE
     notes = wn.build(d, "2026-10-06", "2026-10-12")["data_notes"]
     assert any("failed" in n and "MiniHotel" in n for n in notes)
+
+
+def test_a_crashed_run_does_not_hide_the_channel_failure_of_the_run_before_it(monkeypatch):
+    import scripts.price_watchdog as wd
+    db, post = seeded(bad=False), Posted()
+    db.collection("pricing_calm_runs").add({"ts": "2026-10-07T09:30:00", "day": "2026-10-07", "ok": True, "main_run": False, "failed_portals": ["BOOKING"], "stopped_room_types": []})
+    db.collection("pricing_calm_runs").add({"ts": "2026-10-07T10:30:00", "day": "2026-10-07", "ok": False, "failed": True, "main_run": False, "error": "ConnectTimeout"})
+    monkeypatch.setattr(wd.live, "live_room_types", lambda rules, settings: {"X": {}})
+    monkeypatch.setattr(wd.ps, "load_rules", lambda db_, cfg: ({}, {}))
+    wd.main(["--no-send"], db=db, post=post, now=datetime(2026, 10, 7, 11, 0), env={})
+    counts = db.store["pricing_watchdog"]["latest"]["counts"]
+    assert counts.get("channel_failed") == 1                                                               # still reported
+    assert db.store["pricing_watchdog"]["latest"]["status"] == "red" and "room_stopped" in counts          # "the last run did not finish"
+
+
+def test_with_no_run_at_all_the_message_names_only_the_missing_morning_run(monkeypatch):
+    import scripts.price_watchdog as wd
+    from test_shadow_script import FakeDB
+    db, post = FakeDB(), Posted()
+    db.collection("globals").document("config").set({"ownerPhone": "+995 555 000 111"})
+    monkeypatch.setattr(wd.live, "live_room_types", lambda rules, settings: {"X": {}, "Y": {}})
+    monkeypatch.setattr(wd.ps, "load_rules", lambda db_, cfg: ({}, {}))
+    wd.main([], db=db, post=post, now=datetime(2026, 10, 7, 13, 10), env={"META_ACCESS_TOKEN": "t", "META_PHONE_NUMBER_ID": "1"})
+    assert db.store["pricing_watchdog"]["latest"]["counts"] == {"no_main_run": 1}

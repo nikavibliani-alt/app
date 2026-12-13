@@ -279,7 +279,7 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
                       "in_the_next_14_days": sum(1 for e in ev if e.get("date") and week_to <= e["date"] <= (date.fromisoformat(week_to) + timedelta(days=14)).isoformat())}
 
     if failed_runs:
-        notes.append(f"{len(failed_runs)} pricing run{'s' if len(failed_runs) != 1 else ''} failed (on {', '.join(all_['runs_failed_days'])}): MiniHotel did not answer or the run stopped, so prices were not checked in those runs. This is a problem, not normal.")
+        notes.append(f"{len(failed_runs)} pricing run{'s' if len(failed_runs) != 1 else ''} failed (on {', '.join(all_['runs_failed_days'])}): the run stopped with an error, usually because MiniHotel did not answer, so prices were not checked in those runs. This is a problem, not normal.")
     since = data.get("since")
     if not since or since > week_from:
         notes.append(f"The history log of price changes only exists since {since or 'today'}, so price moves, drops and cancellations before that are not counted.")
