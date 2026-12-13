@@ -11,12 +11,19 @@
 //     reply, never next to another fixed reply or a greeting, and no "how can I
 //     help" when the guest already said what they need. A reply left with
 //     nothing is not sent, and there is no new alert (the topic's alert is out).
+//     A NEW question in those 3 hours is never silenced by this: the holding
+//     sentence stays and the owner is alerted (owner, 13 Dec). Only a nudge or
+//     the same question again counts as the same open topic.
+//   - The worried-guest reply ("Don't worry, our host is already on it and
+//     will write to you.") is not a holding sentence: it always goes out.
 //   - "thanks", "ok", "👍" after a bot or host message: no reply at all.
 //   - Night (23:00 to 09:00 Tbilisi): a non-urgent holding sentence says we'll
 //     get back to them during the day, never an hour.
 //   - A video whose text does not say what is wrong is never left unanswered.
 //   - The reply's language: English or Georgian, as the guest's newest message
 //     decides (replyLanguageProblem, used with the leak check's one retry).
+
+const { isWaitingNudge } = require('./ownerSilence');
 
 const MIN = 60 * 1000;
 const TBILISI_OFFSET_MS = 4 * 60 * MIN;
@@ -66,7 +73,21 @@ const HOW_CAN_I_HELP_RE = /^(?:(?:hi|hello|hey)(?: there)?,?\s*)?how can i help(
 // A sorry or thank-you before the holding words is kept at night: "Sorry for the inconvenience. We'll get back to you during the day."
 const POLITE_PREFIX_RE = /^((?:sorry|thank you|thanks)[^,.?]{0,60}|ბოდიში|მადლობა)\s*,\s*/i;
 
-const isHolding = (sentence) => HOLDING_EN.test(sentence) || HOLDING_KA.test(sentence);
+// The worried-guest scenario's reply: a reassurance, never treated as a holding sentence.
+const WORRIED_RE = /^don['’]t worry, our host is already on it and will write to you\.?$/i;
+const isHolding = (sentence) => !WORRIED_RE.test(String(sentence).trim()) && (HOLDING_EN.test(sentence) || HOLDING_KA.test(sentence));
+
+// Same open topic or a new question: the guest's newest words against the words that got the holding sentence.
+const STOP = new Set('the and for you your our we are is was not but with from about one get this that there what when where how can could would will have has had any some yes ok okay please thanks thank hello hi also still again want need know just now today tomorrow tonight room apartment flat here there mean really very much sorry dear please pls'.split(' '));
+const contentWords = (t) => new Set(String(t || '').toLowerCase().replace(/\[[^\]]*\]/g, ' ').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !STOP.has(w)));
+function sameTopic(guestText, topicTexts) {
+  if (isWaitingNudge(guestText)) return true;
+  const now = contentWords(guestText);
+  if (!now.size) return true; // "?", "hello?": a nudge
+  const before = contentWords(topicTexts.join(' '));
+  const shared = [...now].filter((w) => before.has(w)).length;
+  return shared >= 1 && shared / now.size >= 0.3;
+}
 
 /** A holding sentence in the owner's wording: the catch-all becomes HOLDING_LINE, any other loses "shortly" / "soon". */
 function plainHolding(sentence) {
@@ -141,6 +162,20 @@ function replyLanguageProblem(replyText, guestText) {
 /** The note for the one retry after a reply in the wrong language. */
 const languageRetryNote = (lang) => `Your previous draft for this message was not sent: it was in the wrong language. Write the whole message in ${lang === 'ka' ? 'Georgian' : 'English'}, following the same rules, and nothing else.`;
 
+/**
+ * The open topic's holding sentences -> the guest's words they answered (the guest's
+ * messages in the hour before, after the host last wrote). `guest` = [{ text, atMs }].
+ */
+function openHoldingTopics({ sent = [], guest = [], lastOwnerMs = -Infinity, nowMs }) {
+  const out = new Map();
+  for (const m of sent) {
+    if (!(m.atMs > lastOwnerMs) || nowMs - m.atMs > OPEN_TOPIC_MS) continue;
+    const asked = guest.filter((g) => g.atMs <= m.atMs && g.atMs > Math.max(lastOwnerMs, m.atMs - 60 * MIN)).map((g) => g.text);
+    for (const s of sentencesOf(m.text).flat()) if (isHolding(s)) out.set(norm(plainHolding(s)), [...(out.get(norm(plainHolding(s))) || []), ...asked]);
+  }
+  return out;
+}
+
 /** The holding sentences the bot sent for the open topic: since the host last wrote, in the last 3 hours. */
 function openHoldingSentences({ sent = [], lastOwnerMs = -Infinity, nowMs }) {
   const out = new Set();
@@ -200,11 +235,20 @@ function guardReply(plan, ctx) {
   const holdingOnly = all().length > 0 && all().every(isHolding);
   if (holdingOnly && !plan.videoId && onlyThanksOrOk(ctx.guestText)) return silence('holding_after_thanks');
   // A holding sentence the bot already sent for this open topic is not sent again.
-  const open = openHoldingSentences(ctx);
-  if (open.size && all().some((s) => isHolding(s) && open.has(norm(s)))) {
-    paras = paras.map((p) => p.filter((s) => !(isHolding(s) && open.has(norm(s)))));
-    notes.push('dropped a repeated holding sentence');
-    if (!all().length && !plan.videoId) return silence('holding_repeat');
+  // A new question is not that topic: it keeps the sentence and the owner gets an alert.
+  let alert = false;
+  const open = openHoldingTopics(ctx);
+  const repeated = all().filter((s) => isHolding(s) && open.has(norm(s)));
+  if (repeated.length) {
+    const asked = repeated.flatMap((s) => open.get(norm(s)));
+    if (ctx.guest && sameTopic(ctx.guestText, asked)) {
+      paras = paras.map((p) => p.filter((s) => !(isHolding(s) && open.has(norm(s)))));
+      notes.push('dropped a repeated holding sentence (same open topic)');
+      if (!all().length && !plan.videoId) return silence('holding_repeat');
+    } else {
+      alert = true;
+      notes.push('a new question: the holding sentence stays, with an alert');
+    }
   }
   // Night: "during the day" instead of "shortly".
   if (isNight(ctx.nowMs)) {
@@ -224,9 +268,10 @@ function guardReply(plan, ctx) {
     }
   }
   const text = join(paras);
-  return { plan: text === plan.text ? plan : { ...plan, text }, notes };
+  const next = text === plan.text ? plan : { ...plan, text };
+  return { plan: alert && !next.escalate ? { ...next, escalate: true } : next, notes };
 }
 
 module.exports = {
-  HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, guardReply,
+  HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, openHoldingTopics, sameTopic, guardReply,
 };

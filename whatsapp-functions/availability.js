@@ -340,16 +340,16 @@ function tbilisiToday(nowMs = Date.now()) {
 // The bot's tool. Fixed text: changing it changes the cached prompt prefix.
 const CHECK_AVAILABILITY_TOOL = {
   name: 'check_availability',
-  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link with the dates filled in, from live data. Use only for a new stay, when the guest wrote the check-in date, the checkout date (or the number of nights), the number of guests and whether they want a kitchen. Never guess any of them.',
+  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link, from live data. New stays only.',
   input_schema: {
     type: 'object',
     properties: {
       checkIn: { type: 'string', description: 'Check-in date, YYYY-MM-DD' },
       checkOut: { type: 'string', description: 'Checkout date, YYYY-MM-DD' },
-      adults: { type: 'integer', description: 'Number of adults the guest wrote, 1 or more. If the guest did not write how many guests, do not call this tool: ask them.' },
-      children: { type: 'integer', description: 'Number of children, 0 if none. A baby is not a guest: never count babies.' },
-      kitchen: { type: 'string', enum: KITCHEN_CHOICES, description: 'with: the guest wants an apartment with a kitchen; without: without a kitchen; any: the guest said it does not matter. If the guest did not say, do not call this tool: ask them.' },
-      kitchenWords: { type: 'string', description: 'The guest\'s own words that give the kitchen choice, copied exactly from their messages (for example "with a kitchen", "no kitchen needed", "doesn\'t matter", or the unit they named). Empty if the guest has not said it.' },
+      adults: { type: 'integer', description: 'Number of adults, 1 or more.' },
+      children: { type: 'integer', description: 'Number of children, 0 if none (babies not counted).' },
+      kitchen: { type: 'string', enum: KITCHEN_CHOICES, description: 'with, without, or any (the guest said it does not matter).' },
+      kitchenWords: { type: 'string', description: 'The guest\'s own words for the kitchen choice, copied exactly; empty if not said.' },
     },
     required: ['checkIn', 'checkOut', 'adults', 'children', 'kitchen', 'kitchenWords'],
   },

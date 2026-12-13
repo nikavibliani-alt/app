@@ -26,14 +26,33 @@ test('the broom chat: no "how can I help" when the guest said what they need, an
 
 test('a holding sentence the bot already sent for the open topic is not sent again', () => {
   const sent = [{ text: HOLD, atMs: NOON - 10 * MIN }];
-  const again = guard(`${OLD_HOLD} [ESCALATE]`, { guestText: 'I want pay for next night now', sent: [{ text: OLD_HOLD, atMs: NOON - 10 * MIN }] });
+  const guest = [{ text: 'Can I pay now for next night?', atMs: NOON - 11 * MIN }];
+  const again = guard(`${OLD_HOLD} [ESCALATE]`, { guestText: 'I want pay for next night now', sent: [{ text: OLD_HOLD, atMs: NOON - 10 * MIN }], guest });
   assert.deepEqual([again.plan.silent, again.plan.escalate, again.plan.silentReason], [true, false, 'holding_repeat']);
-  const withMore = guard(`The WiFi password is on your check-in page.\n\n${HOLD} [ESCALATE]`, { guestText: 'wifi? and the broom', sent });
+  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'hello??', sent, guest }).plan.silentReason, 'holding_repeat', 'a nudge is the same topic');
+  const withMore = guard(`The WiFi password is on your check-in page.\n\n${HOLD} [ESCALATE]`, { guestText: 'and can I pay the next night by card?', sent, guest });
   assert.equal(withMore.plan.text, 'The WiFi password is on your check-in page.');
-  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'and the towels?', sent, lastOwnerMs: NOON - 5 * MIN }).plan.text, HOLD, 'the host wrote since: a new topic');
-  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'and the towels?', sent: [{ text: HOLD, atMs: NOON - 4 * 60 * MIN }] }).plan.text, HOLD, 'more than 3 hours ago');
+  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'and the towels?', sent, guest, lastOwnerMs: NOON - 5 * MIN }).plan.text, HOLD, 'the host wrote since: a new topic');
+  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'and the towels?', sent: [{ text: HOLD, atMs: NOON - 4 * 60 * MIN }], guest }).plan.text, HOLD, 'more than 3 hours ago');
   const tv = 'Sorry for the inconvenience, let me check on this and get back to you shortly.';
-  assert.equal(guard(`${tv} [ESCALATE]`, { guestText: 'the TV does not work', sent }).plan.text, 'Sorry for the inconvenience, let me check on this and get back to you.', 'another problem gets its own sentence, without "shortly"');
+  assert.equal(guard(`${tv} [ESCALATE]`, { guestText: 'the TV does not work', sent, guest }).plan.text, 'Sorry for the inconvenience, let me check on this and get back to you.', 'another problem gets its own sentence, without "shortly"');
+});
+
+test('a NEW question within the 3 hours is never silenced: the holding sentence and an alert', () => {
+  const sent = [{ text: HOLD, atMs: NOON - 20 * MIN }];
+  const guest = [{ text: 'How do we pay for our stay, can we pay by card?', atMs: NOON - 21 * MIN }];
+  const fresh = guard(HOLD, { guestText: 'Also, could we get a late checkout on Sunday?', sent, guest });
+  assert.deepEqual([fresh.plan.silent, fresh.plan.text, fresh.plan.escalate], [false, HOLD, true]);
+  assert.ok(fresh.notes.some((n) => /a new question/.test(n)));
+  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'So can I pay by card or not? I have no cash', sent, guest }).plan.silent, true, 'the same question again');
+  assert.equal(guard(`${HOLD} [ESCALATE]`, { guestText: 'Also, could we get a late checkout on Sunday?', sent }).plan.silent, false, 'no guest words known: never silenced');
+});
+
+test('the worried-guest reply always goes out, also a second time', () => {
+  const worried = "Don't worry, our host is already on it and will write to you.";
+  assert.equal(G.isHolding(worried), false);
+  const g = guard(worried, { guestText: "I'm worried, nobody answers", sent: [{ text: worried, atMs: NOON - 10 * MIN }, { text: HOLD, atMs: NOON - 30 * MIN }], guest: [{ text: "I'm worried", atMs: NOON - 11 * MIN }], nowMs: NIGHT });
+  assert.deepEqual([g.plan.silent, g.plan.text], [false, worried]);
 });
 
 test('never two holding sentences in one reply', () => {

@@ -1332,6 +1332,7 @@ exports.whatsappBotWorker = onRequest(
       const guarded = guardReply(onePlan, {
         guestText: combinedGuestText,
         sent: recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => ({ text: m.content, atMs: toJsDate(m.timestamp)?.getTime() || 0 })),
+        guest: recentNewestFirst.filter((m) => m.role === 'user').map((m) => ({ text: m.content, atMs: toJsDate(m.timestamp)?.getTime() || 0 })),
         lastOwnerMs: Math.max(-Infinity, ...recentNewestFirst.filter((m) => m.role === 'owner').map((m) => toJsDate(m.timestamp)?.getTime() || 0)),
         nowMs: Date.now(),
         hasVideo: prepared.unanswered.some((m) => /\[video\]/i.test(String(m?.content || ''))),

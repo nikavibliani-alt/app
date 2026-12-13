@@ -7,9 +7,9 @@
 const console = require('./logSafe'); // masks phones
 const API_URL = 'https://api.anthropic.com/v1/messages';
 // The one place the model is set, for both guest replies and post-checkout
-// summaries. Switching to Sonnet 5.5 is this one line once the owner approves
-// (see requestBodyFor: the request shape per model is already handled).
-const MODEL = 'claude-sonnet-4-6';
+// summaries. Sonnet 5.5 since 13 Dec 2026 (owner, after the model test); back to
+// Sonnet 4.6 = this one line 'claude-sonnet-4-6' (requestBodyFor handles both).
+const MODEL = 'claude-sonnet-5-5';
 // Thinking explicitly off on Sonnet 4.6 / 5 (thinking tokens would count
 // against the small max_tokens used for 1-3 sentence replies).
 const THINKING = { type: 'disabled' };
@@ -22,9 +22,10 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
  * Request body + extra headers for `model`:
  * - Sonnet 4.6: thinking disabled (unchanged).
  * - Sonnet 5: thinking disabled; ~30% more tokens for the same text (new tokenizer).
- * - Sonnet 5.5: "disabled" thinking is a 400 there; adaptive thinking at low
- *   effort instead (Anthropic's recommended replacement), room for thinking
- *   in max_tokens, and the server-side refusal fallback.
+ * - Sonnet 5.5: "disabled" thinking is a 400 there; adaptive thinking instead,
+ *   at medium effort (13 Dec test: at low effort it sometimes wrote its own notes
+ *   before the reply), room for thinking in max_tokens, and the server-side
+ *   refusal fallback.
  */
 function requestBodyFor(model, { system, messages, maxTokens, tools, toolChoice }) {
   // Tools (fixed definitions) come before the system prompt in the cached
@@ -32,7 +33,7 @@ function requestBodyFor(model, { system, messages, maxTokens, tools, toolChoice 
   const withTools = (body) => (tools?.length ? { ...body, tools, ...(toolChoice ? { tool_choice: toolChoice } : {}) } : body);
   if (/^claude-sonnet-5-5/.test(model)) {
     return {
-      body: withTools({ model, max_tokens: Math.max(1500, maxTokens * 3), system, messages, output_config: { effort: 'low' }, fallbacks: 'default' }),
+      body: withTools({ model, max_tokens: Math.max(1500, maxTokens * 3), system, messages, output_config: { effort: 'medium' }, fallbacks: 'default' }),
       headers: { 'anthropic-beta': FALLBACK_BETA },
     };
   }

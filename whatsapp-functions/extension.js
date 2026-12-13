@@ -326,13 +326,13 @@ const sentExtensionReply = (text, ext) => !!(text && ext?.replyEnglish && (text.
 // The bot's tool. Fixed text: changing it changes the cached prompt prefix.
 const CHECK_EXTENSION_TOOL = {
   name: 'check_extension',
-  description: 'For a guest who is staying now or arriving soon and asks to stay extra nights (to extend the stay, or leave on a later date than their checkout). Checks their own unit type for the extra nights from live data and gives the exact reply to send. Use only when the guest wrote the new checkout date or the number of extra nights. Never for a late checkout (a few hours later on the checkout day) and never for a new stay.',
+  description: 'Extra nights for a guest who is staying now or arriving soon, for their own unit type, from live data. Gives the exact reply to send.',
   input_schema: {
     type: 'object',
     properties: {
-      newCheckOut: { type: 'string', description: 'The new checkout date the guest wrote, YYYY-MM-DD (the year is the next such date after their current checkout). Empty when they gave a number of extra nights instead.' },
-      extraNights: { type: 'integer', description: 'The number of extra nights the guest wrote, 0 when they gave a date.' },
-      guests: { type: 'integer', description: 'Number of guests, only after the tool asked for it (needGuests) and the guest wrote it; otherwise 0 (it comes from the booking).' },
+      newCheckOut: { type: 'string', description: 'New checkout date, YYYY-MM-DD; empty when a number of nights was given.' },
+      extraNights: { type: 'integer', description: 'Number of extra nights; 0 when a date was given.' },
+      guests: { type: 'integer', description: 'Only after the tool asked for it (needGuests); otherwise 0.' },
     },
     required: ['newCheckOut', 'extraNights', 'guests'],
   },

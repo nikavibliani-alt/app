@@ -94,6 +94,10 @@ const SELF_CORRECTION_RE = /(?:^|[.!?:]\s+|\n)\s*(?:(?:wait|hold on|oops|scratch
 const ACTUALLY_RE = /(?:[.!?:]\s+|\n)\s*actually,?\s|^\s*actually,?\s+(?:let me|I (?:should|need|will|'ll|must)|the guest|wait|no\b|scratch)/i;
 const THIRD_PERSON_RE = /\b(?:the|this) guest(?:'s)? (?:is|was|has|had|wants?|wanted|asks?|asked|asking|says?|said|writes?|wrote|mentions?|mentioned|seems?|needs?|just|now|probably|already|message|question|request(?:s|ed)?|newest|latest|first|did|does|didn't|doesn't)\b|\bthis guest\b/i;
 const META_RE = /\bthis is a (?:new|different|genuine) (?:question|request)\b|\bso I(?:'ll| will)? answer\b|\b(?:the prompt|my instructions)\b|\blet me (?:address|respond to|reply to|focus on|re-?read|reconsider|rethink|correct (?:that|this|myself))\b|\bI (?:should|need to|will now|must) (?:reply|respond|answer|address|use|apply|follow)\b|\b(?:address|answer)(?:ing)? (?:that|this|it) directly\b|\bmy (?:previous|first|earlier) (?:reply|answer|draft|response)\b/i;
+// The model's own notes in front of the reply (seen 13 Dec on Sonnet 5.5: "Stay is 4 nights, so not longer
+// than 5.", "Guest is in an apartment, hot water works in the kitchen ... That matches the hot water video
+// scenario."): the word "scenario", or a sentence that starts by describing the guest or the stay.
+const NOTES_RE = /\bscenarios?\b|(?:^|\n|[.!?:]\s+)(?:guest|stay|booking) (?:is|has|was|wants?|asks?|asked|says?|said|wrote|writes|mentions?|mentioned|seems?|needs?|stays?)\b/i;
 // Two answers in one message: a greeting question, then more text after it.
 const HOW_CAN_I_HELP_RE = /how can i help(?: you)?(?: today)?\?|რით შემიძლია დაგეხმაროთ\?/i;
 const OPENING_RE = /^(?:hi|hello|hey|good (?:morning|afternoon|evening)|good to hear from you|გამარჯობა|დილა მშვიდობისა)\b/i;
@@ -114,6 +118,7 @@ function findReasoningLeak(text) {
   if (ACTUALLY_RE.test(t)) return 'self-correction';
   if (THIRD_PERSON_RE.test(t)) return 'talks about the guest in the third person';
   if (META_RE.test(t)) return 'talks about its own reply';
+  if (NOTES_RE.test(t)) return 'its own notes before the reply';
   const help = dropGreetingPrefix(t).match(HOW_CAN_I_HELP_RE);
   if (help && dropGreetingPrefix(t).slice(help.index + help[0].length).trim().length >= 15) return 'two answers in one message';
   const openings = t.split(/\n\s*\n/).filter((p) => OPENING_RE.test(p.trim()));

@@ -339,8 +339,8 @@ How photos reach Claude:
 
 ## Model and prompt caching (`claudeClient.js`)
 
-- **Model:** `MODEL` in `claudeClient.js` is the only place the model is set, for guest replies and post-checkout summaries alike. It's currently `claude-sonnet-4-6`. `claude-sonnet-5` is planned once the prompt holds up on it in the replay; the 25 Sep and 2 Oct replays found it going silent on real guest problems under the old rules.
-- **Thinking:** it's sent explicitly as `{ type: 'disabled' }`, which is valid on both models. Sonnet 5 would otherwise run adaptive thinking inside the 500-token reply budget.
+- **Model:** `MODEL` in `claudeClient.js` is the only place the model is set, for guest replies and post-checkout summaries alike. Since 13 Dec 2026 it's `claude-sonnet-5-5` (owner, after a test on 170 real decision points: about a third as many poor replies as Sonnet 4.6, a bit cheaper). It runs with adaptive thinking at medium effort (at low effort it sometimes wrote its own notes before the reply), at least 1,500 output tokens, and the server-side refusal fallback (`fallbacks: "default"`).
+- **Back to Sonnet 4.6:** set `const MODEL = 'claude-sonnet-4-6';` in `claudeClient.js` (and its test in `claudeClient.test.js`), run the tests, merge the latest `origin/main`, deploy the four WhatsApp functions by name. `requestBodyFor` sends Sonnet 4.6 its old request (thinking `{ type: 'disabled' }`, 500 tokens). Or check out the tag `restore/before-sonnet55-1213` for the code as it was before this switch.
 - **Caching:** guest replies send the system prompt as two blocks. The fixed `SYSTEM_PROMPT` comes first with `cache_control: ephemeral` (5-minute cache, refreshed on every hit). The per-guest part (guest context, mode, times) comes after it, uncached.
 - **Logging:** every reply logs `Claude usage (model, attempts): in … · cache write … · cache read … · out …`.
 
