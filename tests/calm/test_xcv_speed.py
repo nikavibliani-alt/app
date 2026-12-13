@@ -82,3 +82,11 @@ def test_the_live_runner_passes_the_room_dead_zone_on_to_the_engine():
     settings = {"room_types": {"XCV_1": {"engine": "live", "style": "aggressive", "dead_zone_abs": {"GEL": 5, "USD": 1}, "something_else": 1}}}
     got = live.live_room_types(rules, settings)["XCV_1"]
     assert got["dead_zone_abs"] == {"GEL": 5, "USD": 1} and got["style"] == "aggressive" and "something_else" not in got
+
+
+def test_fill_fast_is_never_used_on_holiday_nights_and_a_room_dead_zone_never_widens():
+    cfg = room_cfg(style="aggressive", holiday=True)
+    res = go(cfg, inv_of(1, 200), {}, 0, apply=False)
+    assert dec(res, 20)["style"] == "normal"                       # holiday night: balanced although the room is on Fill fast
+    from calm_pricing.engine import _dead_zone_abs
+    assert _dead_zone_abs(5, 10) == 5 and _dead_zone_abs(40, 10) == 10 and _dead_zone_abs(None, 10) == 10

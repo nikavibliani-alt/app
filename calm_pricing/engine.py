@@ -192,6 +192,11 @@ def _room_dead_zone(info: dict, cur: str, hol_kind) -> float | None:
     return min(v, 50.0) if v > 0 else None
 
 
+def _dead_zone_abs(own, glob):
+    """The room's own dead zone only ever makes the global one smaller."""
+    return glob if own is None else min(own, glob) if glob else own
+
+
 def _aim_min_rule(rt: str, ds: str, rules: list):
     """The last matching "New listing: aim for minimum" rule for this room type and date, or None. A rule ends by itself after its To date."""
     found = None
@@ -480,6 +485,8 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                 hol_kind = "hold"
             elif cfg["holiday"].get("enabled", True) and is_holiday(ds, cfg):
                 hol_kind = "holiday"
+            if hol_kind == "holiday" and style == "aggressive" and not night_style:
+                style = "normal"                 # Fill fast is never used on holiday nights, in any year
             pc = profiles.get(style, cfg)
             dm, calm = pc["demand"], pc["calm"]
             # Rooms with 1-2 units, 1-3 days before arrival, normal push: an empty night is judged by its own room's empty units only
@@ -852,7 +859,7 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
 
                 # ---- 4. direction and speed ----
                 own_dz = _room_dead_zone(info, cur, hol_kind)             # a room's own, smaller dead zone (never on holiday or hold nights)
-                dz = max(calm["dead_zone_pct"] * current, own_dz if own_dz is not None else calm["dead_zone_abs"].get(cur, 0))
+                dz = max(calm["dead_zone_pct"] * current, _dead_zone_abs(own_dz, calm["dead_zone_abs"].get(cur, 0)))
                 if small_last:
                     dz = 1e-6                    # last 3 days of a small room: no dead zone, only an exact match is "no change"
                 if abs(target - current) < dz:
