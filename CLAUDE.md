@@ -13,6 +13,20 @@
 
 Read first: docs/GUEST_ADMIN_PLAN.md, docs/AGENT_HANDOFF.md, docs/OPERATIONS.md. Every push to main deploys the website live (Firebase Hosting); never run `firebase deploy` by hand for Hosting. Cloud Functions are not deployed by a push: the WhatsApp bot functions are deployed by hand with `firebase deploy --only functions:whatsapp --project sleepy-5c962`, which is OK. Before any functions deploy, merge the latest `origin/main` into your copy: the deploy is refused otherwise (`scripts/require-latest-main.js`, see docs/OPERATIONS.md). Never deploy from an outdated copy or branch.
 
+# How we work (every time, without being asked)
+
+1. New feature or bigger change: run /grill-with-docs first (questions one by one, plain words, written for a phone), then write a short spec and wait for the owner's OK before building.
+2. Big direction decision (2+ real options with tradeoffs): run the Council. Give the verdict, the minority view and your recommendation.
+3. Building: superpowers test-driven-development. Bugs: superpowers systematic-debugging; find the root cause before fixing.
+4. Before editing engine or page code: GitNexus impact (section below). If `.gitnexus/run.cjs` is missing, fix that first with `bunx gitnexus@latest analyze --index-only` (not npx) and confirm `impact` runs.
+5. Library or Firebase questions: context7, not memory.
+6. Before going live: code-review on the change, then Playwright plus gstack /qa on pricing-v2 at 390 wide, tested like a normal non-technical user. UI work also gets the gstack design review.
+7. Weekly: gstack /retro alongside the weekly pricing report.
+8. Page text: plain language (copy-editing skill).
+9. Not now: Strix (only before selling the PMS) and Supabase (we stay on Firebase).
+
+If a skill named here is not installed in the session, say so in one line and do that step by hand. Never skip a step silently.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
