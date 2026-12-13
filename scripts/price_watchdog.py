@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pricing_shadow as ps  # noqa: E402
 import pricing_calm_live as live  # noqa: E402
 from calm_pricing import merged  # noqa: E402
-from calm_pricing.watchdog import check, short_issues, MAX_LISTED  # noqa: E402
+from calm_pricing.watchdog import check, short_issues, missing_morning_issue, MAX_LISTED  # noqa: E402
 
 META_SEND_URL = "https://graph.facebook.com/v19.0/{pid}/messages"
 GUEST_LABEL = "Price watchdog"
@@ -145,13 +145,20 @@ def main(argv=None, db=None, post=requests.post, now=None, env=os.environ):
         run_view = {"ok": last.get("ok") is not False,
                     "failed_portals": sorted(last.get("failed_portals") or []),
                     "stopped_room_types": sorted(last.get("stopped_room_types") or [])}
-    if not runs:                                  # nothing has run yet today (for example just after midnight): nothing to judge
+    late = missing_morning_issue(runs, now)       # noon or later and no successful morning run: a problem, also when nothing ran at all
+    if not runs and not late:                     # nothing has run yet today (for example just after midnight): nothing to judge
         doc = {"ts": now.isoformat(), "day": today, "status": "waiting", "counts": {}, "checked": 0, "issues": [], "total_issues": 0,
                "main_run_done": False, "rooms": sorted(live_rts), "paused": False, "notes": season_notes(db)}
         print("Watchdog: waiting | no run yet today, nothing checked")
         db.collection("pricing_watchdog").document("latest").set(doc)
         return {"result": {"status": "waiting", "issues": [], "counts": {}, "checked": 0}, "doc": doc}
     result = check(daily, states, run_view, cfg, now, live_rts=live_rts)
+    if late:
+        result["issues"] = [i for i in result["issues"] if not (i["code"] == "room_stopped" and i["text"] == "No run found today.")] + [late]
+        result["counts"] = {}
+        for i in result["issues"]:
+            result["counts"][i["code"]] = result["counts"].get(i["code"], 0) + 1
+        result["status"] = "red"
     paused = bool(last and last.get("paused"))
 
     try:
@@ -175,7 +182,7 @@ def main(argv=None, db=None, post=requests.post, now=None, env=os.environ):
     key = short_issues(result)
     doc["alerted_day"], doc["alerted"] = (today if alerted else None), alerted
 
-    if result["status"] == "red" and main_done and not args.no_send and alerted != key:
+    if result["status"] == "red" and (main_done or late) and not args.no_send and alerted != key:
         cfg_snap = db.collection("globals").document("config").get()
         to = _digits((cfg_snap.to_dict() or {}).get("ownerPhone") if cfg_snap.exists else "")
         mid = send_alert(to, f"Prices need a look: {key}. Open pricing-v2 to see the list.", post=post, env=env)

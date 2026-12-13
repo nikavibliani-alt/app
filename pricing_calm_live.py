@@ -424,7 +424,7 @@ def log_price_events(db, result, now, portals, cfg, sent):
         print(f"  History log skipped: {type(e).__name__}")
 
 
-def main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=None):
+def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=None):
     parser = argparse.ArgumentParser(description="Calm pricing engine, live room types")
     parser.add_argument("--dry", action="store_true", help="calculate and print; write and save nothing")
     parser.add_argument("--reset", default=None, metavar="XCV_1,XCV_2",
@@ -477,9 +477,9 @@ def main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=No
         if cookie_fn is None:
             from minihotel_auth import get_session_cookie
             cookie_fn = get_session_cookie
-        cookie = cookie_fn()
+        cookie = retry_read(cookie_fn)
         days = max([cfg["window_days"]] + [int(v.get("window_days") or 0) for v in live_rts.values()])
-        inventory = ps.fetch_inventory(cookie, today, days, get=get, room_types=list(live_rts))
+        inventory = retry_read(lambda: ps.fetch_inventory(cookie, today, days, get=get, room_types=list(live_rts)))
         reservations, skipped = ps.load_reservations(db, today)
         state = ps.load_state(db, prefix=STATE_PREFIX)
         if reset_rts:
@@ -568,6 +568,46 @@ def main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=No
         print(f"Written: {len(writes)} prices for {sorted({w['rt'] for w in writes})}."
               + (f" Channel push failed for {failed_portals}." if failed_portals else ""))
         return {**result, "sent": bool(payload), "payload": payload, "portals": portals, "failed_portals": failed_portals, "report": report}
+
+
+RETRY_WAITS = (30, 90)      # seconds between the three tries of a MiniHotel read
+
+
+def retry_read(fn, waits=RETRY_WAITS, sleep=None):
+    """Call a MiniHotel READ (login, availability) up to three times when the network or MiniHotel does not answer. Only network errors are retried.
+    A price write is never retried here."""
+    sleep = sleep or time.sleep
+    for i in range(len(waits) + 1):
+        try:
+            return fn()
+        except requests.exceptions.RequestException as e:
+            if i == len(waits):
+                raise
+            print(f"  MiniHotel did not answer ({type(e).__name__}); trying again in {waits[i]} seconds.")
+            sleep(waits[i])
+
+
+def record_failed_run(db, now, error) -> None:
+    """Save a run that failed (nothing was written), so the watchdog and the weekly report can see it. Only the kind of error is stored, never its text."""
+    try:
+        db.collection("pricing_calm_runs").add({"ts": now.isoformat(), "day": now.date().isoformat(), "ok": False, "failed": True, "error": type(error).__name__,
+                                                "main_run": False, "stopped_room_types": [], "alerts": [f"The run failed ({type(error).__name__}): MiniHotel did not answer or the run stopped."],
+                                                "warnings": [], "moves": 0, "considered": 0, "corrections": 0, "writes": 0, "hour": now.hour})
+    except Exception as e:  # noqa: BLE001
+        print(f"  Could not save the failed run: {type(e).__name__}")
+
+
+def main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=None):
+    """The live run. A run that stops with an error is saved as a failed run (not a dry run), then the error goes on."""
+    now = now or datetime.now(ps.TBILISI).replace(tzinfo=None)
+    db = db or ps.init_db()
+    dry = "--dry" in (argv if argv is not None else sys.argv[1:])
+    try:
+        return _main(argv, db=db, get=get, post=post, cookie_fn=cookie_fn, now=now)
+    except Exception as e:  # noqa: BLE001
+        if not dry:
+            record_failed_run(db, now, e)
+        raise
 
 
 if __name__ == "__main__":

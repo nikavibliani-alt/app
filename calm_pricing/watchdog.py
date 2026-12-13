@@ -138,12 +138,27 @@ def check(daily, states, run, cfg, now, live_rts=None):
     return {"status": "red" if issues else "green", "issues": issues, "counts": counts, "checked": checked}
 
 
+MAIN_BY_HOUR = 12      # the first run after 09:00 (the "morning run") must have worked by this hour
+
+
+def missing_morning_issue(runs, now, by_hour=MAIN_BY_HOUR):
+    """An issue when it is `by_hour` o'clock or later and no run today was a successful morning run (a run that failed does not count). `runs` = today's run documents."""
+    if now.hour < by_hour:
+        return None
+    if any(r.get("main_run") and r.get("ok") is not False and not r.get("failed") for r in runs or []):
+        return None
+    last_ok = max((str(r.get("ts", ""))[11:16] for r in runs or [] if r.get("ok") is not False and not r.get("failed")), default="")
+    return {"code": "no_main_run", "rt": "", "date": "",
+            "text": "No successful morning run today (the first run after 09:00): prices were not checked or lowered this morning."
+                    + (f" Last good run today: {last_ok}." if last_ok else " No good run today at all.")}
+
+
 def short_issues(result):
     """One short sentence per kind of problem, for the WhatsApp message and the page."""
     names = {
         "out_of_range": "prices outside min/max", "big_move": "moves bigger than the rules allow",
         "up_down_up": "prices that went up, down and up", "holiday_broken": "holiday rule broken",
         "channel_failed": "channel push failed", "room_stopped": "room stopped",
-        "no_price": "dates without a price",
+        "no_price": "dates without a price", "no_main_run": "no morning run today",
     }
     return "; ".join(f"{n} {names.get(c, c)}" for c, n in sorted(result["counts"].items()))

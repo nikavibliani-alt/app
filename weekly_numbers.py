@@ -71,6 +71,7 @@ GUIDE = {
     "nights_hit_min": "Different nights whose price was written at the minimum.",
     "nights_hit_max": "Different nights whose price was written at the maximum.",
     "holiday_rule_moves": "Price decisions that followed the holiday rule.",
+    "runs_failed": "Pricing runs that stopped with an error (for example MiniHotel did not answer), counted by run. They checked and changed nothing. Zero is normal; any number above zero is a problem to mention, with the days in runs_failed_days. Never say the engine 'ran cleanly' when this is above zero.",
     "stopped_by_safety_check": "Price decisions stopped by a safety check.",
 }
 
@@ -237,14 +238,16 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
             if isinstance(v, (int, float)) and not isinstance(v, bool) and not k.startswith("avg_"):
                 totals[k] = totals.get(k, 0) + v
     totals["avg_sold_price_gel"] = _avg(all_prices)
-    runs = [x for x in data.get("runs", []) if week_from <= x.get("day", "") <= week_to]
+    all_runs = [x for x in data.get("runs", []) if week_from <= x.get("day", "") <= week_to]
+    failed_runs = [x for x in all_runs if x.get("failed")]                    # runs that stopped with an error (MiniHotel did not answer, ...)
+    runs = [x for x in all_runs if not x.get("failed")]
     fails = {}
     for x in runs:
         for p in x.get("failed_portals") or []:
             fails[p] = fails.get(p, 0) + 1
     wd = {d: s for d, s in (data.get("watchdog_days") or {}).items() if week_from <= d <= week_to}
     why_of = data.get("watchdog_why") or {}
-    all_ = {"runs": len(runs), "urgent_runs": sum(1 for x in runs if x.get("urgent")), "channel_push_failures": fails,
+    all_ = {"runs": len(runs), "runs_failed": len(failed_runs), "runs_failed_days": sorted({x.get("day") for x in failed_runs}), "urgent_runs": sum(1 for x in runs if x.get("urgent")), "channel_push_failures": fails,
             "runs_with_stopped_rooms": sum(1 for x in runs if x.get("stopped_room_types")),
             "watchdog_days_recorded": len(wd), "watchdog_red_days": sum(1 for s in wd.values() if s == "red"),
             "watchdog_red_day_reasons": [{"day": d, "why": why_of.get(d) or "no reason was stored for this day"} for d, s in sorted(wd.items()) if s == "red"]}
@@ -275,6 +278,8 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
     all_["events"] = {"saved": len(ev), "approved": sum(1 for e in ev if e.get("status") in ("approved", "manual")),
                       "in_the_next_14_days": sum(1 for e in ev if e.get("date") and week_to <= e["date"] <= (date.fromisoformat(week_to) + timedelta(days=14)).isoformat())}
 
+    if failed_runs:
+        notes.append(f"{len(failed_runs)} pricing run{'s' if len(failed_runs) != 1 else ''} failed (on {', '.join(all_['runs_failed_days'])}): MiniHotel did not answer or the run stopped, so prices were not checked in those runs. This is a problem, not normal.")
     since = data.get("since")
     if not since or since > week_from:
         notes.append(f"The history log of price changes only exists since {since or 'today'}, so price moves, drops and cancellations before that are not counted.")

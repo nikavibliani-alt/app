@@ -98,6 +98,9 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "live_dry":
+        import pricing_calm_live as m
+        return m.main(["--dry"])
     if task == "xcv_speed_change":
         import xcv_speed_change as m
         return m.main(flag)
