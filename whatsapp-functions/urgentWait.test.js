@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const W = require('./urgentWait');
 const { parseAiReply, findReasoningLeak, findForbiddenCode, deliverReply } = require('./replyDelivery');
 const { GLASS_DOOR_PHOTO } = require('./videos');
+const { QR_REPEAT } = require('./qrWatch');
 const { buildModeContext } = require('./botModes');
 const { SEED, renderSystemPrompt } = require('./knowledge/knowledgeBase');
 
@@ -354,11 +355,25 @@ test('repeated urgent push: every 10 minutes for one hour, until opened, answere
   assert.equal(at(3, { latestOwnerMs: T0 - MIN }).push, true);
   assert.equal(at(3, { id: 'OLD' }).reason, 'replaced by a newer alert');
   assert.equal(at(3, {}, { ...rep, count: 3 }).reason, 'already sent');
-  assert.equal(at(3, { nowMs: T0 + 90 * MIN }).reason, 'one hour is over');
+  assert.equal(at(3, { nowMs: T0 + 90 * MIN }).reason, 'its time is over');
   assert.equal(at(3, { fixed: true }).reason, 'the problem is over');
   assert.equal(at(3, {}, null).push, false);
   assert.equal(W.repeatPayload(rep, 3).body, 'No answer for 30 min. Test Guest: the code does not work');
   assert.ok(!W.REPEAT_KINDS.includes('escalation') && !W.REPEAT_KINDS.includes('angry'));
+});
+
+test('the QR watch alert has its own, shorter series: 5 pushes in total, 5 minutes apart', () => {
+  const rep = W.newRepeat({ id: 'A', ackToken: 't', payload: { title: 'x', body: 'The QR code has not been updated.' }, nowMs: T0, ...QR_REPEAT });
+  const at = (n, over = {}) => W.repeatDecision({ repeat: { ...rep, count: n - 1 }, id: 'A', n, latestOwnerMs: NaN, nowMs: T0 + n * 5 * MIN, ...over });
+  assert.deepEqual([1, 2, 3, 4].map((n) => at(n)), [1, 2, 3, 4].map((n) => ({ push: true, last: n === 4 })), 'the first push and 4 repeats');
+  assert.equal(at(5).push, false);
+  assert.equal(at(2, { nowMs: T0 + 40 * MIN }).reason, 'its time is over');
+  assert.equal(W.repeatEveryMs(rep), 5 * MIN);
+  assert.equal(W.repeatPayload(rep, 4).body, 'No answer for 20 min. The QR code has not been updated.');
+  // A series started before this change has no numbers of its own: the normal ones.
+  const { everyMs, times, ...old } = rep;
+  assert.equal(W.repeatEveryMs(old), 10 * MIN);
+  assert.equal(W.repeatDecision({ repeat: old, id: 'A', n: 5, latestOwnerMs: NaN, nowMs: T0 + 50 * MIN }).push, true);
 });
 
 test('the prompt and the code say the same', () => {

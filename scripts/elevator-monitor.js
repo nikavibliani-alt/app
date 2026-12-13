@@ -1,8 +1,8 @@
 'use strict';
 /* Elevator code monitor. Runs from cron-job.org (workflow_dispatch), every 10-30 minutes.
- * Reads RTDB /elevator_code, decides with elevator-monitor-logic.js, and on a new problem sends the existing email
- * plus a push (an elevator_alerts doc, sent to the admin phones by the pushOnElevatorAlert function).
- * Env: RESEND_API_KEY, FIREBASE_SERVICE_ACCOUNT (for the push doc).
+ * Reads RTDB /elevator_code, decides with elevator-monitor-logic.js, and on a new problem sends one email.
+ * No push from here (owner, 13 Dec): the phones get the WhatsApp bot's urgent QR alert instead.
+ * Env: RESEND_API_KEY, FIREBASE_SERVICE_ACCOUNT (for the monitor's own state).
  * Testing: ELEVATOR_FIXTURE='{"data":{...},"monitor":{...}}' uses fake data, and DRY_RUN=1 sends and writes nothing. */
 const { decide, alertTexts, tbilisiTime } = require('./elevator-monitor-logic');
 
@@ -59,18 +59,6 @@ async function sendEmail(subject, html) {
   console.log(`Email sent: ${subject} (id: ${data && data.id})`);
 }
 
-// One doc per problem; the pushOnElevatorAlert function turns it into a push on every admin phone.
-async function queuePush(title, body) {
-  if (DRY) { console.log('[dry run] would queue push:', title, '|', body); return; }
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT) { console.log('No FIREBASE_SERVICE_ACCOUNT, push skipped'); return; }
-  const admin = require('firebase-admin');
-  if (!admin.apps.length) {
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount()) });
-  }
-  await admin.firestore().collection('elevator_alerts').add({ title, body, createdAt: new Date().toISOString() });
-  console.log('Push queued');
-}
-
 async function askForQrCheck() {
   if (DRY || process.env.ELEVATOR_FIXTURE) { console.log('[dry run] would ask for the QR check'); return; }
   try {
@@ -95,9 +83,8 @@ async function main() {
 
   if (d.action === 'alert') {
     const t = alertTexts(d, now);
-    // Save the flag first: if the email or push then fails, the next run does not repeat the other one.
+    // Save the flag first, so a problem is mailed once.
     await patchMonitor({ alert_open: true, alert_since: now, last_alert_sent: now, was_stale: true });
-    try { await queuePush(t.title, t.body); } catch (e) { console.error('Push failed:', e.message); }
     await sendEmail(t.subject, `
       <h2 style="color:#b91c1c">${t.title}</h2>
       <p>${d.reason}</p>

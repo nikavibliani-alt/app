@@ -42,8 +42,8 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
-const { WAITS_COLLECTION, REPEAT_EVERY_MS, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatDecision, repeatPayload } = require('./urgentWait');
-const { RTDB_URL, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
+const { WAITS_COLLECTION, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatEveryMs, repeatDecision, repeatPayload } = require('./urgentWait');
+const { RTDB_URL, QR_REPEAT, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
 const { decisionRecorder, decisionForDelivery, promptHash, stayMoment, tagsFromPlan } = require('./botDecisions');
 
 if (!getApps().length) initializeApp();
@@ -257,16 +257,18 @@ const ALERT_SEEN_URL = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/wha
  * opened or the owner writes in the chat, for one hour at most (urgentWait.js).
  * Push only, never another WhatsApp message. The series is kept in
  * whatsapp_urgent_waits/{docId}.repeat (docId: the guest's phone, or
- * QR_WAIT_ID); a newer alert replaces it.
+ * QR_WAIT_ID); a newer alert replaces it. `series`: other numbers than the
+ * normal 10 minutes and one hour (QR_REPEAT).
  */
-async function pushRepeating(docId, payloadWithoutAck) {
+async function pushRepeating(docId, payloadWithoutAck, series = {}) {
   const db = getFirestore();
   const id = crypto.randomUUID();
   const ackToken = crypto.randomBytes(24).toString('hex');
   const payload = { ...payloadWithoutAck, ack: `${ALERT_SEEN_URL}?t=${ackToken}` };
   try {
-    await db.collection(WAITS_COLLECTION).doc(docId).set({ repeat: newRepeat({ id, ackToken, payload, nowMs: Date.now() }) }, { mergeFields: ['repeat'] });
-    await enqueueWorkerTask({ urgentRepeat: { phone: docId, id, n: 1 } }, REPEAT_EVERY_MS / 1000);
+    const repeat = newRepeat({ id, ackToken, payload, nowMs: Date.now(), ...series });
+    await db.collection(WAITS_COLLECTION).doc(docId).set({ repeat }, { mergeFields: ['repeat'] });
+    await enqueueWorkerTask({ urgentRepeat: { phone: docId, id, n: 1 } }, repeatEveryMs(repeat) / 1000);
   } catch (err) {
     console.error('urgent push: could not start the repeats, sending it once:', err.message || err);
   }
@@ -302,8 +304,25 @@ async function alertStaleQr() {
   if (!(await claimOncePerStay(db, staleKey(qr.updatedAtMs)))) return console.log('qr watch: still not updated, the owner was already alerted');
   const { whatsapp, push } = qrAlert(qr);
   const { ownerPhone } = await getGlobalsConfig(db);
-  await Promise.all([ownerPhone ? notifyOwner(ownerPhone, whatsapp) : null, pushRepeating(QR_WAIT_ID, push)]);
+  await Promise.all([ownerPhone ? notifyOwner(ownerPhone, whatsapp) : null, pushRepeating(QR_WAIT_ID, push, QR_REPEAT)]);
   return console.log('qr watch: the code is not updated, owner alerted');
+}
+
+/**
+ * A guest has the QR problem now: that guest's normal urgent alert (every 10
+ * minutes, up to one hour) replaces the QR watch's own one, which stops, or is
+ * not sent any more for this stale period. Never throws.
+ */
+async function guestAlertReplacesQrWatch() {
+  try {
+    const db = getFirestore();
+    const ref = db.collection(WAITS_COLLECTION).doc(QR_WAIT_ID);
+    if ((await ref.get()).data()?.repeat) await ref.update({ 'repeat.id': 'replaced_by_guest_alert' });
+    const qr = await readQr();
+    if (qr.stale) await claimOncePerStay(db, staleKey(qr.updatedAtMs));
+  } catch (err) {
+    console.error('qr watch: its repeats could not be stopped:', err.message || err);
+  }
 }
 
 /** One repeat of an urgent push (a Cloud Task of the worker): send it, then plan the next one. */
@@ -325,10 +344,10 @@ async function runUrgentRepeat({ phone, id, n }) {
     return;
   }
   await ref.update({ 'repeat.count': n });
-  if (!d.last) await enqueueWorkerTask({ urgentRepeat: { phone, id, n: n + 1 } }, REPEAT_EVERY_MS / 1000);
+  if (!d.last) await enqueueWorkerTask({ urgentRepeat: { phone, id, n: n + 1 } }, repeatEveryMs(repeat) / 1000);
   // A phone that is off gets one reminder when it is back, not all of them.
-  await pushToAdminDevices(repeatPayload(repeat, n), { urgency: 'high', TTL: REPEAT_EVERY_MS / 1000 }, { urgent: true });
-  console.log(`urgent push repeat ${n} sent${d.last ? ' (the last one, one hour is over)' : ''}, for`, phone);
+  await pushToAdminDevices(repeatPayload(repeat, n), { urgency: 'high', TTL: repeatEveryMs(repeat) / 1000 }, { urgent: true });
+  console.log(`urgent push repeat ${n} sent${d.last ? ' (the last one)' : ''}, for`, phone);
 }
 
 /** An urgent alert was opened on a phone (sw.js): its repeats stop. */
@@ -344,7 +363,9 @@ async function markAlertSeen(ackToken) {
 async function pushOwnerAlert(fields) {
   try {
     if (REPEAT_KINDS.includes(fields.kind) && fields.phone) {
-      return await (fields.reminder ? pushReminder(fields) : pushRepeating(fields.phone, urgentPushPayload(fields)));
+      if (fields.reminder) return await pushReminder(fields);
+      const [pushed] = await Promise.all([pushRepeating(fields.phone, urgentPushPayload(fields)), fields.kind === 'qr' ? guestAlertReplacesQrWatch() : null]);
+      return pushed;
     }
     return await pushToAdminDevices(urgentPushPayload(fields), {}, { urgent: fields.kind === 'angry' });
   } catch (err) {

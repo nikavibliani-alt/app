@@ -6,8 +6,9 @@
 // (/elevator_code) and Firestore (globals/elevator_code); the check-in page
 // shows the newer of the two. Read only here, and only the time of the last
 // update, never the code. When it is older than 24 hours 31 minutes, the owner
-// gets one urgent alert per stale period, also when no guest asked, and a guest
-// with a QR problem gets the "system isn't working" message (urgentWait.js).
+// gets one urgent alert per stale period, also when no guest asked (5 pushes,
+// 5 minutes apart), and a guest with a QR problem gets the "system isn't working"
+// message (urgentWait.js). That guest's normal urgent alert then replaces this one.
 //
 // No schedule of its own: scripts/elevator-monitor.js (every 15 minutes) calls
 // whatsappWebhook/qr-check. Pure apart from the injected readers.
@@ -19,6 +20,8 @@ const RTDB_URL = 'https://sleepy-5c962-default-rtdb.europe-west1.firebasedatabas
 const QR_STALE_MS = (24 * 60 + 31) * MIN;
 // With only one of the two stores read, the other may be newer: elevatorCodeSync levels them once an hour.
 const ONE_STORE_SLACK_MS = 65 * MIN;
+// The push: 5 times in total, so 4 repeats after the first (newRepeat in urgentWait.js).
+const QR_REPEAT = { everyMs: 5 * MIN, times: 4 };
 // The state doc of the alert's repeats (next to the guests' ones in whatsapp_urgent_waits).
 const QR_WAIT_ID = 'qr_code';
 
@@ -68,4 +71,4 @@ function dueSoonSeconds({ ageMs, stale }, withinMs = 16 * MIN) {
   return left <= withinMs ? Math.ceil(left / 1000) + 5 : null;
 }
 
-module.exports = { RTDB_URL, QR_STALE_MS, QR_WAIT_ID, toMs, readQrState, qrAlert, ageText, staleKey, dueSoonSeconds };
+module.exports = { RTDB_URL, QR_STALE_MS, QR_REPEAT, QR_WAIT_ID, toMs, readQrState, qrAlert, ageText, staleKey, dueSoonSeconds };

@@ -31,7 +31,7 @@ const MAX_STEPS = 2;
 const MAX_UPDATES = 3;
 const UPDATE_EVERY_MS = 20 * MIN;
 const REPEAT_EVERY_MS = 10 * MIN;
-const REPEAT_FOR_MS = 60 * MIN;
+const REPEAT_TIMES = 6; // after the first push: one hour
 // A wait nobody touched for this long is over: the next urgent message starts a new one.
 const WAIT_MAX_MS = 3 * 60 * MIN;
 // "Never the same sentence twice" looks back this far: a new problem days later starts fresh.
@@ -525,16 +525,21 @@ function quietWait(result, wait, nowMs) {
 // An angry guest is one urgent alert, without repeats.
 const REPEAT_KINDS = ['lockout', 'issue', 'waiting', 'qr'];
 
-/** A new repeat series for one urgent alert. `payload` is the first push's payload (title, body, url, tag, ack). */
-function newRepeat({ id, ackToken, payload, nowMs }) {
-  return { id, ackToken, payload, startedAtMs: nowMs, count: 0, seenAtMs: null };
+/**
+ * A new repeat series for one urgent alert. `payload` is the first push's payload (title, body, url, tag, ack).
+ * `times` repeats after the first push, `everyMs` apart (the QR watch has its own numbers: qrWatch.js QR_REPEAT).
+ */
+function newRepeat({ id, ackToken, payload, nowMs, everyMs = REPEAT_EVERY_MS, times = REPEAT_TIMES }) {
+  return { id, ackToken, payload, startedAtMs: nowMs, count: 0, seenAtMs: null, everyMs, times };
 }
+
+const repeatEveryMs = (repeat) => repeat?.everyMs || REPEAT_EVERY_MS;
 
 /**
  * What the repeat task number `n` (1, 2, ...) must do: { push: true, last } or
  * { push: false, reason }. Stops when the alert was opened, the owner wrote in
- * the chat, a newer alert took over, the problem is over (`fixed`), or the hour
- * is over. A task delivered twice pushes once.
+ * the chat, a newer alert took over, the problem is over (`fixed`), or its time
+ * (normally one hour) is over. A task delivered twice pushes once.
  */
 function repeatDecision({ repeat, id, n, latestOwnerMs, nowMs, fixed = false }) {
   if (!repeat || repeat.id !== id) return { push: false, reason: 'replaced by a newer alert' };
@@ -542,19 +547,21 @@ function repeatDecision({ repeat, id, n, latestOwnerMs, nowMs, fixed = false }) 
   if (fixed) return { push: false, reason: 'the problem is over' };
   if (Number.isFinite(latestOwnerMs) && latestOwnerMs >= repeat.startedAtMs) return { push: false, reason: 'the host replied' };
   if (Number(repeat.count) >= n) return { push: false, reason: 'already sent' };
-  // Half a step of slack: the last one (60 min) may start a little late.
-  if (nowMs - repeat.startedAtMs > REPEAT_FOR_MS + REPEAT_EVERY_MS / 2) return { push: false, reason: 'one hour is over' };
-  return { push: true, last: n * REPEAT_EVERY_MS >= REPEAT_FOR_MS };
+  const everyMs = repeatEveryMs(repeat);
+  const times = repeat.times || REPEAT_TIMES;
+  // Half a step of slack: the last one may start a little late.
+  if (n > times || nowMs - repeat.startedAtMs > (times + 0.5) * everyMs) return { push: false, reason: 'its time is over' };
+  return { push: true, last: n >= times };
 }
 
 /** The repeat's payload: the first alert with how long it has been unanswered. */
 function repeatPayload(repeat, n) {
-  return { ...repeat.payload, body: `No answer for ${(n * REPEAT_EVERY_MS) / MIN} min. ${repeat.payload.body}` };
+  return { ...repeat.payload, body: `No answer for ${(n * repeatEveryMs(repeat)) / MIN} min. ${repeat.payload.body}` };
 }
 
 module.exports = {
-  WAITS_COLLECTION, MAX_STEPS, MAX_UPDATES, UPDATE_EVERY_MS, REPEAT_EVERY_MS, REPEAT_FOR_MS, WAIT_MAX_MS, SAID_WINDOW_MS,
+  WAITS_COLLECTION, MAX_STEPS, MAX_UPDATES, UPDATE_EVERY_MS, WAIT_MAX_MS, SAID_WINDOW_MS,
   STEPS, EARLY_REPLY, HANDOVER, WHO_REPLY, UPDATES, BAGS_INTRO, PASSED_ON, SOLVED_REPLY, SPEED_RE,
   REPEAT_KINDS, unitGroup, openWait, recentEmergency, awaitsDoorAnswer, waitContextLines, stepList, needsQrCheck, applyWait, quietWait, asksWho, offersBagStorage,
-  sentencesOf, newRepeat, repeatDecision, repeatPayload,
+  sentencesOf, newRepeat, repeatEveryMs, repeatDecision, repeatPayload,
 };

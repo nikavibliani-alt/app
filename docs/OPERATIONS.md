@@ -45,7 +45,7 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 | Pricing engine | cron-job.org → `pricing_engine.yml` |
 | Live rates sync (WhatsApp bot prices) | cron-job.org every 15 min → `workflow_dispatch` on `live_rates_sync.yml` (no GitHub `schedule:`). Writes `live_rates/{type}`. Older than 30 min: the bot sends the Booking.com link without a price and alerts the owner at most once an hour (WhatsApp + push). |
 | Health monitor | GitHub schedule 2× daily (`health-monitor.yml`) |
-| Elevator monitor | cron-job.org every 10-30 min → `workflow_dispatch` on `elevator-monitor.yml` (the GitHub `schedule:` is removed). Alerts when the code has passed `expires_at` + 30 min with no new code: email + push (`elevator_alerts` doc → `pushOnElevatorAlert`), once per problem. Details: docs/ELEVATOR_APP.md |
+| Elevator monitor | cron-job.org every 10-30 min → `workflow_dispatch` on `elevator-monitor.yml` (the GitHub `schedule:` is removed). Alerts when the code has passed `expires_at` + 30 min with no new code: one email per problem, no push. Details: docs/ELEVATOR_APP.md |
 | Pipeline unit tests | GitHub on PR / push to `pipeline-functions/` |
 
 ---
@@ -58,7 +58,7 @@ Urgent pushes go only to the owner's phone: `globals/config` `urgentPushDevice` 
 
 ## QR code watch
 
-`scripts/elevator-monitor.js` (every 15 minutes) calls `whatsappWebhook/qr-check`. The bot reads only the time of the last update (`globals/elevator_code` and RTDB `/elevator_code/updatedAt`, the newer one counts, like on the check-in page). After 24 hours 31 minutes (`qrWatch.js` `QR_STALE_MS`) the owner gets one urgent alert per stale period (`whatsapp_alert_throttle/qr_stale_<time>`), repeated like the others until it is tapped or a new code comes. The monitor's own email and push (30 minutes after `expires_at`) stay as they were.
+`scripts/elevator-monitor.js` (every 15 minutes) calls `whatsappWebhook/qr-check`. The bot reads only the time of the last update (`globals/elevator_code` and RTDB `/elevator_code/updatedAt`, the newer one counts, like on the check-in page). After 24 hours 31 minutes (`qrWatch.js` `QR_STALE_MS`) the owner gets one urgent alert per stale period (`whatsapp_alert_throttle/qr_stale_<time>`), pushed 5 times in total, 5 minutes apart (`QR_REPEAT`), until it is tapped or a new code comes. When a guest reports a QR problem while the code is old, that guest's normal urgent alert (every 10 minutes, up to one hour) replaces it. The monitor itself only sends its email (30 minutes after `expires_at`).
 
 iPhone web push cannot choose a sound, vibrate, stay on screen or break through Silent mode or a Focus; only the iPhone's own settings can (Settings, Notifications, Maxela; and Focus, Sleep, allowed apps).
 
