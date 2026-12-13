@@ -31,6 +31,8 @@ Rules:
   a "held back by the morning-only rule" count is normal and by design: never list it as a problem;
   "same_day" numbers are the arrival-day drops (the 12:00 and 17:00 steps): give them their own sentence and say how many of those nights were booked;
   a week number (like "week 46") is a label, not data: do not quote it as a number;
+  a sold price below the list minimum ("sold_at_or_near_min", "sold_below_list_min") is normal: guests of Booking and Airbnb get discounts (Genius, mobile, last-minute) and pay a different amount than the list price. Only "sold_below_floor_after_deals" (below the minimum even after the biggest discount) may be called a problem;
+  "runs_failed" above zero means pricing runs stopped with an error (usually MiniHotel did not answer): say so plainly with the days; never say the engine ran cleanly then;
   "new_listing": rooms with a "New listing: aim for minimum" rule: one sentence per room with the bookings and nights on the boosted dates against the 3 weeks before, and how many days the rule has run;
   "owner_tests": tests the owner started on purpose: give each one sentence comparing the 3 weeks before with the days since the start (bookings per week, nights, average price), and say how many days have passed; never claim the change caused the result;
   only report REAL problems: channel push failures, safety stops, watchdog red days whose reason is not a rule the engine follows on purpose, rooms that sold nothing, data that is missing. Do not turn normal behaviour into a problem;
@@ -48,7 +50,7 @@ For every item (ids like worked.0, didnt.1, upgrades.2) and for the headline, de
 - "no": it is made up, wrong, or says something was changed automatically.
 Be strict about numbers: a number that is not in the data, or a direction that is wrong, is not supported.
 Also check the MEANING with the "guide" in the numbers: a claim that treats a count of price changes as a number of nights, a "held back" count as closed or blocked nights, or "lowered, then booked" as drops on nights already sold, is wrong ("partly" with a corrected text, or "no").
-Also wrong: an item that lists "held back by the morning-only rule" as a problem (it is normal), that says freed nights were "not repriced" (cancellation drops only cover tonight and tomorrow), or that quotes a week number as data.
+Also wrong: an item that calls a sold price below the list minimum a problem unless it is counted in "sold_below_floor_after_deals" (discounts explain it), or that says the engine ran cleanly while "runs_failed" is above zero. Also wrong: an item that lists "held back by the morning-only rule" as a problem (it is normal), that says freed nights were "not repriced" (cancellation drops only cover tonight and tomorrow), or that quotes a week number as data.
 Reply with JSON only: {"headline": {"verdict": "yes|partly|no", "fixed_text": str}, "items": [{"id": str, "verdict": "yes|partly|no", "fixed_text": str, "note": str}]}."""
 
 
@@ -57,12 +59,30 @@ def _client(key):
     return anthropic.Anthropic(api_key=key, timeout=90.0)
 
 
-def _call(client, system: str, payload: str) -> dict:
-    """One answer as JSON. A long review can run past the first limit and arrive cut off (not valid JSON): one longer second try."""
+_ITEM = {"type": "object", "properties": {"text": {"type": "string"}, "refs": {"type": "array", "items": {"type": "string"}}}, "required": ["text", "refs"]}
+ANALYST_SCHEMA = {"type": "object", "properties": {"headline": {"type": "string"}, "worked": {"type": "array", "items": _ITEM}, "didnt": {"type": "array", "items": _ITEM},
+                                                  "upgrades": {"type": "array", "items": _ITEM}}, "required": ["headline", "worked", "didnt", "upgrades"]}
+CHECKER_SCHEMA = {"type": "object", "properties": {
+    "headline": {"type": "object", "properties": {"verdict": {"type": "string", "enum": ["yes", "partly", "no"]}, "fixed_text": {"type": "string"}}, "required": ["verdict", "fixed_text"]},
+    "items": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "verdict": {"type": "string", "enum": ["yes", "partly", "no"]},
+                                                                           "fixed_text": {"type": "string"}, "note": {"type": "string"}}, "required": ["id", "verdict"]}}},
+    "required": ["headline", "items"]}
+
+
+def _call(client, system: str, payload: str, schema: dict | None = None) -> dict:
+    """One answer. With a schema the answer comes back as a forced structured reply (a tool call), which is always valid JSON: the free-text answer of the checker
+    twice failed to parse. Without one (or when no structured block comes back) the text is parsed, with one longer second try if it was cut off."""
     import claude_pricing
     last = None
     for tokens in (8192, 12000):
-        msg = client.messages.create(model=MODEL, max_tokens=tokens, system=system, messages=[{"role": "user", "content": payload}])
+        kw = {"model": MODEL, "max_tokens": tokens, "system": system, "messages": [{"role": "user", "content": payload}]}
+        if schema:
+            kw["tools"] = [{"name": "submit", "description": "Submit the answer.", "input_schema": schema}]
+            kw["tool_choice"] = {"type": "tool", "name": "submit"}
+        msg = client.messages.create(**kw)
+        for b in msg.content:
+            if getattr(b, "type", "") == "tool_use" and isinstance(getattr(b, "input", None), dict):
+                return b.input
         try:
             return claude_pricing.parse_analyst_reply("".join(getattr(b, "text", "") for b in msg.content))
         except Exception as e:  # noqa: BLE001
@@ -81,13 +101,13 @@ def resolve(numbers: dict, path: str):
 
 def analyst(numbers: dict, key: str, client=None) -> dict:
     c = client or _client(key)
-    return _call(c, ANALYST_SYSTEM, "NUMBERS:\n" + json.dumps(numbers, ensure_ascii=False, sort_keys=True))
+    return _call(c, ANALYST_SYSTEM, "NUMBERS:\n" + json.dumps(numbers, ensure_ascii=False, sort_keys=True), ANALYST_SCHEMA)
 
 
 def checker(numbers: dict, report: dict, key: str, client=None) -> dict:
     c = client or _client(key)
     return _call(c, CHECKER_SYSTEM, "NUMBERS:\n" + json.dumps(numbers, ensure_ascii=False, sort_keys=True) +
-                 "\n\nREPORT:\n" + json.dumps(report, ensure_ascii=False, sort_keys=True))
+                 "\n\nREPORT:\n" + json.dumps(report, ensure_ascii=False, sort_keys=True), CHECKER_SCHEMA)
 
 
 def apply_check(numbers: dict, report: dict, check: dict | None) -> dict:

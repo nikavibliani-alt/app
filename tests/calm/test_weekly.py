@@ -339,3 +339,71 @@ def test_the_analyst_and_the_checker_are_told_what_is_normal():
     for text in (ai.ANALYST_SYSTEM, ai.CHECKER_SYSTEM):
         assert "morning-only" in text and "week number" in text
     assert "tonight and tomorrow" in ai.ANALYST_SYSTEM and "REAL problems" in ai.ANALYST_SYSTEM
+
+
+# ---------------------------------------------------------------- Build 5: the checker's answer cannot break, sold prices are judged after the discounts
+class ToolFake:
+    """A fake Claude client that answers through the forced structured reply (a tool_use block), like the real one does."""
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = []
+        self.messages = self
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        data = self.replies.pop(0)
+
+        class B:
+            type = "tool_use"
+            input = data
+
+        class M:
+            content = [B()]
+        return M()
+
+
+def test_the_checker_and_the_analyst_answer_through_a_forced_structured_reply():
+    n = wn.build(sample(), FROM, TO)
+    rep = {"headline": "5 price drops.", "worked": [], "didnt": [], "upgrades": []}
+    a = ToolFake(rep)
+    assert ai.analyst(n, "k", a) == rep
+    assert a.calls[0]["tool_choice"] == {"type": "tool", "name": "submit"} and a.calls[0]["tools"][0]["name"] == "submit"
+    check = {"headline": {"verdict": "yes", "fixed_text": ""}, "items": []}
+    c = ToolFake(check)
+    assert ai.checker(n, rep, "k", c) == check
+    assert c.calls[0]["tools"][0]["input_schema"]["properties"]["items"]["type"] == "array"
+
+
+def test_a_structured_reply_is_used_even_when_the_text_would_not_be_valid_json():
+    class Odd:
+        messages = None
+
+        def __init__(self):
+            self.messages = self
+
+        def create(self, **kw):
+            class T:
+                type = "text"
+                text = 'Here is the check: {"headline": {"verdict": "yes" "fixed_text": ""}} oops'
+
+            class U:
+                type = "tool_use"
+                input = {"headline": {"verdict": "yes", "fixed_text": ""}, "items": []}
+            return type("M", (), {"content": [T(), U()]})()
+    assert ai.checker(wn.build(sample(), FROM, TO), {"headline": "x"}, "k", Odd())["headline"]["verdict"] == "yes"
+
+
+def test_a_sold_price_below_the_list_minimum_is_normal_it_is_judged_after_the_discounts():
+    d = sample()
+    d["deals"] = {"genius_pct": 10, "mobile_pct": 10, "last_minute_pct": 16, "listing_pct": 0}            # stacked: 1 - 0.9 * 0.9 * 0.84 = 32% off at most
+    d["stays"] = [{"rt": "M", "checkin": "2026-10-12", "checkout": "2026-10-13", "created": "2026-10-12", "per_night": 80.0, "currency": "GEL"},        # 20% under the list minimum 100: discounts explain it
+                  {"rt": "M", "checkin": "2026-10-13", "checkout": "2026-10-14", "created": "2026-10-12", "per_night": 50.0, "currency": "GEL"}]        # 50% under: not explained
+    m = wn.build(d, FROM, TO)["rooms"]["M"]
+    assert m["sold_below_list_min"] == 2 and m["sold_below_floor_after_deals"] == 1 and m["avg_floor_after_deals_gel"] == 68
+    assert "sold_below_floor_after_deals" in wn.GUIDE and "sold_below_list_min" in wn.GUIDE
+    assert "below the list minimum" in ai.ANALYST_SYSTEM and "sold_below_floor_after_deals" in ai.ANALYST_SYSTEM and "sold_below_floor_after_deals" in ai.CHECKER_SYSTEM
+
+
+def test_without_the_deals_the_floor_is_the_list_minimum():
+    m = wn.build(sample(), FROM, TO)["rooms"]["M"]
+    assert m["sold_below_floor_after_deals"] == m["sold_below_list_min"]

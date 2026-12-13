@@ -71,6 +71,9 @@ GUIDE = {
     "nights_hit_min": "Different nights whose price was written at the minimum.",
     "nights_hit_max": "Different nights whose price was written at the maximum.",
     "holiday_rule_moves": "Price decisions that followed the holiday rule.",
+    "sold_below_list_min": "Nights sold at a price clearly below the room's list minimum. NORMAL in itself: Booking and Airbnb discounts (Genius, mobile, last-minute) and extras make the amount a guest paid differ from the list price. Not a problem by itself.",
+    "sold_below_floor_after_deals": "Nights sold below the list minimum even after the biggest discount that could apply (avg_floor_after_deals_gel is that floor). Only this count may be mentioned as a possible price problem.",
+    "avg_floor_after_deals_gel": "The average list minimum after the biggest possible discount, in lari, for the nights sold this week.",
     "runs_failed": "Pricing runs that stopped with an error (for example MiniHotel did not answer), counted by run. They checked and changed nothing. Zero is normal; any number above zero is a problem to mention, with the days in runs_failed_days. Never say the engine 'ran cleanly' when this is above zero.",
     "stopped_by_safety_check": "Price decisions stopped by a safety check.",
 }
@@ -177,6 +180,14 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
         return any(s["rt"] == rt and s.get("created") and s["created"] >= since and s["checkin"] <= night < s["checkout"] for s in stays)
 
     fx = data.get("fx") or FX_DEFAULT
+    deals = data.get("deals") or {}
+    off = 1.0                                              # the biggest discount that could stack on one stay (Genius, mobile, last-minute, listing deal)
+    for k in ("genius_pct", "mobile_pct", "last_minute_pct", "listing_pct"):
+        try:
+            off *= 1 - max(0.0, min(float(deals.get(k) or 0), 50.0)) / 100
+        except (TypeError, ValueError):
+            pass
+    deal_factor = off                                      # 1.0 = no discounts known: the floor is the list minimum
     all_prices = []
     for rt in rooms:
         r = rooms[rt]
@@ -190,6 +201,7 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
         # bookings made this week, from the stored stays (the booking events only exist since the log began)
         new_stays = [s for s in stays if s["rt"] == rt and s.get("created") and week_from <= s["created"] <= week_to]
         sold_prices, starts, mins, maxs, at_min, at_max, n_nights = [], [], [], [], 0, 0, 0
+        below_min, below_floor, floors = 0, 0, []
         for s in new_stays:
             for night in _days(s["checkin"], (date.fromisoformat(s["checkout"]) - timedelta(days=1)).isoformat()):
                 n_nights += 1
@@ -203,9 +215,13 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
                     starts.append(st); mins.append(mn); maxs.append(mx)
                     at_min += p <= mn * (1 + DEEP)
                     at_max += p >= mx * (1 - DEEP)
+                    below_min += p < mn * (1 - DEEP)
+                    floors.append(mn * deal_factor)
+                    below_floor += p < mn * deal_factor * (1 - DEEP)
         r.update({"bookings_made": len(new_stays), "nights_sold": n_nights, "avg_sold_price_gel": _avg(sold_prices),
                   "avg_start_gel": _avg(starts), "avg_min_gel": _avg(mins), "avg_max_gel": _avg(maxs),
-                  "sold_at_or_near_min": at_min, "sold_at_or_near_max": at_max})
+                  "sold_at_or_near_min": at_min, "sold_at_or_near_max": at_max, "sold_below_list_min": below_min,
+                  "sold_below_floor_after_deals": below_floor, "avg_floor_after_deals_gel": _avg(floors)})
         r["price_raises_written"] = sum(1 for e in wrote if e["new"] > e["old"])
         r["price_drops_written"] = sum(1 for e in wrote if e["new"] < e["old"])
         r["nights_lowered"] = len({e["date"] for e in wrote if e["new"] < e["old"]})
@@ -467,10 +483,17 @@ def load(db, now: datetime) -> dict:
                 owner_tests.append({"name": t.get("name") or c.get("detail"), "room": t["room"], "from": t["from"], "to": t.get("to"), "change": t.get("change")})
     except Exception:
         pass
+    deals = {}
+    try:
+        bd = db.collection("settings").document("booking_deals").get()
+        b = (bd.to_dict() or {}) if bd.exists else {}
+        deals = {"genius_pct": b.get("genius_pct"), "mobile_pct": b.get("mobile_pct"), "last_minute_pct": (b.get("last_minute") or {}).get("pct")}
+    except Exception:
+        pass
     ssum = db.collection("pricing_scorecard").document("_summary").get()
     cancel_class = changed_cancellations(db, by_day("pmslog_booking_events"))
     return {"price_events": by_day("pmslog_price_events"), "booking_events": by_day("pmslog_booking_events"),
-            "runs": by_day("pricing_calm_runs"), "watchdog_days": wd, "watchdog_why": wd_why, "owner_tests": owner_tests, "new_listing_rules": nl_rules, "stays": sc.priced_stays(db, today, back_days=120), "fx": dict(cfg.get("fx") or FX_DEFAULT),
+            "runs": by_day("pricing_calm_runs"), "watchdog_days": wd, "watchdog_why": wd_why, "owner_tests": owner_tests, "new_listing_rules": nl_rules, "stays": sc.priced_stays(db, today, back_days=120), "fx": dict(cfg.get("fx") or FX_DEFAULT), "deals": deals,
             "limits": limits, "cancel_class": cancel_class, "season_changes": season_changes, "season_unmarked": season_unmarked, "scorecard": ssum.to_dict() if ssum.exists else {},
             "twin_results": [d.to_dict() or {} for d in db.collection("pricing_twin_results").stream()],
             "events": [dict(d.to_dict() or {}, date=(d.to_dict() or {}).get("date") or d.id.replace("event_", "")) for d in db.collection("pricing_events").stream()],
