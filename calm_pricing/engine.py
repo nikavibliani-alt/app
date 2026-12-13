@@ -556,11 +556,13 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                         own_done.add(okey)                       # booked meanwhile: nothing to write
                     if st.get("manual_until") and avail < st.get("avail_at_manual", avail):
                         if units == 1 and st.get("manual_price") is not None:
-                            st["hand_price"] = st["manual_price"]          # one unit: if the booking is cancelled, your price comes back (see below)
+                            st["hand_price"], st["hand_price_at"] = st["manual_price"], now.isoformat()   # one unit: if the booking is cancelled, your price comes back (see below)
                         for k in ("manual_until", "manual_price", "avail_at_manual"):
                             st.pop(k, None)
                         st["last_engine"] = current
                         dec["why"].append("Hand-set price released after a booking.")
+                    if f"{rt}|{ds}" in release_set:
+                        st.pop("hand_price", None)               # you gave a booked night back to the engine: the old hand price is not restored later
                     dec["why"].append("Fully booked: price left alone.")
                     continue
                 if not rules:
@@ -632,8 +634,12 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                         st["last_engine"] = current
                         st.pop("hand_price", None)
                         dec["why"].append("You gave this night back to the engine.")
-                    hand_back = st.pop("hand_price", None)
-                    if hand_back is not None and units == 1 and not st.get("manual_until") and abs(current - hand_back) < 0.5:
+                    hand_back, hand_at = st.pop("hand_price", None), st.pop("hand_price_at", None)
+                    try:
+                        fresh = hand_at is not None and now - datetime.fromisoformat(hand_at) <= timedelta(days=30)
+                    except (TypeError, ValueError):
+                        fresh = False
+                    if hand_back is not None and fresh and units == 1 and not st.get("manual_until") and abs(current - hand_back) < 0.5:
                         # the booking was cancelled and nobody touched the price: it is your price again, not a price for the engine to correct
                         st["manual_until"], st["manual_price"], st["avail_at_manual"] = MANUAL_FOREVER, current, avail
                     last_eng = st.get("last_engine")

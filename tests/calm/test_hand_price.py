@@ -86,3 +86,27 @@ def test_the_hand_price_is_forgotten_when_the_night_is_given_back_to_the_engine(
     res = run({"now": datetime.combine(TODAY + timedelta(days=3), datetime.min.time()) + timedelta(hours=9), "inventory": {"X": {k: v for k, v in inv.items() if k >= D(3)}},
                "reservations": [], "release_manual": [f"X|{D(N)}"]}, cfg, state)
     assert dec(res)["kind"] != "manual"
+
+
+def test_a_release_given_while_the_night_is_booked_means_the_old_hand_price_is_not_restored_later():
+    cfg, inv, state = set_by_hand(1, 150)
+    book(inv, state, cfg, 1)
+    from datetime import datetime, timedelta
+    from test_rules import TODAY
+    from calm_pricing import run
+    at = lambda d: datetime.combine(TODAY + timedelta(days=d), datetime.min.time()) + timedelta(hours=9)   # noqa: E731
+    shown = lambda d: {k: v for k, v in inv.items() if k >= D(d)}                                           # noqa: E731
+    run({"now": at(2), "inventory": {"X": shown(2)}, "reservations": [], "release_manual": [f"X|{D(N)}"]}, cfg, state)      # still booked
+    inv[D(N)]["avail"] = 1
+    res = go(cfg, inv, state, 3, apply=False)
+    assert dec(res)["kind"] != "manual"
+
+
+def test_an_old_hand_price_is_not_brought_back_weeks_later():
+    cfg, inv, state = set_by_hand(1, 150)
+    book(inv, state, cfg, 1)
+    inv[D(N)]["avail"] = 1
+    inv[D(N + 5)]["avail"] = 1
+    state["X"][D(N)]["GEL"]["hand_price_at"] = "2026-08-01T09:00:00"                  # saved long ago
+    res = go(cfg, inv, state, 2, apply=False)
+    assert dec(res)["kind"] != "manual"
