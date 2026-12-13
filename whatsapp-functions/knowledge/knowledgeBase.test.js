@@ -307,8 +307,67 @@ const DECISION_CHANGES_2026_12_12 = [
   ["There is no key box or lock box at any of our properties. Keys are inside the apartment. The Shartava building has a left and a right side. Entrance 3, on the left side, is not ours. Both our entrances are on the right side, in its corners: in the left corner, on the Clean House side, a glass door with a smart lock, for the units starting 0- (the same door as the bag storage); in the right corner, a black door, for the units starting 6- and 7-, opened with the QR code from the check-in page. The round button on the handle of a smart lock is a fingerprint reader: pressing it shows an error or turns the keypad red. Touch the screen first so the digits appear, then type the code and press #.",
    "There is no key box or lock box at any of our properties. Keys are inside the apartment."],
 ];
+// 13 Dec 2026 (owner, three real chats): one holding sentence per topic, small supplies, one extra night in cash,
+// a video is never left unanswered, a goodbye for guests who are checking out today.
+const DECISION_CHANGES_2026_12_13 = [
+  ["Never send two holding messages in a row. A holding sentence (\"Let me check on that and get back to you shortly.\" or similar) goes out at most once per topic in a conversation: never again for that topic, never as the answer to a plain thanks or ok (those get [SILENT]), and never two holding sentences in one reply. Never ask \"how can I help\" when the guest already said what they need: answer it.",
+   "Never send two holding messages in a row."],
+  ["Guest asks for a small supply (a broom, a mop, towels, toilet paper, dishwashing liquid, a sponge, trash bags, a soap, shower gel or shampoo refill, or something similar), with or without a photo, at any hour:\nReply exactly: Sure, we'll bring it as soon as our cleaner is available. [ESCALATE] (In Georgian: რა თქმა უნდა, მოგიტანთ, როგორც კი დამლაგებელი გათავისუფლდება. [ESCALATE]) A fresh towel or bed sheet change during the stay keeps its own scenario below.\n\nGuest asks the team to bring or do something else listed as available on request (a baby bed,",
+   "Guest asks the team to bring or do something else listed as available on request (a soap, shower gel or shampoo refill, a baby bed,"],
+  ["Dirty towels, or dirty or missing sheets, are a problem to fix, not this: Reply: Sorry about that, we'll sort it out. [ESCALATE] Missing towels are a small supply (see that scenario).",
+   "Dirty or missing towels or sheets are a problem to fix, not this: Reply: Sorry about that, we'll sort it out. [ESCALATE]"],
+  ["A guest telling you when they will leave on a later day (\"we'll check out at 9:30 tomorrow\") is not a late checkout request:",
+   "A guest telling you when they will leave (\"we'll check out at 9:30 tomorrow\") is not a late checkout request:"],
+  ["1. \"Next night\", \"the next night\", \"one more night\", \"tomorrow too\" or \"can I pay now for the next night\" is 1 extra night, and \"2 more nights\" is 2: these already give how many nights: go to step 2 with that number (extraNights: 1 for one more night) and never ask for a date.",
+   "1. \"One more night\" or \"2 more nights\" already gives how many nights: go to step 2 with that number (extraNights: 1 for \"one more night\") and never ask for a date."],
+  ["For one extra night the tool's reply has a price for that night in cash: send it exactly as it is (the only time a cash price is given). If the tool returns needDate, needName or needGuests, ask only the question in its note.",
+   "If the tool returns needDate, needName or needGuests, ask only the question in its note."],
+  ["Guest says they are checking out today or leaving now but have not left yet (for example \"we will be checking out today\", \"we are packing\", \"we're leaving soon\"), or thanks you for everything before leaving, without a question:\nReply exactly: Thank you for staying with us. Have a safe trip, we hope to see you again. (In Georgian: გმადლობთ, რომ ჩვენთან დარჩით. ბედნიერ მგზავრობას გისურვებთ, იმედია, კვლავ გნახავთ.) Never \"Thank you for letting us know\" here, and nothing about keys or checkout times. If they also ask something, answer that after it.\n\nGuest says they have left or checked out (past tense, for example \"we checked out\", \"we left\", \"გავედით\", \"გავსახლდით\"):",
+   "Guest says they have left or checked out (past tense, for example \"we checked out\", \"we left\", \"გავედით\", \"გავსახლდით\"), or thanks you as they leave:"],
+  ["If a video with no accompanying text anywhere (this message or the one before it) and nothing in the conversation history clarifies what's being asked: Reply: Sorry, we're unable to view the video right now, could you describe the issue in a message so we can help?\nA video whose text does not say what is wrong or what they need (for example \"We notice since we came\"): Reply exactly: What did you notice? Please describe it in a message so we can help. [ESCALATE] (In Georgian: რა შენიშნეთ? გთხოვთ, აღგვიწეროთ შეტყობინებით, რომ დაგეხმაროთ. [ESCALATE]) A video is never answered with [SILENT].",
+   "If a video with no accompanying text anywhere (this message or the one before it) and nothing in the conversation history clarifies what's being asked: Reply: Sorry, we're unable to view the video right now, could you describe the issue in a message so we can help?"],
+];
+// 13 Dec 2026 (owner): the holding sentence is "I'll check and get back to you." (Georgian "შევამოწმებ და მოგწერთ."), never "shortly" or "soon"; no "right away", "immediately" or ახლავე.
+// One new sentence replaced two old ones, so the undo goes by the order they stood in.
+const HOLDING_2026_12_13 = {
+  now: "I'll check and get back to you.",
+  before: {"on":"Let me check on that and get back to you shortly.","team":"Let me check this with the team and get back to you shortly."},
+  order: ["team","on","on","team","on","on","on","on","on","on","on","on","on","on","on","team","on"],
+  // [before, now, how many times]
+  pairs: [
+    ["Thank you, I've passed this on and our host will get back to you shortly.", "Thank you, I've passed this on and our host will get back to you.", 2],
+    ["the host is already on it and will write shortly.", "the host is already on it and will write.", 1],
+    ["our host is already on it and will write to you shortly.", "our host is already on it and will write to you.", 1],
+    ["let me check on this and get back to you shortly.", "let me check on this and get back to you.", 1],
+    ["We will check it and get back to you shortly.", "We will check it and get back to you.", 1],
+    ["is possible and get back to you shortly.", "is possible and get back to you.", 2],
+    ["I'll check on that and let you know shortly.", "I'll check on that and let you know.", 1],
+    ["შევამოწმებ და გაგაგებინებთ მალე.", "შევამოწმებ და გაგაგებინებთ.", 1],
+    ["next guest arrival and I will get back to you shortly.", "next guest arrival and I will get back to you.", 1],
+    ["with the team and will get back to you shortly.", "with the team and will get back to you.", 1],
+    ["შევამოწმებ და მალე მოგწერთ.", "შევამოწმებ და მოგწერთ.", 4],
+    ["ბოდიში, შევამოწმებ ახლავე.", "ბოდიში, შევამოწმებ.", 1],
+    ["გადავამოწმებთ ჯავშნების განრიგს და მალევე შეგატყობინებთ.", "გადავამოწმებთ ჯავშნების განრიგს და შეგატყობინებთ.", 1],
+    ["დამლაგებელთან შევამოწმებთ და მალევე მოგწერთ.", "დამლაგებელთან შევამოწმებთ და მოგწერთ.", 1],
+    ["ბოდიში, შევამოწმებ რაღაცას და მოგწერთ მალე.", "ბოდიში, შევამოწმებ რაღაცას და მოგწერთ.", 1],
+    ["ბოდიშს გიხდით შეწუხებისთვის, ახლავე გადავამოწმებთ.", "ბოდიშს გიხდით შეწუხებისთვის, გადავამოწმებთ.", 1],
+    ["Let me check availability and get back to you shortly.", "Let me check availability and get back to you.", 1],
+    ["Of course, we'll send it to you shortly.", "Of course, we'll send it to you.", 1],
+    ["We will check this right away, sorry for the inconvenience. [ESCALATE]", "Sorry for the inconvenience, we're looking into it. [ESCALATE]", 1],
+    ["Reply: Sorry about that, we will check on it right away. [ESCALATE]", "Reply: Sorry about that, we're looking into it. [ESCALATE]", 1],
+    ["Reply: Thank you for letting us know, we will look into this immediately. [ESCALATE]", "Reply: Thank you for letting us know, we're looking into it. [ESCALATE]", 1],
+    ["27. Dirty linens tone: ბოდიშს გიხდით, ახლავე შევცვლით.", "27. Dirty linens tone: ბოდიშს გიხდით, შევცვლით.", 1],
+  ],
+};
+const undoHolding = (p) => {
+  const s = [...HOLDING_2026_12_13.pairs].reverse().reduce((acc, [before, now, n]) => { assert.equal(acc.split(now).length - 1, n, `13 Dec holding change not found ${n} times: ${now}`); return acc.split(now).join(before); }, p);
+  const parts = s.split(HOLDING_2026_12_13.now);
+  assert.equal(parts.length - 1, HOLDING_2026_12_13.order.length, 'the holding sentence count');
+  return parts.reduce((acc, part, i) => acc + (i ? HOLDING_2026_12_13.before[HOLDING_2026_12_13.order[i - 1]] : '') + part, '');
+};
 const withoutRuleChanges = (p) => {
-  const p1212 = DECISION_CHANGES_2026_12_12.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `12 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p);
+  const p1213 = DECISION_CHANGES_2026_12_13.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `13 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, undoHolding(p));
+  const p1212 = DECISION_CHANGES_2026_12_12.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `12 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1213);
   const p1209 = DECISION_CHANGES_2026_12_09.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `9 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1212);
   const p1208 = DECISION_CHANGES_2026_12_08.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `8 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1209);
   const p1207 = DECISION_CHANGES_2026_12_07.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `7 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1208);
@@ -400,7 +459,7 @@ test('owner decisions: address, parking, capacity, refund, new booking, unknown 
   assert.equal(SEED.unitTypes.threeBedroom.maxGuests, 11);
   assert.equal(SEED.unitTypes.threeBedroom.maxBabies, 1);
   assert.doesNotMatch(p.match(/ANGRY GUEST DETECTION:\n[^\n]*/)[0], /refund/);
-  assert.match(p, /Refund request[^\n]*\nReply: Let me check on that and get back to you shortly\. \[ESCALATE\]/);
+  assert.match(p, /Refund request[^\n]*\nReply: I'll check and get back to you\. \[ESCALATE\]/);
   assert.match(p, /New bookings can take up to 10 minutes to appear in our system\. Please try the check-in page again in about 10 minutes\./);
   assert.match(p, /Never assume the guest is staying at Shartava/);
   assert.match(p, /Never ask the guest which location or property they are staying at/);
@@ -498,8 +557,8 @@ test('18 Oct: room type tone and parking behind the building', () => {
 
 test('20 Oct: Georgian refund reply in Georgian; payment questions go to the owner', () => {
   const p = renderSystemPrompt(SEED);
-  assert.match(p, /Refund request[^\n]*\nReply: Let me check on that and get back to you shortly\. \[ESCALATE\]\nWhen the guest wrote in Georgian, the whole reply is in Georgian, never English: Reply exactly: შევამოწმებ და მალე მოგწერთ\. \[ESCALATE\]/);
-  assert.match(p, /asks how or when to pay[^\n]*\nReply: Let me check on that and get back to you shortly\. \[ESCALATE\]/);
+  assert.match(p, /Refund request[^\n]*\nReply: I'll check and get back to you\. \[ESCALATE\]\nWhen the guest wrote in Georgian, the whole reply is in Georgian, never English: Reply exactly: შევამოწმებ და მოგწერთ\. \[ESCALATE\]/);
+  assert.match(p, /asks how or when to pay[^\n]*\nReply: I'll check and get back to you\. \[ESCALATE\]/);
   assert.match(p, /Never explain payment methods yourself/);
 });
 
@@ -550,7 +609,7 @@ test('28 Oct: checkout day, leaving, late checkout never refused', () => {
   assert.match(p, /Reply: Thank you for letting us know\. Have a safe trip, we hope to see you again\./);
   assert.match(p, /37\. Guest has left or checked out \(use word for word, nothing before it\): მადლობა, რომ შეგვატყობინეთ\. ბედნიერ მგზავრობას გისურვებთ, იმედია ისევ გვესტუმრებით\./);
   assert.match(p, /never refuse on your own, never say it is not possible, and never combine "we can't" with "I'll check"/);
-  assert.match(p, /Late checkout request[^\n]*\nReply: Let me check availability based on the next guest arrival and I will get back to you shortly\. \[ESCALATE\]/);
+  assert.match(p, /Late checkout request[^\n]*\nReply: Let me check availability based on the next guest arrival and I will get back to you\. \[ESCALATE\]/);
 });
 
 test('25 Nov: returning greeting only for a computed new visit, cleaning requests get the paid service', () => {
@@ -658,4 +717,15 @@ test('7 Dec: Booking.com price and link from check_availability; no direct price
     const words = g.replace(/<[a-zA-Z]+>/g, '').replace(/Booking\.com|Booking|Expedia/g, '');
     assert.doesNotMatch(words, /[A-Za-z!—]/, `no other Latin letters, "!" or em dash: ${g}`);
   }
+});
+
+test('13 Dec: one holding sentence per topic, small supplies, one extra night, videos, checking out today', () => {
+  const p = renderSystemPrompt(SEED);
+  assert.ok(p.includes('goes out at most once per topic in a conversation: never again for that topic, never as the answer to a plain thanks or ok (those get [SILENT]), and never two holding sentences in one reply'));
+  assert.ok(p.includes("Reply exactly: Sure, we'll bring it as soon as our cleaner is available. [ESCALATE] (In Georgian: რა თქმა უნდა, მოგიტანთ, როგორც კი დამლაგებელი გათავისუფლდება. [ESCALATE])"));
+  assert.ok(p.includes('"Next night", "the next night", "one more night", "tomorrow too" or "can I pay now for the next night" is 1 extra night'));
+  assert.ok(p.includes('Reply exactly: What did you notice? Please describe it in a message so we can help. [ESCALATE]'));
+  assert.ok(p.includes('Reply exactly: Thank you for staying with us. Have a safe trip, we hope to see you again. (In Georgian: გმადლობთ, რომ ჩვენთან დარჩით. ბედნიერ მგზავრობას გისურვებთ, იმედია, კვლავ გნახავთ.)'));
+  assert.ok(p.indexOf('Guest says they are checking out today') < p.indexOf('Guest says they have left or checked out'));
+  for (const [now] of DECISION_CHANGES_2026_12_13) assert.doesNotMatch(now, /!|—/);
 });

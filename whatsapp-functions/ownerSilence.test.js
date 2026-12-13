@@ -112,6 +112,7 @@ test('isEscalationMessage', async (t) => {
     assert.equal(isEscalationMessage('Let me check on that and get back to you shortly.'), true);
     assert.equal(isEscalationMessage('I am alerting the team now.'), true);
     assert.equal(isEscalationMessage('We will check this right away, sorry for the inconvenience.'), true);
+    assert.equal(isEscalationMessage("Sorry about that, we're looking into it."), true);
   });
   await t.test('does not flag a normal informative answer', () => {
     assert.equal(isEscalationMessage('The nearest paid parking is under Carrefour.'), false);

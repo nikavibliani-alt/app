@@ -323,7 +323,7 @@ const hostSaidReady = (hostTexts) => (hostTexts || []).some((t) => HOST_READY_RE
 
 // Waiting for one of these can wait: a normal alert, whatever tag the model chose.
 const CAN_WAIT_RE = /\b(?:towels?|(?:bed ?)?sheets?|linens?|bedding|pillows?|blankets?|clean(?:er|ers|ing|ed)?|housekeep\w*|laundry|iron|hair ?dryer|tv|television|wi-?fi|internet|repairs?|repairman|handyman|fix(?:ed)?|toilet paper|shampoo|soap)\b|პირსახოც|თეთრეულ|ზეწარ|ბალიშ|საბან|დამლაგებ|დალაგ|დასუფთავ|სარეცხ|რეცხვ|უთო|ტელევიზ|ინტერნეტ|ვაიფაი|შეკეთ|ხელოსან|полотен|уборк|бель/i;
-const CHECK_REPLY = { en: 'Let me check on that and get back to you shortly.', ka: 'შევამოწმებ და მალე მოგწერთ.' };
+const CHECK_REPLY = { en: "I'll check and get back to you.", ka: 'შევამოწმებ და მოგწერთ.' };
 
 const NIGHT_RE = /If this is urgent please call the night contact number: \+\d+\.?/i;
 

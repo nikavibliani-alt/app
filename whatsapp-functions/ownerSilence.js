@@ -134,7 +134,7 @@ const WAITING_FOLLOWUP_PATTERNS = [
 // Deliberately generous — matched against SYSTEM_PROMPT's actual escalation
 // reply texts (lockout, flooding, cleaning, utilities, noise, extra guests,
 // the generic fallback, ...), not just one or two examples.
-const ESCALATION_PHRASE_RE = /\b(let me check|will get back to you|get back to you|alerting the team|i am alerting|contacting our team|looking into this|look into this|checking on this|we will check|we will look into|will look into|someone (from our team )?will follow up|noted this|will update you|keep you updated|will arrange this|someone is on the way|our team will|i need to check this|sorted)\b/i;
+const ESCALATION_PHRASE_RE = /\b(let me check|will get back to you|get back to you|alerting the team|i am alerting|contacting our team|looking into this|look into this|looking into it|checking on this|we will check|we will look into|will look into|someone (from our team )?will follow up|noted this|will update you|keep you updated|will arrange this|someone is on the way|our team will|i need to check this|sorted)\b/i;
 
 /** True if `text` (a past bot/owner message) reads as having escalated something. */
 function isEscalationMessage(text) {

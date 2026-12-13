@@ -109,8 +109,8 @@ function textWithoutMedia(text, id) {
 
 const MAX_SENDS_PER_MEDIA = 2; // the first send + one resend when the guest didn't get it
 const CHECK_WITH_TEAM = {
-  en: 'Let me check this with the team and get back to you shortly.',
-  ka: 'გადავამოწმებ გუნდთან და მალე მოგწერთ.',
+  en: "I'll check and get back to you.",
+  ka: 'შევამოწმებ და მოგწერთ.',
 };
 
 /**

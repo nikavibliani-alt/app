@@ -40,7 +40,8 @@ const { loadLiveStay, liveContextLines, checkinOpenWithLiveData } = require('./l
 const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, timingSettings, replyDelaySeconds } = require('./botModes');
 const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
-const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn } = require('./extension');
+const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
+const { guardReply, replyLanguageProblem, languageRetryNote, guestLanguage } = require('./replyGuards');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
 const { WAITS_COLLECTION, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatEveryMs, repeatDecision, repeatPayload } = require('./urgentWait');
 const { RTDB_URL, QR_REPEAT, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
@@ -1296,21 +1297,50 @@ exports.whatsappBotWorker = onRequest(
         const text = dropVoiceReplyWhenTextSent(enforceQuoteReply(enforceExtensionReply(p.text, lastExtension?.result), lastQuote), prepared.unanswered);
         // The extension reply's owner alert is sent in code below (with the
         // nights), so an [ESCALATE] the model added is not a second alert.
-        return sentExtensionReply(text, lastExtension?.result) && !p.urgent ? { ...p, text, escalate: false } : { ...p, text };
+        // `extension`: the owner alert goes out after the send, also when a guard changed the wording (night).
+        return sentExtensionReply(text, lastExtension?.result) && !p.urgent ? { ...p, text, escalate: false, extension: true } : { ...p, text };
       };
       // A reply that leaks the model's reasoning ("Wait, the guest is asking...")
       // or holds two answers is never sent: Claude is called once more, and if
       // that reply leaks too, plan.leak makes deliverReply send nothing and
       // alert the owner with the guest's message.
       let usedRaw = aiReply; // the model reply the plan comes from (for bot_decisions)
-      const { plan: planned, retried, firstLeak } = await planWithLeakRetry(aiReply, toPlan, async () => {
-        const retrySystem = buildCachedSystem(renderSystemPrompt(kb), `${guestContext}\n\n${modeContext}\n\n${LEAK_RETRY_NOTE}`);
+      // The same one retry for a reply in the wrong language (replyGuards.js): English or
+      // Georgian, as the guest's newest message decides.
+      const { plan: modelPlan, retried, firstLeak, language: retriedLanguage } = await planWithLeakRetry(aiReply, toPlan, async (note = LEAK_RETRY_NOTE) => {
+        if (note !== LEAK_RETRY_NOTE) console.warn(`whatsappBotWorker: language guard: the reply was not in ${/Georgian/.test(note) ? 'Georgian' : 'English'}, asking Claude again`);
+        const retrySystem = buildCachedSystem(renderSystemPrompt(kb), `${guestContext}\n\n${modeContext}\n\n${note}`);
         const again = await askClaude(retrySystem);
         if (!again.ok) return null;
         console.log(`whatsappBotWorker: Claude usage, leak retry (${again.model}): ${again.usages.map(formatUsage).join(' | ')}`);
         usedRaw = stripTimeLabels(again.text);
         return usedRaw;
+      }, { languageFor: (p) => replyLanguageProblem(p.text, combinedGuestText), languageNote: languageRetryNote });
+      if (retriedLanguage) console.log(`whatsappBotWorker: language guard: ${modelPlan.leak ? 'still the wrong language, nothing will be sent' : 'the second reply is in the right language'}`);
+      // One extra night ("next night", "one more night") the model did not check
+      // (it asked for a date or only said it will check): checked here (extension.js).
+      let onePlan = modelPlan;
+      if (!lastExtension && !modelPlan.leak) {
+        const lang = guestLanguage(combinedGuestText) === 'ka' ? 'ka' : 'en';
+        const text = await oneNightFallbackText(modelPlan, combinedGuestText, lang, (input) => runTool(CHECK_EXTENSION_TOOL.name, input));
+        if (text) {
+          console.log('whatsappBotWorker: one extra night asked, checked in code (the model did not check it), for', phone);
+          onePlan = { ...modelPlan, text, escalate: false, silent: false, extension: !!lastExtension && sentExtensionReply(text, lastExtension.result) };
+        }
+      }
+      // Holding sentences, night wording, a video left unanswered (replyGuards.js).
+      const guarded = guardReply(onePlan, {
+        guestText: combinedGuestText,
+        sent: recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => ({ text: m.content, atMs: toJsDate(m.timestamp)?.getTime() || 0 })),
+        lastOwnerMs: Math.max(-Infinity, ...recentNewestFirst.filter((m) => m.role === 'owner').map((m) => toJsDate(m.timestamp)?.getTime() || 0)),
+        nowMs: Date.now(),
+        hasVideo: prepared.unanswered.some((m) => /\[video\]/i.test(String(m?.content || ''))),
+        // "thanks" / "ok" / a thumbs up after a bot or host message gets no reply.
+        afterReply: recentNewestFirst.some((m) => m.role === 'assistant' || m.role === 'owner'),
       });
+      if (guarded.notes.length) console.log(`whatsappBotWorker: reply guards: ${guarded.notes.join('; ')}, for`, phone);
+      const planned = guarded.plan;
+      const extensionPlanned = !!planned.extension;
       // A guest who cannot get in, and emergencies (urgentWait.js): steps first,
       // without an alert; then one handover with the urgent alert, and at most 3
       // updates, one per 20 minutes. Fixed wording, no sentence twice.
@@ -1367,7 +1397,7 @@ exports.whatsappBotWorker = onRequest(
         return res.sendStatus(200);
       }
       const plan = idSent ? askForUpload(waited.plan, combinedGuestText) : waited.plan;
-      if (retried) console.error(`whatsappBotWorker: reply leaked reasoning (${firstLeak}), called Claude again: ${plan.leak ? `still leaked (${plan.leak}), nothing will be sent` : 'clean reply'}, for`, phone);
+      if (retried) console.error(`whatsappBotWorker: reply blocked (${firstLeak}), called Claude again: ${plan.leak ? `still leaked (${plan.leak}), nothing will be sent` : 'clean reply'}, for`, phone);
       if (plan.videoCapped) console.log('whatsappBotWorker: video/photos already sent twice in this conversation, not sending them again; escalating, for', phone);
       rec.set({
         tags: tagsFromPlan(plan),
@@ -1396,7 +1426,7 @@ exports.whatsappBotWorker = onRequest(
         console.log(`whatsappBotWorker: STOPPED — [SILENT] tag for ${phone}`);
         if (waited.solved) await saveWait(waited);
         await deletePendingIfTokenMatches(db, phone, batchToken);
-        await recordSilent('silent_tag');
+        await recordSilent(plan.silentReason || 'silent_tag');
         return res.sendStatus(200);
       }
 
@@ -1500,7 +1530,7 @@ exports.whatsappBotWorker = onRequest(
       // owner gets WhatsApp + push with the nights. All free: the price and that
       // the guest was sent the link. Otherwise ("check with the host"): each
       // night's state and the reason, plus the escalation alert doc.
-      const extensionAlert = outcome === 'sent' && sentExtensionReply(sent.text, lastExtension?.result) ? lastExtension.alert : null;
+      const extensionAlert = outcome === 'sent' && lastExtension && (extensionPlanned || sentExtensionReply(sent.text, lastExtension.result)) ? lastExtension.alert : null;
       if (extensionAlert) {
         const issue = extensionAlert.ok ? extensionAlert.issue : `${extensionAlert.issue} Guest wrote: ${combinedGuestText}`;
         if (!extensionAlert.ok) {

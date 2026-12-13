@@ -14,14 +14,38 @@
 // The replies are built here so they are exact; the worker sends the owner
 // alert (WhatsApp + push) after the reply reached the guest. Late checkout
 // (a few hours later on the checkout day) is not this: it keeps its scenario.
+//
+// One extra night (owner, 13 Dec: "next night", "one more night", "tomorrow
+// too"): the same check without the 2-night minimum. Free: the price for that
+// night in cash, left in the apartment (the Booking.com regular price minus
+// 15%), and "we'll confirm"; the owner is told. Taken or closed: "already taken" and
+// a normal alert (the owner may have blocked it for this guest). The bot never
+// creates a reservation.
 
 const { quoteStay, stayNightDates, dataAgeMinutes, tbilisiToday, STALE_AFTER_MINUTES } = require('./availability');
 const { placeLabel, cleanParam } = require('./ownerAlert');
+const { isHolding } = require('./replyGuards');
 
 // Knowledge base unit type (kb.units[room].type) -> live_rates / booking_deals type.
 const TYPE_CODES = { triple: 'ROOMS', superior: 'MAXELA', threeBedroom: 'BIG_APT' };
 const MAX_LISTED_NIGHTS = 10;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// One extra night: the Booking.com regular price (bookingHigh) minus 15%, in cash.
+const ONE_NIGHT_DISCOUNT = 0.15;
+const ONE_NIGHT_TAKEN = { en: 'Sorry, that night is already taken.', ka: 'სამწუხაროდ, ეს ღამე უკვე დაკავებულია.' };
+/** The reply when the one extra night is free. */
+function oneNightReply(price, lang) {
+  if (lang === 'ka') return `კარგი ამბავია, ეს ღამე თავისუფალია. ღამის ფასია ${price} ლარი, გადახდა ნაღდი ფულით. თანხა შეგიძლიათ ბინაში დატოვოთ. დადასტურებისთვის დაგიკავშირდებით.`;
+  return `Good news, that night is available. It's ${price} GEL for the night, paid in cash. You can leave the amount in the apartment. We'll confirm with you.`;
+}
+/** The cash price of one extra night from its Booking.com regular price. */
+const oneNightPrice = (bookingHighGel) => Math.round(Number(bookingHighGel) * (1 - ONE_NIGHT_DISCOUNT));
+// The guest asks for exactly one more night ("next night", "one more night", "tomorrow too", "pay for the next night").
+const ONE_NIGHT_RE = /\b(?:(?:the |for )?next night|one more night|1 more night|another night|one extra night|an extra night|one night more|tomorrow (?:too|also|as well)|stay (?:until|till) tomorrow)\b|კიდევ ერთი ღამ|ერთი ღამით კიდევ|ხვალაც დავრჩ|еще (?:одну|на одну) ноч|ещё (?:одну|на одну) ноч/i;
+const wantsOneNight = (text) => ONE_NIGHT_RE.test(String(text || '').replace(/\[[^\]]*\]/g, ' '));
+// The model asked "until which date" (or only said it will check) instead of checking the one night.
+const ASKS_DATE_RE = /until which date|which date would you like|რომელ რიცხვამდე/i;
 
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
 const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -29,8 +53,8 @@ const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864000
 const dayLabel = (ymd) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1]}`;
 
 const CHECK_WITH_HOST = {
-  en: 'Let me check with the host and get back to you shortly.',
-  ka: 'მასპინძელთან შევამოწმებ და მალე მოგწერთ.',
+  en: 'Let me check with the host and get back to you.',
+  ka: 'მასპინძელთან შევამოწმებ და მოგწერთ.',
 };
 // Booking not matched: the full name on the booking (and the date when missing), in one message.
 const NAME_ASK = {
@@ -115,7 +139,7 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
   if (!checkout || !stay.roomCode || !code) {
     if (!stay.nameAsked) {
       const ask = newCheckOut ? NAME_ASK.only : NAME_ASK.withDate;
-      return { result: { ok: true, needName: true, note: `The guest's booking is not matched yet. Ask only, in one short message: ${ask.en} (Georgian: ${ask.ka})` }, alert: null, summary: 'booking not matched: ask for the full name', staleMinutes: null };
+      return { result: { ok: true, needName: true, ask, note: `The guest's booking is not matched yet. Ask only, in one short message: ${ask.en} (Georgian: ${ask.ka})` }, alert: null, summary: 'booking not matched: ask for the full name', staleMinutes: null };
     }
     const when = newCheckOut ? `new checkout ${dayLabel(newCheckOut)}` : 'new checkout not given';
     return { ...checkWithHost('the guest\'s booking is not matched, also not by the name they were asked for, so the nights were not checked', when, `${when[0].toUpperCase()}${when.slice(1)}, booking not found`), staleMinutes: null };
@@ -133,11 +157,12 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
   }
   const guests = Number(stay.guests) > 0 ? Number(stay.guests) : Number(input?.guests) > 0 ? Number(input.guests) : 0;
   if (!guests) {
-    return { result: { ok: true, needGuests: true, note: 'The booking has no guest count: ask only: How many guests will you be? (Georgian: რამდენი სტუმარი იქნებით?)' }, alert: null, summary: 'guest count unknown: ask', staleMinutes: null };
+    return { result: { ok: true, needGuests: true, ask: { en: 'How many guests will you be?', ka: 'რამდენი სტუმარი იქნებით?' }, note: 'The booking has no guest count: ask only: How many guests will you be? (Georgian: რამდენი სტუმარი იქნებით?)' }, alert: null, summary: 'guest count unknown: ask', staleMinutes: null };
   }
 
   const nights = stayNightDates(checkout, newCheckOut);
   const unitLabel = data.deals?.types?.[code]?.label || code;
+  if (nights.length === 1) return oneNightResult({ checkout, newCheckOut, night: nights[0], code, unitLabel, guests, data, nowMs, checkWithHost });
   const head = (states) => `current checkout ${dayLabel(checkout)}, extra nights ${states ? nightsText(states) : nightsRange(nights)} (new checkout ${dayLabel(newCheckOut)}), ${unitLabel}`;
   const pushHead = (states, why) => `Extra nights ${states ? nightsText(states) : nightsRange(nights)}, ${why}`;
   const raw = quoteStay({ checkIn: checkout, checkOut: newCheckOut, adults: guests, children: 0, today: tbilisiToday(nowMs) }, data);
@@ -180,6 +205,46 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
   };
 }
 
+/** One extra night (see the top of this file). */
+function oneNightResult({ checkout, newCheckOut, night, code, unitLabel, guests, data, nowMs, checkWithHost }) {
+  const what = `One extra night ${dayLabel(night)} (new checkout ${dayLabel(newCheckOut)}), ${unitLabel}`;
+  const raw = quoteStay({ checkIn: checkout, checkOut: newCheckOut, adults: guests, children: 0, today: tbilisiToday(nowMs), ignoreMinStay: true }, data);
+  if (!raw.ok) {
+    const why = /in the past/.test(raw.error) ? 'the current checkout is already past' : raw.error;
+    return { ...checkWithHost(why, what, what), staleMinutes: null };
+  }
+  const t = raw.types.find((x) => x.code === code);
+  if (!t) return { ...checkWithHost(`no price data for the ${unitLabel}`, what, what), staleMinutes: null };
+  const age = dataAgeMinutes([t], nowMs);
+  if (age > STALE_AFTER_MINUTES) {
+    const staleMinutes = Number.isFinite(age) ? Math.round(age) : -1;
+    const why = `the price data is ${staleMinutes < 0 ? 'missing' : `${staleMinutes} minutes old`}`;
+    return { ...checkWithHost(why, what, what), staleMinutes };
+  }
+  const note = 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it and no [ESCALATE] tag: the host is told in code.';
+  if (!t.available) {
+    if (!['not_free', 'closed', 'closed_arrival', 'closed_departure'].includes(t.reason)) {
+      return { ...checkWithHost(reasonText(t, { guests, firstNight: night, newCheckOut }), what, what), staleMinutes: null };
+    }
+    const state = t.reason === 'not_free' ? 'taken' : t.reason === 'closed' ? 'closed' : reasonText(t, { guests, firstNight: night, newCheckOut });
+    const line = `${what}: ${state}. The guest was told it is taken; if you blocked it for them, confirm with the guest.`;
+    return {
+      result: { ok: true, available: false, replyEnglish: ONE_NIGHT_TAKEN.en, replyGeorgian: ONE_NIGHT_TAKEN.ka, note },
+      alert: { ok: false, issue: line, pushBody: line },
+      summary: `one extra night ${night}: ${state}, guest told it is taken`,
+      staleMinutes: null,
+    };
+  }
+  const price = oneNightPrice(t.bookingHighGel);
+  const line = `${what}, ${price} GEL, cash left in the apartment, confirm with the guest.`;
+  return {
+    result: { ok: true, available: true, replyEnglish: oneNightReply(price, 'en'), replyGeorgian: oneNightReply(price, 'ka'), note },
+    alert: { ok: true, issue: line, pushBody: line },
+    summary: `one extra night ${night} free: ${price} GEL in cash (Booking.com ${t.bookingHighGel} GEL minus 15%)`,
+    staleMinutes: null,
+  };
+}
+
 /**
  * Runs one check_extension call: loads the data (only when it is needed) and
  * returns { query, result, alert, summary, staleMinutes }. Never throws: a read
@@ -209,6 +274,22 @@ async function runExtensionTool(input, { stay, load, nowMs = Date.now() }) {
   }
 }
 
+/**
+ * One extra night the model did not check: the guest asked for it, and the
+ * reply asks "until which date" or only says it will check. `check(input)` runs
+ * check_extension for one night (-> its result). Returns the text to send in
+ * `lang`, or null to keep the model's reply.
+ */
+async function oneNightFallbackText(plan, guestText, lang, check) {
+  if (!wantsOneNight(guestText) || plan.urgent || plan.angry || plan.silent || plan.step) return null;
+  const text = String(plan.text || '');
+  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
+  if (!ASKS_DATE_RE.test(text) && !(sentences.length && sentences.every(isHolding))) return null;
+  const result = await check({ newCheckOut: '', extraNights: 1, guests: 0 });
+  if (result?.replyEnglish) return lang === 'ka' ? result.replyGeorgian : result.replyEnglish;
+  return result?.ask?.[lang] || null;
+}
+
 /** Push for the owner: { title, body, url, tag }. */
 function extensionPush(alert, { guestName, roomCode, phone }) {
   const name = cleanParam(guestName, 40, 'Guest');
@@ -222,7 +303,7 @@ function extensionPush(alert, { guestName, roomCode, phone }) {
 
 const KA_LETTERS = /[Ⴀ-ჿ]/;
 // A paragraph of the model's own extension reply (or the late checkout wording, never right for extra nights).
-const EXTENSION_PARA = /those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
+const EXTENSION_PARA = /that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
 
 /**
  * Code guard: when check_extension gave a reply and the model's reply has its
@@ -260,6 +341,12 @@ const CHECK_EXTENSION_TOOL = {
 module.exports = {
   TYPE_CODES,
   CHECK_WITH_HOST,
+  ONE_NIGHT_TAKEN,
+  oneNightReply,
+  oneNightPrice,
+  wantsOneNight,
+  oneNightFallbackText,
+  ASKS_DATE_RE,
   NAME_ASK,
   nameAskedIn,
   CHECK_EXTENSION_TOOL,

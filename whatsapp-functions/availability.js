@@ -108,7 +108,7 @@ function queryError({ checkIn, checkOut, adults, children, today }) {
  * 'no_price', 'not_free', 'closed', 'closed_arrival', 'closed_departure', 'min_stay'.
  * `rates` = { CODE: live_rates doc }, `deals` = settings/booking_deals.
  */
-function quoteStay({ checkIn, checkOut, adults, children = 0, today }, { rates = {}, deals = {} } = {}) {
+function quoteStay({ checkIn, checkOut, adults, children = 0, today, ignoreMinStay = false }, { rates = {}, deals = {} } = {}) {
   const error = queryError({ checkIn, checkOut, adults, children, today });
   if (error) return { ok: false, error, types: [] };
   const nights = stayNightDates(checkIn, checkOut);
@@ -135,7 +135,7 @@ function quoteStay({ checkIn, checkOut, adults, children = 0, today }, { rates =
       else if (night.some((n) => num(n.free) < 1)) reason = 'not_free';
       else if (night[0].closedArrival === true) reason = 'closed_arrival';
       else if (byDate[checkOut]?.closedDeparture === true) reason = 'closed_departure';
-      else if (nights.length < minNights) reason = 'min_stay';
+      else if (!ignoreMinStay && nights.length < minNights) reason = 'min_stay';
       else if (night.some((n) => !(num(n.rateGel) > 0))) reason = 'no_price';
       if (reason) return { ...base, reason, unitsFree: reason === 'too_many_guests' || night.some((n) => !n) ? 0 : Math.min(...night.map((n) => num(n.free))) };
 

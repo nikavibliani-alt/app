@@ -126,22 +126,31 @@ const LEAK_RETRY_NOTE = 'Your previous draft for this message was not sent: it c
 
 /**
  * The reply plan after the leak check, with one retry: if the first reply
- * leaks, `retry()` is called once (-> raw reply text, or null when that call
- * failed) and its plan is used; if that one leaks too (or the retry failed),
- * the plan gets `leak` and deliverReply sends nothing. Silent and angry
- * replies send nothing to the guest anyway, so they are not checked.
- * Returns { plan, retried, firstLeak }.
+ * leaks, or is in the wrong language (`languageFor(plan)` -> 'en' | 'ka' | null,
+ * replyGuards.js), `retry(note)` is called once (-> raw reply text, or null when
+ * that call failed) and its plan is used; if that one fails the check too (or
+ * the retry failed), the plan gets `leak` and deliverReply sends nothing.
+ * Silent and angry replies send nothing to the guest anyway, so they are not
+ * checked. Returns { plan, retried, firstLeak, language } (language: the one the
+ * retry asked for, or null).
  */
-async function planWithLeakRetry(firstRaw, toPlan, retry) {
-  const leakOf = (p) => (p.silent || p.angry ? null : findReasoningLeak(p.text));
+async function planWithLeakRetry(firstRaw, toPlan, retry, { languageFor = () => null, languageNote = (lang) => lang } = {}) {
+  const problemOf = (p) => {
+    if (p.silent || p.angry) return null;
+    const leak = findReasoningLeak(p.text);
+    if (leak) return { leak, note: LEAK_RETRY_NOTE, language: null };
+    const lang = p.text ? languageFor(p) : null;
+    return lang ? { leak: `not in ${lang === 'ka' ? 'Georgian' : 'English'}`, note: languageNote(lang), language: lang } : null;
+  };
   const first = toPlan(firstRaw);
-  const firstLeak = leakOf(first);
-  if (!firstLeak) return { plan: first, retried: false, firstLeak: null };
-  const raw = await retry();
-  if (raw === null || raw === undefined) return { plan: { ...first, leak: firstLeak }, retried: true, firstLeak };
+  const firstProblem = problemOf(first);
+  if (!firstProblem) return { plan: first, retried: false, firstLeak: null, language: null };
+  const { leak: firstLeak, language } = firstProblem;
+  const raw = await retry(firstProblem.note);
+  if (raw === null || raw === undefined) return { plan: { ...first, leak: firstLeak }, retried: true, firstLeak, language };
   const second = toPlan(raw);
-  const secondLeak = leakOf(second);
-  return { plan: secondLeak ? { ...second, leak: secondLeak } : second, retried: true, firstLeak };
+  const secondProblem = problemOf(second);
+  return { plan: secondProblem ? { ...second, leak: secondProblem.leak } : second, retried: true, firstLeak, language };
 }
 
 // "Hi, how can I help you?" is only for a bare greeting. When the model opens
