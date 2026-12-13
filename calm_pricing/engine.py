@@ -555,6 +555,8 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                     if okey in own_prices:
                         own_done.add(okey)                       # booked meanwhile: nothing to write
                     if st.get("manual_until") and avail < st.get("avail_at_manual", avail):
+                        if units == 1 and st.get("manual_price") is not None:
+                            st["hand_price"] = st["manual_price"]          # one unit: if the booking is cancelled, your price comes back (see below)
                         for k in ("manual_until", "manual_price", "avail_at_manual"):
                             st.pop(k, None)
                         st["last_engine"] = current
@@ -628,7 +630,12 @@ def run(snapshot: dict, cfg: dict, state: dict | None = None) -> dict:
                         for k in ("manual_until", "manual_price", "avail_at_manual"):
                             st.pop(k, None)
                         st["last_engine"] = current
+                        st.pop("hand_price", None)
                         dec["why"].append("You gave this night back to the engine.")
+                    hand_back = st.pop("hand_price", None)
+                    if hand_back is not None and units == 1 and not st.get("manual_until") and abs(current - hand_back) < 0.5:
+                        # the booking was cancelled and nobody touched the price: it is your price again, not a price for the engine to correct
+                        st["manual_until"], st["manual_price"], st["avail_at_manual"] = MANUAL_FOREVER, current, avail
                     last_eng = st.get("last_engine")
                     if last_eng is not None and abs(current - last_eng) >= 0.5 and not st.get("manual_until"):
                         st["manual_until"] = MANUAL_FOREVER
