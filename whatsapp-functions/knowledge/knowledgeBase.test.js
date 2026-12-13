@@ -365,8 +365,14 @@ const undoHolding = (p) => {
   assert.equal(parts.length - 1, HOLDING_2026_12_13.order.length, 'the holding sentence count');
   return parts.reduce((acc, part, i) => acc + (i ? HOLDING_2026_12_13.before[HOLDING_2026_12_13.order[i - 1]] : '') + part, '');
 };
+// 13 Dec 2026, later (owner): "no one came" after "on their way" or an agreed time is a new situation: urgent waiting.
+const DECISION_CHANGES_2026_12_13_WAITING = [
+  ["A report that no one has come yet is new information, never [SILENT] unless the check above applies. \"No one came\" (or \"nobody is here\", \"still waiting\") after a message that the host is on their way, or after an agreed meeting time has passed, is a NEW situation and the check above does not apply: reply with only [URGENT:WAITING] (the system sends the urgent waiting handover and alerts the host), never [SILENT].",
+   "A report that no one has come yet is new information, never [SILENT] unless the check above applies."],
+];
 const withoutRuleChanges = (p) => {
-  const p1213 = DECISION_CHANGES_2026_12_13.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `13 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, undoHolding(p));
+  const p1213w = DECISION_CHANGES_2026_12_13_WAITING.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `13 Dec waiting change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p);
+  const p1213 = DECISION_CHANGES_2026_12_13.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `13 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, undoHolding(p1213w));
   const p1212 = DECISION_CHANGES_2026_12_12.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `12 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1213);
   const p1209 = DECISION_CHANGES_2026_12_09.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `9 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1212);
   const p1208 = DECISION_CHANGES_2026_12_08.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `8 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, before); }, p1209);
@@ -728,4 +734,9 @@ test('13 Dec: one holding sentence per topic, small supplies, one extra night, v
   assert.ok(p.includes('Reply exactly: Thank you for staying with us. Have a safe trip, we hope to see you again. (In Georgian: გმადლობთ, რომ ჩვენთან დარჩით. ბედნიერ მგზავრობას გისურვებთ, იმედია, კვლავ გნახავთ.)'));
   assert.ok(p.indexOf('Guest says they are checking out today') < p.indexOf('Guest says they have left or checked out'));
   for (const [now] of DECISION_CHANGES_2026_12_13) assert.doesNotMatch(now, /!|—/);
+});
+
+test('13 Dec: "no one came" after "on their way" or an agreed time is new: urgent waiting, never silence', () => {
+  const p = renderSystemPrompt(SEED);
+  assert.ok(p.includes('"No one came" (or "nobody is here", "still waiting") after a message that the host is on their way, or after an agreed meeting time has passed, is a NEW situation and the check above does not apply: reply with only [URGENT:WAITING] (the system sends the urgent waiting handover and alerts the host), never [SILENT].'));
 });
