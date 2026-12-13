@@ -98,6 +98,9 @@ def main(task, dry):
     if task == "raise_audit3":
         import raise_audit3 as m
         return m.main()
+    if task == "orbe2_jan_probe":
+        import orbe2_jan_probe as m
+        return m.main()
     if task == "bookable_probe":
         import bookable_probe as m
         return m.main()
