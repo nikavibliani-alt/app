@@ -128,14 +128,17 @@ test('classifyError', () => {
   assert.equal(classifyError(503, ''), 'server');
 });
 
-test('request body: one model constant, thinking off, no sampling params', async () => {
-  assert.equal(MODEL, 'claude-sonnet-4-6');
+test('request body: one model constant (Sonnet 5.5: medium effort, room for thinking, refusal fallback), no sampling params', async () => {
+  assert.equal(MODEL, 'claude-sonnet-5-5');
   const f = scripted(ok('Hi'));
   await callClaudeWithRetry(base({ fetchImpl: f.fetchImpl }));
   const body = JSON.parse(f.calls[0].body);
   assert.equal(body.model, MODEL);
-  assert.equal(body.max_tokens, 500);
-  assert.deepEqual(body.thinking, { type: 'disabled' });
+  assert.equal(body.max_tokens, 1500);
+  assert.equal(body.thinking, undefined, '"disabled" is a 400 on Sonnet 5.5');
+  assert.deepEqual(body.output_config, { effort: 'medium' });
+  assert.equal(body.fallbacks, 'default');
+  assert.equal(f.calls[0].headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
   for (const p of ['temperature', 'top_p', 'top_k']) assert.ok(!(p in body), `${p} never sent`);
   assert.equal(f.calls[0].headers['anthropic-version'], '2023-06-01');
 });
@@ -185,7 +188,7 @@ test('requestBodyFor: Sonnet 4.6 unchanged; Sonnet 5 and 5.5 ready', () => {
   assert.equal(s5.body.max_tokens, 650, 'new tokenizer: ~30% more tokens');
   const s55 = requestBodyFor('claude-sonnet-5-5', args);
   assert.equal(s55.body.thinking, undefined, '"disabled" is a 400 on Sonnet 5.5');
-  assert.deepEqual(s55.body.output_config, { effort: 'low' });
+  assert.deepEqual(s55.body.output_config, { effort: 'medium' });
   assert.equal(s55.body.max_tokens, 1500);
   assert.equal(s55.body.fallbacks, 'default');
   assert.deepEqual(s55.headers, { 'anthropic-beta': 'server-side-fallback-2026-07-01' });

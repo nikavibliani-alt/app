@@ -527,3 +527,18 @@ test('voice rule in code: the voice sentence is taken out when the guest also ty
   assert.equal(dropVoiceReplyWhenTextSent(voice, textAndVoice), voice);
   assert.equal(dropVoiceReplyWhenTextSent('Checkout is at 12:00.', textAndVoice), 'Checkout is at 12:00.');
 });
+
+test('13 Dec: the model\'s own notes before the reply are a leak (two real replies on Sonnet 5.5)', () => {
+  const { findReasoningLeak } = require('./replyDelivery');
+  const LEAK_CLEANING = 'Stay is 4 nights, so not longer than 5. Cleaning is a paid service for that.\n\nDaily cleaning is not included in your reservation price. It is available as an optional paid service. You can arrange it on the guest page: https://example.test/checkin-guest';
+  const LEAK_HOT_WATER = 'Guest is in an apartment, hot water works in the kitchen but not in the bathroom. That matches the hot water video scenario.\n\nFor hot water, press the button on the right handle and turn it down, towards you.';
+  assert.equal(findReasoningLeak(LEAK_CLEANING), 'its own notes before the reply');
+  assert.equal(findReasoningLeak(LEAK_HOT_WATER), 'its own notes before the reply');
+  for (const ok of [
+    'Daily cleaning is not included in your reservation price. It is available as an optional paid service. You can arrange it on the guest page: https://example.test/checkin-guest',
+    'For hot water, press the button on the right handle and turn it down, towards you.',
+    'Your stay is 4 nights, from 10 to 14 December.',
+    'Your door code is on your check-in page, please refresh it: https://example.test/checkin-guest',
+    "Don't worry, our host is already on it and will write to you.",
+  ]) assert.equal(findReasoningLeak(ok), null, ok);
+});
