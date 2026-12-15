@@ -21,10 +21,14 @@
 // 15%), and "we'll confirm"; the owner is told. Taken or closed: "already taken" and
 // a normal alert (the owner may have blocked it for this guest). The bot never
 // creates a reservation.
+//
+// Special periods (owner, 15 Dec): when that night's minimum stay is above 2
+// (New Year), no cash price: taken or closed is "already taken" with no alert;
+// free is "I'll check and get back to you." and the owner decides (alert).
 
 const { quoteStay, stayNightDates, dataAgeMinutes, tbilisiToday, STALE_AFTER_MINUTES } = require('./availability');
 const { placeLabel, cleanParam } = require('./ownerAlert');
-const { isHolding } = require('./replyGuards');
+const { isHolding, HOLDING_LINE } = require('./replyGuards');
 
 // Knowledge base unit type (kb.units[room].type) -> live_rates / booking_deals type.
 const TYPE_CODES = { triple: 'ROOMS', superior: 'MAXELA', threeBedroom: 'BIG_APT' };
@@ -33,6 +37,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 // One extra night: the Booking.com regular price (bookingHigh) minus 15%, in cash.
 const ONE_NIGHT_DISCOUNT = 0.15;
+// A night whose minimum stay is above this is a special period (New Year): no cash price.
+const SPECIAL_MIN_NIGHTS = 2;
 const ONE_NIGHT_TAKEN = { en: 'Sorry, that night is already taken.', ka: 'სამწუხაროდ, ეს ღამე უკვე დაკავებულია.' };
 /** The reply when the one extra night is free. */
 function oneNightReply(price, lang) {
@@ -222,6 +228,21 @@ function oneNightResult({ checkout, newCheckOut, night, code, unitLabel, guests,
     return { ...checkWithHost(why, what, what), staleMinutes };
   }
   const note = 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it and no [ESCALATE] tag: the host is told in code.';
+  const nightMin = Number(data.rates?.[code]?.nights?.[night]?.minNights) || 0;
+  if (nightMin > SPECIAL_MIN_NIGHTS) {
+    if (!t.available && ['not_free', 'closed', 'closed_arrival', 'closed_departure'].includes(t.reason)) {
+      return { result: { ok: true, available: false, replyEnglish: ONE_NIGHT_TAKEN.en, replyGeorgian: ONE_NIGHT_TAKEN.ka, note }, alert: null, summary: `one extra night ${night}: special period (minimum ${nightMin}), not free, guest told it is taken (no alert)`, staleMinutes: null };
+    }
+    if (t.available) {
+      const line = `${what}: free, special period (minimum stay ${nightMin} nights), decide yourself. The guest was told "${HOLDING_LINE.en.replace(/\.$/, '')}", no price.`;
+      return {
+        result: { ok: true, available: false, replyEnglish: HOLDING_LINE.en, replyGeorgian: HOLDING_LINE.ka, note: `${note} Give no price.` },
+        alert: { ok: false, issue: line, pushBody: `${dayLabel(night)} free, special period (min ${nightMin} nights): decide yourself. Guest told you will check.` },
+        summary: `one extra night ${night} free in a special period (minimum ${nightMin}): the owner decides`,
+        staleMinutes: null,
+      };
+    }
+  }
   if (!t.available) {
     if (!['not_free', 'closed', 'closed_arrival', 'closed_departure'].includes(t.reason)) {
       return { ...checkWithHost(reasonText(t, { guests, firstNight: night, newCheckOut }), what, what), staleMinutes: null };
@@ -303,7 +324,7 @@ function extensionPush(alert, { guestName, roomCode, phone }) {
 
 const KA_LETTERS = /[Ⴀ-ჿ]/;
 // A paragraph of the model's own extension reply (or the late checkout wording, never right for extra nights).
-const EXTENSION_PARA = /that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
+const EXTENSION_PARA = /get back to you|შევამოწმებ და მოგწერთ|that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
 
 /**
  * Code guard: when check_extension gave a reply and the model's reply has its

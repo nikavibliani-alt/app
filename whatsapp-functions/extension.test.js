@@ -181,3 +181,24 @@ test('one extra night: the guard puts the exact reply first, and what the guest 
   for (const t of ['Can l pay now for next night n 3?', 'I want pay for next night.now', 'can we stay one more night?', 'we want to stay tomorrow too', 'შეიძლება კიდევ ერთი ღამით დავრჩეთ?', 'Можно ещё одну ночь?']) assert.ok(wantsOneNight(t), t);
   for (const t of ['we arrive tomorrow night', 'can we stay 2 more nights?', 'the night was noisy', 'what time is checkout tomorrow?']) assert.ok(!wantsOneNight(t), t);
 });
+
+// 15 Dec 2026 (owner): one extra night in a special period (that night's minimum stay above 2, e.g. New Year).
+test('one extra night in a special period: free = "I\'ll check" and the owner decides, no price; taken = "already taken", no alert', () => {
+  const input = { newCheckOut: '', extraNights: 1, guests: 0 };
+  const free = extensionResult(input, stay, data({ '2027-12-15': { minNights: 5 } }), NOW);
+  assert.equal(free.result.replyEnglish, "I'll check and get back to you.");
+  assert.equal(free.result.replyGeorgian, 'შევამოწმებ და მოგწერთ.');
+  assert.doesNotMatch(free.result.replyEnglish + free.result.replyGeorgian + free.result.note, /GEL|ლარი|\d{3}/);
+  assert.equal(free.alert.ok, false);
+  assert.equal(free.alert.issue, 'One extra night 15 Dec (new checkout 16 Dec), Superior Apartment: free, special period (minimum stay 5 nights), decide yourself. The guest was told "I\'ll check and get back to you", no price.');
+  assert.ok(extensionPush(free.alert, { guestName: 'Test Guest', roomCode: '6-4', phone: '' }).body.length <= 180);
+  assert.equal(enforceExtensionReply('Let me see whether that night works and I will get back to you about it.', free.result), free.result.replyEnglish);
+  assert.ok(sentExtensionReply(free.result.replyEnglish, free.result));
+  for (const night of [{ minNights: 5, free: 0 }, { minNights: 5, closed: true }]) {
+    const taken = extensionResult(input, stay, data({ '2027-12-15': night }), NOW);
+    assert.equal(taken.result.replyEnglish, 'Sorry, that night is already taken.');
+    assert.equal(taken.alert, null, 'no alert needed');
+  }
+  // outside special periods the one-night rule stays: minimum 2 = the cash price
+  assert.match(extensionResult(input, stay, data({ '2027-12-15': { minNights: 2 } }), NOW).result.replyEnglish, /170 GEL for the night, paid in cash/);
+});

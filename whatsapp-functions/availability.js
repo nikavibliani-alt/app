@@ -228,6 +228,9 @@ const KA_LETTERS = /[Ⴀ-ჿ]/;
 // A paragraph of the model's own link-only reply (stale data): the link, a unit
 // name, or the "fits / current price" wording.
 const LINK_ONLY_PARA = /booking\.com\/hotel\/|fits? your stay|current prices?|შეესაბამება|მიმდინარე ფას/i;
+// The model's own "nothing free / minimum stay / not possible" wording, and the guest or kitchen questions.
+const NONE_PARA = /nothing (?:is )?(?:free|available)|isn't (?:free|available)|not (?:free|available)|no (?:units?|rooms?|apartments?) (?:is |are )?(?:free|available)|minimum stay|aren't possible|not possible|other dates|თავისუფალი .{0,20}არ|მინიმალური|სხვა თარიღ|ვერ მოხერხდება/i;
+const ASK_PARA = /how many guests|kitchen or without|რამდენი სტუმარი|სამზარეულოთი/i;
 
 /**
  * Code guard for the price reply: when the model's reply quotes prices (it has
@@ -244,6 +247,14 @@ const LINK_ONLY_PARA = /booking\.com\/hotel\/|fits? your stay|current prices?|�
 function enforceQuoteReply(text, quote) {
   if (!quote?.replyEnglish) return text;
   const labels = (quote.options || []).map((o) => o.label).filter(Boolean);
+  if (quote.noneFree) {
+    // Nothing can be offered (owner, 15 Dec): the exact reply first, always; the model's own
+    // availability wording, unit names and guest or kitchen questions are left out, other answers kept.
+    const paras = String(text).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+    const isOwn = (para) => NONE_PARA.test(para) || ASK_PARA.test(para) || labels.some((l) => para.includes(l)) || /:\s*$/.test(para);
+    const built = KA_LETTERS.test(paras.filter(isOwn).join(' ') || paras.join(' ')) ? quote.replyGeorgian : quote.replyEnglish;
+    return [built, ...paras.filter((para) => !isOwn(para))].join('\n\n');
+  }
   if (quote.stale) {
     const paras = String(text).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
     const isLinkPara = (para) => LINK_ONLY_PARA.test(para) || labels.some((l) => para.includes(l));
@@ -262,11 +273,48 @@ function enforceQuoteReply(text, quote) {
   return [built, ...rest].join('\n\n');
 }
 
+// quoteStay gives these only when every night is free: a closed day alone blocks the stay.
+const CLOSED_DAY = ['closed_arrival', 'closed_departure'];
 const unavailableOption = (t) => {
   if (t.reason === 'too_many_guests') return { label: t.label, available: false, reason: 'too many guests for this unit', maxGuests: t.maxGuests };
   if (t.reason === 'min_stay') return { label: t.label, available: false, reason: 'minimum stay not met', minNights: t.minNights };
+  if (CLOSED_DAY.includes(t.reason)) return { label: t.label, available: false, reason: 'dates not possible' };
   return { label: t.label, available: false, reason: 'not free' };
 };
+
+// When nothing can be offered (owner, 15 Dec): the exact reply, built here.
+const NOTHING_FREE = { en: 'Unfortunately nothing is free for those dates. Would you like me to check other dates?', ka: 'სამწუხაროდ, ამ თარიღებზე თავისუფალი ნომერი არ გვაქვს. გსურთ, სხვა თარიღები შევამოწმო?' };
+const DATES_NOT_POSSIBLE = { en: "Sorry, those dates aren't possible. Would you like me to check other dates?", ka: 'სამწუხაროდ, ამ თარიღებზე დაჯავშნა ვერ მოხერხდება. გსურთ, სხვა თარიღები შევამოწმო?' };
+const minStayReply = (n) => ({ en: `For those dates the minimum stay is ${n} nights. Would you like me to check a stay of ${n} nights?`, ka: `ამ თარიღებზე მინიმალური ყოფნა ${n} ღამეა. გსურთ, ${n} ღამეზე შევამოწმო?` });
+
+/**
+ * The reply when none of `types` can be offered, or null (something is free, or
+ * every unit is too small: that keeps its own wording). In this order: units
+ * free but the stay shorter than the check-in night's minimum: the minimum and
+ * an offer to check that many nights (never "not free"); units free but a day
+ * closed to arrival or departure: "those dates aren't possible" (no reason
+ * given); else nothing free (also when a closed day is involved, owner 15 Dec).
+ * Returns { kind, en, ka }.
+ */
+function noneFreeReply(types) {
+  if (!types.length || types.some((t) => t.available)) return null;
+  const fit = types.filter((t) => t.reason !== 'too_many_guests');
+  if (!fit.length) return null;
+  const short = fit.filter((t) => t.reason === 'min_stay');
+  if (short.length) return { kind: 'min_stay', ...minStayReply(Math.min(...short.map((t) => t.minNights))) };
+  if (fit.some((t) => CLOSED_DAY.includes(t.reason))) return { kind: 'dates_not_possible', ...DATES_NOT_POSSIBLE };
+  return { kind: 'nothing_free', ...NOTHING_FREE };
+}
+
+const noneFreeResult = (none, extra = {}) => ({
+  ok: true,
+  available: false,
+  noneFree: none.kind,
+  replyEnglish: none.en,
+  replyGeorgian: none.ka,
+  ...extra,
+  note: 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it. Ask nothing about guests or the kitchen and name no unit. Answer any other question the guest asked after a blank line.',
+});
 
 /**
  * Stale data (older than 30 minutes, or a type's data missing): no price and
@@ -310,6 +358,16 @@ function toolResult(result, nowMs, { kitchen = 'any', guests = 0, stay = null } 
   }
   if (stale) return staleToolResult(chosen.types, kitchen, stay);
   const anyFree = chosen.types.some((t) => t.available);
+  if (!anyFree) {
+    const options = chosen.types.map(unavailableOption);
+    // Nothing with their kitchen choice is free but another unit that fits is: the model says which (no fixed "nothing free").
+    const otherFree = result.types.filter((t) => t.available && !chosen.types.includes(t)).map((t) => t.label);
+    if (otherFree.length) {
+      return { ok: true, stale: false, kitchen, available: false, otherFree, options, note: 'Nothing with the guest\'s kitchen choice is free for those dates, but the units in otherFree are: say which is free and ask whether it would work. Give no price yet.' };
+    }
+    const none = noneFreeReply(chosen.types);
+    if (none) return noneFreeResult(none, { stale: false, kitchen, options });
+  }
   return {
     ok: true,
     stale: false,
@@ -340,25 +398,61 @@ function tbilisiToday(nowMs = Date.now()) {
 // The bot's tool. Fixed text: changing it changes the cached prompt prefix.
 const CHECK_AVAILABILITY_TOOL = {
   name: 'check_availability',
-  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link, from live data. New stays only.',
+  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link, from live data. New stays only. Call it as soon as the dates are known; leave out adults, kitchen and kitchenWords until the guest has said them.',
   input_schema: {
     type: 'object',
     properties: {
       checkIn: { type: 'string', description: 'Check-in date, YYYY-MM-DD' },
       checkOut: { type: 'string', description: 'Checkout date, YYYY-MM-DD' },
-      adults: { type: 'integer', description: 'Number of adults, 1 or more.' },
+      adults: { type: 'integer', description: 'Number of adults, 1 or more; leave out until the guest said it.' },
       children: { type: 'integer', description: 'Number of children, 0 if none (babies not counted).' },
       kitchen: { type: 'string', enum: KITCHEN_CHOICES, description: 'with, without, or any (the guest said it does not matter).' },
       kitchenWords: { type: 'string', description: 'The guest\'s own words for the kitchen choice, copied exactly; empty if not said.' },
     },
-    required: ['checkIn', 'checkOut', 'adults', 'children', 'kitchen', 'kitchenWords'],
+    required: ['checkIn', 'checkOut'],
   },
 };
 
 const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
 // Words that only name a room or apartment do not answer the kitchen question.
 const NOT_A_KITCHEN_ANSWER = /^(?:(?:a|an|the|do|you|have|for|free|room|rooms|apartment|apartments|flat|place|unit|ოთახი|ბინა|\d+|people|persons?|guests?)[\s,.?!]*)+$/i;
-const NEED_KITCHEN = { ok: true, needKitchen: true, note: 'The guest has not said whether they want an apartment with a kitchen or without: give no prices, ask them, and answer any other question they asked in the same message now.' };
+const ASK = {
+  both: { en: 'How many guests will you be, and would you like an apartment with a kitchen or without?', ka: 'რამდენი სტუმარი იქნებით და სამზარეულოთი გსურთ ბინა თუ მის გარეშე?' },
+  guests: { en: 'How many guests will you be?', ka: 'რამდენი სტუმარი იქნებით?' },
+  kitchen: { en: 'Would you like an apartment with a kitchen or without?', ka: 'სამზარეულოთი გსურთ ბინა თუ მის გარეშე?' },
+};
+
+/**
+ * The first check (owner, 15 Dec): the guest gave the dates but not the number
+ * of guests or the kitchen choice. Every quotable unit is checked for the dates
+ * alone (1 guest, any kitchen). Nothing can be offered: the exact reply (nothing
+ * free, the minimum stay, dates not possible), and nothing is asked. Something
+ * free: only the missing questions (ask), no price and no unit. Stale data: only
+ * the questions (the full check then gives the link-only reply).
+ */
+async function datesFirst(query, { load, nowMs, needGuests, needKitchen, kitchenWhy }) {
+  const missing = needGuests && needKitchen ? 'both' : needGuests ? 'guests' : 'kitchen';
+  const askResult = (lead) => ({
+    ok: true, ...(lead === 'free' ? { datesFree: true } : {}), needGuests, needKitchen, ask: ASK[missing],
+    note: `${lead === 'free' ? 'Something is free for those dates. ' : ''}Give no price and name no unit yet. Ask only: ${ASK[missing].en} (Georgian: ${ASK[missing].ka}), and answer any other question the guest asked in the same message.`,
+  });
+  const missingText = `${needGuests ? 'guests' : ''}${needGuests && needKitchen ? ' and ' : ''}${needKitchen ? `kitchen${kitchenWhy && kitchenWhy !== 'no words' ? ` (${kitchenWhy})` : ''}` : ''} missing`;
+  try {
+    const raw = quoteStay({ ...query, adults: 1, children: 0 }, await load());
+    if (!raw.ok) return { query, result: { ok: false, error: raw.error }, summary: `dates first: error: ${raw.error}`, staleMinutes: null };
+    if (!raw.types.length) return { query, result: { ok: false, error: 'no units to check (settings/booking_deals missing)' }, summary: 'dates first: no units to check', staleMinutes: null };
+    const age = dataAgeMinutes(raw.types, nowMs);
+    if (age > STALE_AFTER_MINUTES) {
+      const staleMinutes = Number.isFinite(age) ? Math.round(age) : -1;
+      return { query, result: askResult('stale'), summary: `dates first: stale data (${staleMinutes < 0 ? 'missing' : `${staleMinutes} min old`}), ${missingText}: ask`, staleMinutes };
+    }
+    const none = noneFreeReply(raw.types);
+    if (none) return { query, result: noneFreeResult(none), summary: `dates first: ${none.kind.replace(/_/g, ' ')}${none.kind === 'min_stay' ? ` (${raw.types.find((t) => t.reason === 'min_stay')?.minNights} nights)` : ''}`, staleMinutes: null };
+    return { query, result: askResult('free'), summary: `dates first: something free: ask (${missingText})`, staleMinutes: null };
+  } catch (err) {
+    return { query, result: { ok: false, error: 'availability data could not be read' }, summary: `dates first: load failed: ${err?.message || err}`, staleMinutes: null };
+  }
+}
 
 /**
  * Runs one check_availability call for the bot: loads the data, checks, and
@@ -383,7 +477,8 @@ async function runAvailabilityTool(input, { load, nowMs = Date.now(), guestTexts
   const why = !words ? 'no words'
     : NOT_A_KITCHEN_ANSWER.test(words) ? `"${words}" is not a kitchen answer`
       : Array.isArray(guestTexts) && !guestTexts.some((t) => normText(t).includes(words)) ? `"${words}" not in their messages` : null;
-  if (why) return { query, result: NEED_KITCHEN, summary: `kitchen not given by the guest (${why}): ask`, staleMinutes: null };
+  const needGuests = !(Number.isInteger(query.adults) && query.adults >= 1);
+  if (why || needGuests) return datesFirst(query, { load, nowMs, needGuests, needKitchen: !!why, kitchenWhy: why });
   try {
     const raw = quoteStay(query, await load());
     const stay = { checkIn: query.checkIn, checkOut: query.checkOut, adults: query.adults, children: query.children };

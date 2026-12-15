@@ -149,3 +149,38 @@ test('night: the holding sentence becomes "during the day"', () => {
 });
 
 function W_URGENT() { return parseAiReply('[URGENT:LOCKOUT] [STEP:REFRESH]'); }
+
+// 15 Dec 2026 (owner): we serve no breakfast or food; every food question gets the line, also next to "nothing free".
+test('food: a breakfast question the reply left out gets the fixed line, in the reply\'s language', () => {
+  const { guardReply: g } = require('./replyGuards');
+  const ctx = (guestText) => ({ guestText, sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  const plan = { text: 'Unfortunately nothing is free for those dates. Would you like me to check other dates?' };
+  const out = g(plan, ctx('2 Adults and Kid 16 Years. No Kitchen. But would need breakfast'));
+  assert.equal(out.plan.text, `${plan.text}\n\nWe don't serve breakfast or any meals, but there are cafés and shops nearby.`);
+  assert.ok(!out.plan.escalate);
+  assert.ok(out.notes.includes('food question answered'));
+  const ka = g({ text: 'სამწუხაროდ, ამ თარიღებზე თავისუფალი ნომერი არ გვაქვს.' }, ctx('საუზმე შედის?'));
+  assert.match(ka.plan.text, /\n\nსაუზმეს და კვებას არ გთავაზობთ, თუმცა ახლოს არის კაფეები და მაღაზიები\.$/);
+  // already answered, or no food question: unchanged
+  const answered = { text: "We don't serve breakfast or any meals, but there are cafés and shops nearby." };
+  assert.equal(g(answered, ctx('is breakfast included?')).plan, answered);
+  assert.equal(g(plan, ctx('do you have parking?')).plan, plan);
+  assert.equal(g({ silent: true, text: '' }, ctx('breakfast?')).plan.silent, true);
+});
+
+test('food: "my booking includes breakfast": the booking line and a normal alert, never blaming the guest', () => {
+  const { guardReply: g } = require('./replyGuards');
+  const out = g({ text: 'Thank you for your message.' }, { guestText: 'My booking includes breakfast, what time is it served?', sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  assert.match(out.plan.text, /We don't serve breakfast or meals\. If your booking shows breakfast, it may have been listed that way by another website or a travel agency, please check with them\.$/);
+  assert.equal(out.plan.escalate, true);
+  const ka = g({ text: 'გმადლობთ.' }, { guestText: 'ჩემს ჯავშანში საუზმე შედის', sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  assert.match(ka.plan.text, /საუზმეს და კვებას არ გთავაზობთ\. თუ თქვენს ჯავშანში საუზმე მითითებულია, შესაძლოა ის სხვა ვებგვერდმა ან ტურისტულმა სააგენტომ მიუთითა, გთხოვთ, მათთან გადაამოწმოთ\.$/);
+  assert.doesNotMatch(ka.plan.text, /!/);
+});
+
+test('food: a booking mentioned next to a separate breakfast question gets the plain line, no alert', () => {
+  const { guardReply: g } = require('./replyGuards');
+  const out = g({ text: 'Sure, I can check that.' }, { guestText: 'Can I change the booking dates? Also, do you serve breakfast?', sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  assert.match(out.plan.text, /cafés and shops nearby\.$/);
+  assert.ok(!out.plan.escalate);
+});

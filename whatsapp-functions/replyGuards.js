@@ -40,6 +40,13 @@ const VIDEO_ASK = {
   ka: 'რა შენიშნეთ? გთხოვთ, აღგვიწეროთ შეტყობინებით, რომ დაგეხმაროთ.',
 };
 
+// We serve no breakfast or food (owner, 15 Dec): every food question in the guest's message
+// is answered, also next to "nothing free". A booking that says breakfast: the booking line and a normal alert.
+const FOOD_LINE = { en: "We don't serve breakfast or any meals, but there are cafés and shops nearby.", ka: 'საუზმეს და კვებას არ გთავაზობთ, თუმცა ახლოს არის კაფეები და მაღაზიები.' };
+const FOOD_BOOKED_LINE = { en: "We don't serve breakfast or meals. If your booking shows breakfast, it may have been listed that way by another website or a travel agency, please check with them.", ka: 'საუზმეს და კვებას არ გთავაზობთ. თუ თქვენს ჯავშანში საუზმე მითითებულია, შესაძლოა ის სხვა ვებგვერდმა ან ტურისტულმა სააგენტომ მიუთითა, გთხოვთ, მათთან გადაამოწმოთ.' };
+const FOOD_RE = /\bbreakfast|\bmeals?\b|\b(?:serve|provide|offer|include[sd]?)\s+(?:any\s+)?food\b|\bfood\s+(?:is\s+)?included\b|საუზმ|კვება|завтрак/i;
+const FOOD_ANSWERED_RE = /breakfast|\bmeals?\b|საუზმ|კვებ|завтрак/i;
+const FOOD_BOOKED_RE = /(?:booking|reservation|ჯავშან)[^.?!]{0,40}(?:includ|breakfast|საუზმ|შედის)|\bbooked (?:with|including) breakfast/i;
 const KA_RE = /[Ⴀ-ჿᲐ-Ჿⴀ-⴯]/;
 const LATIN_RE = /[a-z]/i;
 const CYRILLIC_RE = /[Ѐ-ӿ]/;
@@ -267,11 +274,20 @@ function guardReply(plan, ctx) {
       notes.push('night: "during the day"');
     }
   }
+  // A food question the reply left out: the fixed line after the rest.
+  const guestOnly = guestWords(ctx.guestText);
+  if (FOOD_RE.test(guestOnly) && all().length && !FOOD_ANSWERED_RE.test(all().join(' '))) {
+    const booked = FOOD_BOOKED_RE.test(guestOnly);
+    const line = (booked ? FOOD_BOOKED_LINE : FOOD_LINE)[KA_RE.test(all().join(' ')) ? 'ka' : lang];
+    paras = [...paras, [line]];
+    if (booked) alert = true;
+    notes.push(booked ? 'food question answered (booking says breakfast, alert)' : 'food question answered');
+  }
   const text = join(paras);
   const next = text === plan.text ? plan : { ...plan, text };
   return { plan: alert && !next.escalate ? { ...next, escalate: true } : next, notes };
 }
 
 module.exports = {
-  HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, openHoldingTopics, sameTopic, guardReply,
+  FOOD_LINE, FOOD_BOOKED_LINE, HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, openHoldingTopics, sameTopic, guardReply,
 };

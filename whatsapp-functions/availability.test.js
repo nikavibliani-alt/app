@@ -298,7 +298,7 @@ test('test endpoint: needs the secret token, returns the quote and what the bot 
 
 test('tool definition is fixed (part of the cached prompt prefix)', () => {
   assert.equal(CHECK_AVAILABILITY_TOOL.name, 'check_availability');
-  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn', 'checkOut', 'adults', 'children', 'kitchen', 'kitchenWords']);
+  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn', 'checkOut'], '15 Dec: the dates alone are enough for the first check');
   assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.properties.kitchen.enum, ['with', 'without', 'any']);
 });
 
@@ -314,4 +314,100 @@ test('enforceQuoteReply: the full computed list first, then the answer to anythi
   assert.equal(enforceQuoteReply('A, 2 ღამე\nBooking.com-ზე: დაახლოებით 1–2 ლარი', quote), quote.replyGeorgian);
   assert.equal(enforceQuoteReply('How many guests will you be?', quote), 'How many guests will you be?');
   assert.equal(enforceQuoteReply('On Booking.com: about 5–6 GEL', null), 'On Booking.com: about 5–6 GEL');
+});
+
+// 15 Dec 2026 (owner, from a 31 Dec chat): the dates are checked first, before guests or the kitchen are asked.
+const NOTHING_FREE = { en: 'Unfortunately nothing is free for those dates. Would you like me to check other dates?', ka: 'სამწუხაროდ, ამ თარიღებზე თავისუფალი ნომერი არ გვაქვს. გსურთ, სხვა თარიღები შევამოწმო?' };
+const NOT_POSSIBLE = { en: "Sorry, those dates aren't possible. Would you like me to check other dates?", ka: 'სამწუხაროდ, ამ თარიღებზე დაჯავშნა ვერ მოხერხდება. გსურთ, სხვა თარიღები შევამოწმო?' };
+const minStayLine = (n) => ({ en: `For those dates the minimum stay is ${n} nights. Would you like me to check a stay of ${n} nights?`, ka: `ამ თარიღებზე მინიმალური ყოფნა ${n} ღამეა. გსურთ, ${n} ღამეზე შევამოწმო?` });
+const NY = { checkIn: '2027-12-30', checkOut: '2028-01-01' };
+const nyNow = Date.parse('2027-12-15T10:05:00Z');
+const nyLoad = (over = {}, perType = {}) => async () => {
+  const r = rates('2027-12-28', '2028-01-06', over);
+  for (const [code, nights] of Object.entries(perType)) for (const [d, n] of Object.entries(nights)) r[code].nights[d] = { ...r[code].nights[d], ...n };
+  for (const c of Object.keys(r)) r[c].updatedAt = '2027-12-15T10:00:00Z';
+  return { rates: r, deals: REAL_DEALS };
+};
+
+test('dates first: only the dates given, nothing free: the fixed reply, no question about guests or the kitchen', async () => {
+  const out = await runAvailabilityTool(NY, { load: nyLoad({ free: 0 }), nowMs: nyNow });
+  assert.equal(out.result.replyEnglish, NOTHING_FREE.en);
+  assert.equal(out.result.replyGeorgian, NOTHING_FREE.ka);
+  assert.equal(out.result.available, false);
+  assert.equal(out.result.needGuests, undefined);
+  assert.equal(out.result.needKitchen, undefined);
+  assert.match(out.summary, /^dates first: nothing free/);
+  // guests known, kitchen not said: the same
+  const g = await runAvailabilityTool({ ...NY, adults: 3, children: 0 }, { load: nyLoad({ free: 0 }), nowMs: nyNow });
+  assert.equal(g.result.replyEnglish, NOTHING_FREE.en);
+});
+
+test('dates first: something free: ask only what is missing, no price and no unit names', async () => {
+  const one = { ROOMS: { '2027-12-30': { free: 0 } }, BIG_APT: { '2027-12-31': { free: 0 } } };
+  const both = await runAvailabilityTool(NY, { load: nyLoad({}, one), nowMs: nyNow });
+  assert.equal(both.result.datesFree, true);
+  assert.equal(both.result.needGuests, true);
+  assert.equal(both.result.needKitchen, true);
+  assert.deepEqual(both.result.ask, { en: 'How many guests will you be, and would you like an apartment with a kitchen or without?', ka: 'რამდენი სტუმარი იქნებით და სამზარეულოთი გსურთ ბინა თუ მის გარეშე?' });
+  assert.equal('replyEnglish' in both.result, false);
+  assert.doesNotMatch(JSON.stringify(both.result), /GEL|Superior|Triple|Three-Bedroom|booking\.com/);
+  const kitchen = await runAvailabilityTool({ ...NY, adults: 2, children: 0, kitchen: 'any' }, { load: nyLoad(), nowMs: nyNow });
+  assert.deepEqual(kitchen.result.ask, { en: 'Would you like an apartment with a kitchen or without?', ka: 'სამზარეულოთი გსურთ ბინა თუ მის გარეშე?' });
+  assert.equal(kitchen.result.needKitchen, true);
+  assert.equal(kitchen.result.needGuests, false);
+  const guests = await runAvailabilityTool({ ...NY, kitchen: 'without', kitchenWords: 'no kitchen' }, { load: nyLoad(), nowMs: nyNow, guestTexts: ['No Kitchen please'] });
+  assert.deepEqual(guests.result.ask, { en: 'How many guests will you be?', ka: 'რამდენი სტუმარი იქნებით?' });
+  assert.match(guests.summary, /^dates first: something free: ask/);
+});
+
+test('minimum stay: free but too short is never "not free": the minimum and an offer to check that many nights', async () => {
+  const out = await runAvailabilityTool(NY, { load: nyLoad({ minNights: 5 }), nowMs: nyNow });
+  assert.deepEqual([out.result.replyEnglish, out.result.replyGeorgian], [minStayLine(5).en, minStayLine(5).ka]);
+  // full check (guests and kitchen known): the same reply
+  const full = await runAvailabilityTool({ ...NY, adults: 2, children: 0, kitchen: 'with', kitchenWords: 'with kitchen' }, { load: nyLoad({ minNights: 5 }), nowMs: nyNow });
+  assert.equal(full.result.replyEnglish, minStayLine(5).en);
+  assert.doesNotMatch(JSON.stringify(full.result.options), /not free/);
+  // the minimum of the check-in night counts: 5 nights from 30 Dec is offered
+  const five = await runAvailabilityTool({ checkIn: '2027-12-30', checkOut: '2028-01-04', adults: 2, children: 0, kitchen: 'with', kitchenWords: 'with kitchen' }, { load: nyLoad({ minNights: 5 }), nowMs: nyNow });
+  assert.match(five.result.replyEnglish, /^Superior Apartment/);
+});
+
+test('closed to arrival or departure: "those dates aren\'t possible" only when units are free, without the reason', async () => {
+  for (const nights of [{ '2028-01-02': { closedArrival: true } }, { '2028-01-04': { closedDeparture: true } }]) {
+    const per = Object.fromEntries(SHARTAVA.map((c) => [c, nights]));
+    const out = await runAvailabilityTool({ checkIn: '2028-01-02', checkOut: '2028-01-04' }, { load: nyLoad({}, per), nowMs: nyNow });
+    assert.deepEqual([out.result.replyEnglish, out.result.replyGeorgian], [NOT_POSSIBLE.en, NOT_POSSIBLE.ka], JSON.stringify(nights));
+  }
+  assert.doesNotMatch(NOT_POSSIBLE.en + NOT_POSSIBLE.ka, /arrival|departure|closed|!/i);
+  // 15 Dec, owner: nothing free wins, also when a closed day is involved
+  for (const nights of [{ '2028-01-02': { closedArrival: true, free: 0 } }, { '2028-01-03': { free: 0 }, '2028-01-04': { closedDeparture: true } }]) {
+    const per = Object.fromEntries(SHARTAVA.map((c) => [c, nights]));
+    const out = await runAvailabilityTool({ checkIn: '2028-01-02', checkOut: '2028-01-04' }, { load: nyLoad({}, per), nowMs: nyNow });
+    assert.equal(out.result.replyEnglish, NOTHING_FREE.en, JSON.stringify(nights));
+  }
+});
+
+test('full check, nothing with the kitchen choice free but another unit is: say which is free, no fixed "nothing free"', async () => {
+  const per = { ROOMS: { '2027-12-30': { free: 0 } } };
+  const out = await runAvailabilityTool({ ...NY, adults: 3, children: 0, kitchen: 'without', kitchenWords: 'no kitchen' }, { load: nyLoad({}, per), nowMs: nyNow });
+  assert.equal('replyEnglish' in out.result, false);
+  assert.deepEqual(out.result.otherFree, ['Three-Bedroom Deluxe Apartment', 'Superior Apartment']);
+  const none = await runAvailabilityTool({ ...NY, adults: 3, children: 0, kitchen: 'without', kitchenWords: 'no kitchen' }, { load: nyLoad({ free: 0 }), nowMs: nyNow });
+  assert.equal(none.result.replyEnglish, NOTHING_FREE.en);
+});
+
+test('enforceQuoteReply, nothing offered: the exact reply first, no guest or kitchen question, other answers (food) kept', async () => {
+  const { result } = await runAvailabilityTool(NY, { load: nyLoad({ free: 0 }), nowMs: nyNow });
+  const model = "Unfortunately an apartment with a kitchen isn't free for those dates either. Would you like me to check other dates, or an apartment with a kitchen?\n\nHow many guests will you be?\n\nWe don't serve breakfast or any meals, but there are cafés and shops nearby.";
+  assert.equal(enforceQuoteReply(model, result), `${NOTHING_FREE.en}\n\nWe don't serve breakfast or any meals, but there are cafés and shops nearby.`);
+  assert.equal(enforceQuoteReply('სამწუხაროდ, თავისუფალი არაფერი გვაქვს.', result), NOTHING_FREE.ka);
+  assert.equal(enforceQuoteReply(NOTHING_FREE.en, result), NOTHING_FREE.en);
+});
+
+test('15 Dec Georgian lines: formal, no "!", no Latin letters', () => {
+  const { FOOD_LINE, FOOD_BOOKED_LINE } = require('./replyGuards');
+  for (const g of [NOTHING_FREE.ka, NOT_POSSIBLE.ka, minStayLine(5).ka, FOOD_LINE.ka, FOOD_BOOKED_LINE.ka]) {
+    assert.doesNotMatch(g, /[A-Za-z!—]/, g);
+    assert.doesNotMatch(g, /\bშენ|გინდა\b/, 'formal თქვენ only');
+  }
 });
