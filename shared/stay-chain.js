@@ -41,6 +41,9 @@ function stayPhone(r) {
   return d.length >= 9 ? d : '';
 }
 
+/** An Airbnb calendar booking: its name is always "Reserved", so the name says nothing about who is staying. */
+const stayNoGuestName = r => !!r && (r.syncSource === 'airbnb_ical' || stayId(r).startsWith('ical_'));
+
 /** How booking b follows booking a: 'strong' | 'weak' (same unit), 'move' (another unit), 'none'. */
 function stayPairType(a, b) {
   if (!a || !b || stayId(a) === stayId(b) || stayCancelled(a) || stayCancelled(b)) return 'none';
@@ -50,17 +53,19 @@ function stayPairType(a, b) {
   if (!stayRoom(a) || !stayRoom(b)) return 'none';
   const pa = stayPhone(a), pb = stayPhone(b);
   if (pa && pb && pa !== pb) return 'none';
-  if (stayRoom(a) !== stayRoom(b)) return 'move';
+  if (stayRoom(a) !== stayRoom(b)) return stayNoGuestName(a) || stayNoGuestName(b) ? 'none' : 'move';
   return pa && pb ? 'strong' : 'weak';
 }
 
-/** The link between a and the next booking b in the same unit: 'auto' | 'confirmed' | 'pending' | 'rejected' | 'none'. */
+/** The link between a and the next booking b in the same unit: 'auto' | 'confirmed' | 'pending' | 'rejected' | 'none',
+ * or 'manual': a calendar booking, so nothing is linked or suggested until the owner links it by hand. */
 function stayLinkStatus(a, b, decisions) {
   const type = stayPairType(a, b);
   if (type !== 'strong' && type !== 'weak') return 'none';
   const d = decisions && decisions[stayPairKey(a, b)];
   if (d === 'rejected') return 'rejected';
   if (d === 'confirmed') return 'confirmed';
+  if (stayNoGuestName(a) || stayNoGuestName(b)) return 'manual';
   return type === 'strong' ? 'auto' : 'pending';
 }
 
@@ -72,7 +77,7 @@ function stayBest(list) {
 }
 function stayNextOf(from, pool, decisions, used) {
   return stayBest((pool || []).filter(r => !used.has(stayId(r)) && stayOut(r))
-    .map(r => ({ r, status: stayLinkStatus(from, r, decisions) })).filter(x => x.status !== 'none' && x.status !== 'rejected'));
+    .map(r => ({ r, status: stayLinkStatus(from, r, decisions) })).filter(x => !['none', 'rejected', 'manual'].includes(x.status)));
 }
 function stayPrevOf(to, pool, decisions, used) {
   return stayBest((pool || []).filter(r => !used.has(stayId(r)) && stayIn(r))

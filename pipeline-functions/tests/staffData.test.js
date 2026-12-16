@@ -172,3 +172,16 @@ test('the next-arrival marker keeps the day it was cleaned (the stale-marker che
   const s = d['hk_status/6-1_2026-10-15'];
   assert.deepEqual([s.arrivalMirror, s.mirroredFrom], [true, '2026-10-12']);
 });
+
+test('the cleaner page never gets "same guest continues" for two calendar bookings unless it was linked by hand', async () => {
+  const d = seed();
+  for (const id of ['reservations/r1', 'reservations/r2']) delete d[id];
+  delete d['stay_links/r1_r2'];
+  const cal = (checkin, checkout) => ({ roomCode: '6-1', checkin, checkout, guest: 'Reserved', syncSource: 'airbnb_ical' });
+  d['reservations/ical_one'] = cal('2026-10-10', '2026-10-12');
+  d['reservations/ical_two'] = cal('2026-10-12', '2026-10-15');
+  const flags = async () => (await q(d, 'reservations')).docs.map(x => x.data.continues);
+  assert.deepEqual(await flags(), [false, false]);
+  d['stay_links/ical_one__ical_two'] = { status: 'confirmed' };
+  assert.deepEqual((await flags()).sort(), [false, true]);
+});

@@ -81,7 +81,8 @@ async function runStayLinks(ctx, id, before, after) {
     const res = await ctx.upsertLink(key, existing => {
       const same = existing && existing.kind === kind;
       const answered = same && kind === 'extension' && (existing.status === 'confirmed' || existing.status === 'rejected');
-      const status = kind === 'move' ? 'moved' : (answered ? existing.status : (type === 'strong' ? 'auto' : 'pending'));
+      // the rule without answers says what an unanswered pair is; 'manual' (calendar booking) is stored but never notified
+      const status = kind === 'move' ? 'moved' : (answered ? existing.status : S.stayLinkStatus(a, b, {}));
       const data = {
         kind, status, prevId: a.id, nextId: b.id, fromUnit: room(a), unit: room(b),
         prevCheckin: inDay(a), prevCheckout: outDay(a), nextCheckin: inDay(b), nextCheckout: outDay(b),

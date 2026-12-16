@@ -165,3 +165,15 @@ test('a failed push is not marked as sent, so the next write tries again', async
   await run(ctx, 'B', null, base.reservations.B);
   assert.equal(w.pushes.length, 1);
 });
+
+test('calendar bookings ("Reserved", no real name): no automatic link, no push; a link made by hand is kept', async () => {
+  const cal = (checkin, checkout) => ({ roomCode: 'abashidze', checkin, checkout, guest: 'Reserved', syncSource: 'airbnb_ical' });
+  const w = world({ ical_one: cal('2026-12-21', '2026-12-29') });
+  await w.write('ical_two', cal('2026-12-29', '2027-01-02'));
+  assert.equal(w.links.ical_one__ical_two.status, 'manual');
+  assert.equal(w.pushes.length, 0);
+  w.links.ical_one__ical_two.status = 'confirmed';
+  await w.write('ical_two', { checkout: '2027-01-03' });
+  assert.equal(w.links.ical_one__ical_two.status, 'confirmed');
+  assert.equal(w.pushes.length, 0);
+});

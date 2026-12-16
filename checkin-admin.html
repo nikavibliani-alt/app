@@ -4085,7 +4085,7 @@ function rebuildFormMaps(){
 /* ── Back-to-back stays (shared/stay-chain.js). The links are worked out here from the bookings; stay_links holds the
    owner's answers (confirmed / rejected) and the trigger's notes. ── */
 let stayLinkDocs={},_stayDec={},_stayIdx=new Map();
-const _stayRank={rejected:1,pending:2,auto:3,confirmed:3};
+const _stayRank={manual:0,rejected:1,pending:2,auto:3,confirmed:3};
 function stayJoined(status){return status==='auto'||status==='confirmed';}
 function rebuildStayIndex(){
   _stayIdx=new Map();
@@ -4117,6 +4117,8 @@ function stayButtons(a,b){
   const call=status=>`event.stopPropagation();window.stayDecide('${jsArg(a.id)}','${jsArg(b.id)}','${status}')`;
   return `<div class="stay-btns"><button type="button" class="btn btn-primary" onclick="${call('confirmed')}">Link</button><button type="button" class="btn" onclick="${call('rejected')}">Not the same guest</button></div>`;
 }
+/* calendar bookings have no guest name: nothing is suggested, the owner can still join two of them */
+function stayLinkButton(a,b){return `<div class="stay-btns"><button type="button" class="btn" onclick="event.stopPropagation();window.stayDecide('${jsArg(a.id)}','${jsArg(b.id)}','confirmed')">Link as one stay</button></div>`;}
 function stayCardHtml(grp){
   let out='';
   for(const r of grp){
@@ -4125,6 +4127,7 @@ function stayCardHtml(grp){
     const room=grp.length>1?r.roomCode+': ':'';
     const p=idx.prev;
     if(p&&stayJoined(p.status))out+=`<div class="stay-chip">${esc(room)}Extension of ${esc(fmtDate(stayOfRes(p.res).start))} – ${esc(fmtDate(p.res.checkout))}</div>`;
+    else if(p&&p.status==='manual')out+=`<div class="stay-ask">${stayLinkButton(p.res,r)}</div>`;
     else if(p&&p.status==='pending')out+=`<div class="stay-ask"><div class="stay-ask__q">${esc(room)}Confirm extension?</div>${stayButtons(p.res,r)}</div>`;
     for(const other of [idx.movedFrom,idx.movedTo])if(other)out+=`<div class="stay-chip stay-chip--check">${esc(room)}Same guest in ${esc(other.roomCode)} - check</div>`;
   }
@@ -4135,7 +4138,7 @@ function stayStillRuns(booking,today){
   for(let r=booking,i=0;r&&i<30;i++){
     if((r.checkout||'')>=today)return true;
     const next=_stayIdx.get(r.id)?.next;
-    r=next&&next.status!=='rejected'?next.res:null;
+    r=next&&next.status!=='rejected'&&next.status!=='manual'?next.res:null;
   }
   return false;
 }
@@ -4169,6 +4172,7 @@ function stayDetailHtml(res,i){
   const between=(a,b)=>{
     const status=stayLinkStatus(a,b,_stayDec);
     if(stayJoined(status))return `<div class="stay-link"><span>${status==='auto'?'Linked automatically':'Confirmed by you'}</span>${small(a,b,'rejected','Unlink')}</div>`;
+    if(status==='manual')return `<div class="stay-link"><span>Not linked</span></div>${stayLinkButton(a,b)}`;
     if(status==='pending')return `<div class="stay-link"><span>Confirm extension?</span></div>${stayButtons(a,b)}`;
     return `<div class="stay-link"><span>Not linked: you said not the same stay</span>${small(a,b,'confirmed','Link again')}</div>`;
   };
