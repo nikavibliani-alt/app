@@ -13,6 +13,7 @@
 // extension offer of its own: "We'll check and get back to you." and an alert.
 
 const { HOLDING_LINE, isHolding, sentencesOf } = require('./replyGuards');
+const { isWaitingNudge } = require('./ownerSilence');
 
 const OWNER_HANDLING_MINUTES = 20;
 const DEAL_LOOKBACK_DAYS = 14;
@@ -120,7 +121,21 @@ function leftToHostLines(messagesNewestFirst, opts) {
   return [`LEFT TO THE HOST: these earlier guest messages came in while the host was handling the chat and are left to the host: ${quoted}. Do not answer them or bring them up; answer only the guest's newest message (an open emergency in the lines above keeps its flow).`];
 }
 
+// A "Hello?" chasing messages left to the host (owner, 17 Dec): when the host has
+// not written in the chat for 60 minutes, a push to the host only, nothing to the
+// guest; under 60 minutes, silence.
+const NUDGE_PUSH_AFTER_MINUTES = 60;
+const MORE_NUDGES = [/^any news\b/i, /^waiting\b/i, /^(?:please )?(?:answer|reply)\b/i, /^hello\s+again[?!.]*$/i];
+
+/** null (not such a nudge: the normal reply), 'silent' or 'push'. */
+function heldNudgeAction({ held = [], guestText, lastOwnerMs, nowMs }) {
+  if (!held.length) return null;
+  const parts = String(guestText || '').replace(/([?!.])\s+/g, '$1\n').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!parts.length || !parts.every((l) => isWaitingNudge(l) || (l.length <= 60 && MORE_NUDGES.some((re) => re.test(l))))) return null;
+  return !Number.isFinite(lastOwnerMs) || nowMs - lastOwnerMs >= NUDGE_PUSH_AFTER_MINUTES * 60 * 1000 ? 'push' : 'silent';
+}
+
 module.exports = {
   OWNER_HANDLING_MINUTES, DEAL_LOOKBACK_DAYS, HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, handlingGuard, ownerDealIn, dealGuard, repeatsHost,
-  quietPlan, leftToHost, leftToHostLines,
+  quietPlan, leftToHost, leftToHostLines, heldNudgeAction, NUDGE_PUSH_AFTER_MINUTES,
 };

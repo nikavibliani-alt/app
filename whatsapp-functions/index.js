@@ -42,7 +42,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
 const { guardReply, replyLanguageProblem, languageRetryNote, guestLanguage } = require('./replyGuards');
-const { HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, DEAL_LOOKBACK_DAYS, handlingGuard, ownerDealIn, dealGuard, quietPlan, leftToHostLines } = require('./ownerHandling');
+const { HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, DEAL_LOOKBACK_DAYS, handlingGuard, ownerDealIn, dealGuard, quietPlan, leftToHost, leftToHostLines, heldNudgeAction } = require('./ownerHandling');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
 const { WAITS_COLLECTION, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatEveryMs, repeatDecision, repeatPayload } = require('./urgentWait');
 const { RTDB_URL, QR_REPEAT, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
@@ -1207,6 +1207,27 @@ exports.whatsappBotWorker = onRequest(
         console.warn('whatsappBotWorker: the host\'s recent messages could not be read:', err?.message || err);
       }
       if (ownerDeal) console.log('whatsappBotWorker: the host made a deal in this chat (last 14 days): no price or offer of our own, for', phone);
+      // A "Hello?" chasing messages left to the host (owner, 17 Dec): nothing to the guest;
+      // when the host has not written here for 60 minutes, one push to the host.
+      const nudge = quiet || wait ? null : heldNudgeAction({
+        held: leftToHost(recentNewestFirst, { muteMinutes: ownerMuteMinutes, nowMs: Date.now(), batchTexts: pending.messages || [] }),
+        guestText: combinedGuestText,
+        lastOwnerMs: toJsDate(lastOwnerMsg?.timestamp)?.getTime() ?? NaN,
+        nowMs: Date.now(),
+      });
+      if (nudge) {
+        const ownerAtMs = toJsDate(lastOwnerMsg?.timestamp)?.getTime();
+        if (nudge === 'push' && await claimOncePerStay(db, `held_nudge_${phone}_${ownerAtMs || 'none'}`)) {
+          const mins = Number.isFinite(ownerAtMs) ? Math.round((Date.now() - ownerAtMs) / 60000) : null;
+          await pushOwnerAlert({ kind: 'escalation', guestName, roomCode: bookingRoom, guestText: combinedGuestText, phone, reason: `Guest is waiting for your answer${mins ? ` (you last wrote ${mins} min ago)` : ''}` });
+          console.log('whatsappBotWorker: guest is chasing messages left to the host, push sent to the host, nothing to the guest, for', phone);
+        } else {
+          console.log(`whatsappBotWorker: STOPPED — guest is chasing messages left to the host (${nudge === 'push' ? 'push already sent' : 'host wrote under 60 min ago'}), nothing sent, for`, phone);
+        }
+        await deletePendingIfTokenMatches(db, phone, batchToken);
+        await recordSilent(nudge === 'push' ? 'left_to_host_push' : 'left_to_host_nudge');
+        return res.sendStatus(200);
+      }
       const guestContext = [
         `Guest name: ${guestName}`,
         `Room/apartment type: ${roomCode || 'unknown'}`,

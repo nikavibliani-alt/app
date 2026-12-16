@@ -110,3 +110,23 @@ test('after the quiet time, the guest\'s messages from it are left to the host a
   // Older than a day: not listed.
   assert.deepEqual(leftToHost(newestFirst, { ...opts, nowMs: T0 + 25 * 60 * MIN }), []);
 });
+
+// Owner, 17 Dec: a "Hello?" chasing messages left to the host. The host has not
+// written in the chat for 60 minutes: a push to the host only, nothing to the
+// guest. Under 60 minutes: silence, as before.
+const { heldNudgeAction, NUDGE_PUSH_AFTER_MINUTES } = require('./ownerHandling');
+
+test('a "Hello?" chasing messages left to the host: a push after 60 minutes, else silence', () => {
+  assert.equal(NUDGE_PUSH_AFTER_MINUTES, 60);
+  const held = ['how much should I pay?'];
+  const base = { held, lastOwnerMs: T0, nowMs: T0 + 61 * MIN };
+  for (const guestText of ['Hello? Are you there?', 'hello??', '???', 'Any update?', 'Hi\nStill waiting']) {
+    assert.equal(heldNudgeAction({ ...base, guestText }), 'push', guestText);
+    assert.equal(heldNudgeAction({ ...base, guestText, nowMs: T0 + 59 * MIN }), 'silent', guestText);
+  }
+  assert.equal(heldNudgeAction({ ...base, guestText: 'Hello?', nowMs: T0 + 60 * MIN }), 'push');
+  // A real new question, or nothing left to the host: the normal reply.
+  assert.equal(heldNudgeAction({ ...base, guestText: 'What is the WiFi password?' }), null);
+  assert.equal(heldNudgeAction({ ...base, guestText: 'Hello? What is the WiFi password?' }), null);
+  assert.equal(heldNudgeAction({ ...base, held: [], guestText: 'Hello?' }), null);
+});
