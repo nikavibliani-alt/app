@@ -38,3 +38,23 @@ jobs:
           MINIHOTEL_PASS:           ${{ secrets.MINIHOTEL_PASS }}
           GITHUB_TOKEN:             ${{ secrets.GITHUB_TOKEN }}
         run: python minihotel_reservation_sync.py
+
+      # Apartments that are not in MiniHotel: bookings come from their Airbnb calendar (feed list: config/ical_feeds).
+      # It runs even when the MiniHotel sync failed, and never fails or holds up the job.
+      - name: Import Airbnb calendar bookings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python scripts/airbnb_ical_sync.py
+
+      # Last step, after all bookings are in. Keeps the next-arrival "ready" markers in hk_status right: resets the
+      # ones a new booking made wrong, and marks a gap booking that can use the cleaning the room already has.
+      - name: Update room-ready markers
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python scripts/reset_stale_mirrors.py
