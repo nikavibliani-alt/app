@@ -38,6 +38,17 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 
 ---
 
+## Airbnb calendar bookings (apartments not in MiniHotel)
+
+`scripts/airbnb_ical_sync.py`, a step in the same workflow (after the MiniHotel sync, also when that sync fails; never fails the job).
+
+- Feed list: Firestore `config/ical_feeds` = `{feeds: [{roomCode, url}]}`. Change the link there. The links are private: never put one in this repo or a log.
+- Writes `reservations/ical_<uid>` with `syncSource: airbnb_ical`; skips "Not available" / "blocked" days.
+- A booking that has not ended and left the feed gets `status: CANCELLED` (never deleted); if it returns it is `OK` again. If most coming bookings vanish at once, none is cancelled.
+- The MiniHotel sync does not touch these documents (`tests/calm/test_sync_leaves_ical.py`).
+- Errors: workflow log + `system_logs` (`controller: AirbnbIcalSync`). Check by hand: `python scripts/airbnb_ical_sync.py --dry-run` (gcloud login).
+- Tests: `python3 scripts/test_airbnb_ical_sync.py`.
+
 ## Other scheduled jobs
 
 | Job | Trigger |

@@ -20,7 +20,7 @@ const LINK_FIELDS = ['active', 'name', 'teamId', 'teamIds', 'canReportDamage', '
 const BOOKING_FIELDS = ['checkin', 'checkout', 'status', 'checkoutTime', 'checkinTime'];
 const FORM_FIELDS = ['aptId', 'arrivalDate', 'checkoutDate', 'expectedCheckInWindow', 'expectedCheckInTime', 'guests',
   'guestConfirmedCheckout', 'companionGuest'];
-const DONE_FIELDS = ['done', 'roomCode', 'date', 'updatedAt', 'doneBy', 'doneByLinkId', 'doneAt', 'arrivalMirror', 'mirrorOf', 'source'];
+const DONE_FIELDS = ['done', 'roomCode', 'date', 'updatedAt', 'doneBy', 'doneByLinkId', 'doneAt', 'arrivalMirror', 'mirroredFrom', 'mirrorOf', 'source'];
 const REPORT_FIELDS = ['reportId', 'roomCode', 'reportDate', 'createdAt', 'clientCreatedAt', 'categories', 'description', 'urgent',
   'photos', 'photoCount', 'roomDoneAt', 'doneBeforeReport', 'claimDeadline', 'checkout'];   // 'guest' is filled in by the server
 const REPORT_SHOWN = ['roomCode', 'reportDate', 'clientCreatedAt', 'categories', 'description', 'urgent'];

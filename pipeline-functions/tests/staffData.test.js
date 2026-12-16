@@ -164,3 +164,11 @@ test('a photo address must be https: nothing else is stored', async () => {
   await run(d, { op: 'update', col: 'hk_status', id: '6-1_2026-10-12', data: { readyPhotos: { __arrayUnion: [bad[0], good] } } });
   assert.deepEqual(d['hk_status/6-1_2026-10-12'].readyPhotos, { union: [good] });
 });
+
+test('the next-arrival marker keeps the day it was cleaned (the stale-marker check needs it)', async () => {
+  const d = seed();
+  const r = await run(d, { op: 'set', col: 'hk_status', id: '6-1_2026-10-15', merge: true, data: { done: true, roomCode: '6-1', date: '2026-10-15', arrivalMirror: true, mirroredFrom: '2026-10-12' } });
+  assert.equal(r.ok, true);
+  const s = d['hk_status/6-1_2026-10-15'];
+  assert.deepEqual([s.arrivalMirror, s.mirroredFrom], [true, '2026-10-12']);
+});

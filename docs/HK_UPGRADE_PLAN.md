@@ -230,6 +230,10 @@ Files: checkin-admin.html HK tab, plus a minimal matching change in hk-app.html,
 - Backfill (10 Dec): 6 existing mirrors dated today or later were flagged (written within 3 s of an earlier Done). `7-1_2026-12-30` (written 8 Nov, 20 s after the nearest Done) was not matched and is unchanged.
 - OPEN (not built, waiting for Nika): a stale mirror (a stay now sits between `mirroredFrom` and its date) still has `done:true`, so the guest unlock (today's or yesterday's `done`: "unlocked early" from 11:00) and `whatsapp_checkin_ready.py` treat the room as ready, and a real Done on that day does not flip false→true, so no room-ready WhatsApp. Proposed: a small scheduled script, run after the reservation sync, sets stale mirrors to `done:false`.
 
+### Abashidze bookings come from its Airbnb calendar (done)
+- The old import ran inside SleepyPMS.html (not deployed any more). Now `scripts/airbnb_ical_sync.py`, see docs/OPERATIONS.md.
+- Since the lock-down the cleaner server (`staffData`) dropped `mirroredFrom`, so the stale-marker check could not judge cleaners' markers. Fixed in code; needs a `staffData` deploy.
+
 ### Cleaners can press Done only on the day (done)
 - cleaner.html: the Done button is active only for a card dated TODAY or earlier (Tbilisi date). Yesterday and overdue carry-over rooms stay pressable for late marking. On future day tabs the button is greyed out and disabled and reads "Tomorrow" (or dd.mm for later days) with the line "Done only on the day" (Georgian: "ხვალ" / "მზადაა მხოლოდ იმ დღეს"). An already-Done future card shows "Done" with Undo disabled.
 - `toggleHkDone` returns immediately when `dateStr` is after today (old cached page, fast double tap). The Done contract itself is unchanged; the admin HK tab is unchanged (admin can still mark any day).
