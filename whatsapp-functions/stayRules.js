@@ -138,12 +138,15 @@ function checkinDayLines(checkin, timing = {}) {
  * towel requests, a shorter one the paid cleaning reply (see the prompt).
  * No lines when either date is unknown or the dates make no sense.
  */
+const TOWEL_WEEKLY_FROM_NIGHTS = 10;
 function stayLengthLines(stay = {}, overNights = 5) {
   const nights = stayNights(stay);
   if (!Number.isFinite(nights)) return [];
   return [
     `Length of this stay: ${nights} night${nights === 1 ? '' : 's'} (the whole stay, back-to-back bookings counted together; computed in code)`,
     `Stay is longer than ${overNights} nights: ${nights > overNights ? 'yes' : 'no'}`,
+    // Towels (owner, 16 Dec): a free change once a week from 10 nights.
+    `Stay is ${TOWEL_WEEKLY_FROM_NIGHTS} nights or more (free weekly towel change): ${nights >= TOWEL_WEEKLY_FROM_NIGHTS ? 'yes' : 'no'}`,
   ];
 }
 

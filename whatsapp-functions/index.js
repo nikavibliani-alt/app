@@ -42,6 +42,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
 const { guardReply, replyLanguageProblem, languageRetryNote, guestLanguage } = require('./replyGuards');
+const { HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, DEAL_LOOKBACK_DAYS, handlingGuard, ownerDealIn, dealGuard, quietPlan, leftToHostLines } = require('./ownerHandling');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
 const { WAITS_COLLECTION, REPEAT_KINDS, openWait, recentEmergency, awaitsDoorAnswer, needsQrCheck, SAID_WINDOW_MS, waitContextLines, applyWait, quietWait, newRepeat, repeatEveryMs, repeatDecision, repeatPayload } = require('./urgentWait');
 const { RTDB_URL, QR_REPEAT, QR_WAIT_ID, readQrState, qrAlert, staleKey, dueSoonSeconds } = require('./qrWatch');
@@ -924,9 +925,47 @@ exports.whatsappBotWorker = onRequest(
       // nothing and stays silent). But a real emergency must not wait (owner, 13
       // Dec): the first run of the batch ("quiet") still works out the reply and,
       // when that is a new urgent alert, tells the owner, and only the owner.
-      const quiet = decision.action === 'defer';
+      // What the guest wrote in the quiet time is never answered after it ends (owner,
+      // 17 Dec): a batch that began in it keeps the quiet rules even when this run
+      // comes after the end, and when the guest wrote again after the end, only
+      // those new messages are answered. Only the emergency flow is kept for the end.
+      let ownerBeforeBatchMs = NaN;
+      if (decision.action === 'proceed' && batchStartDate) {
+        const before = await convoMessagesRef.where('role', '==', 'owner').where('timestamp', '>=', new Date(batchStartDate.getTime() - ownerMuteMinutes * 60 * 1000)).get();
+        const times = before.docs.map((d) => toJsDate(d.data().timestamp)?.getTime()).filter((ms) => Number.isFinite(ms) && ms < batchStartDate.getTime());
+        if (times.length) ownerBeforeBatchMs = Math.max(...times);
+      }
+      const quietRun = quietPlan({
+        decision,
+        nowMs: Date.now(),
+        batchStartMs: batchStartDate ? batchStartDate.getTime() : NaN,
+        lastMessageMs: toJsDate(pending.lastMessageAt)?.getTime() ?? NaN,
+        latestOwnerMs: decision.action === 'defer' ? NaN : ownerBeforeBatchMs,
+        muteMinutes: ownerMuteMinutes,
+        quietChecked: pending.quietCheckedFor === batchToken,
+      });
+      if (quietRun.keepFromMs) {
+        // Keep only the guest's messages from after the quiet time, then answer them in a fresh run.
+        const after = (await convoMessagesRef.where('role', '==', 'user').where('timestamp', '>=', new Date(quietRun.keepFromMs)).get()).docs
+          .map((d) => d.data())
+          .sort((a, b) => (toJsDate(a.timestamp)?.getTime() || 0) - (toJsDate(b.timestamp)?.getTime() || 0));
+        const texts = after.map((m) => String(m.content || '')).filter(Boolean);
+        const kept = texts.length ? texts : (pending.messages || []).slice(-1);
+        const startAt = toJsDate(after[0]?.timestamp) || new Date(quietRun.keepFromMs);
+        const rewritten = await db.runTransaction(async (tx) => {
+          const now = await tx.get(pendingRef);
+          if (!now.exists || now.data().batchToken !== batchToken) return false;
+          tx.update(pendingRef, { messages: kept, batchStartedAt: startAt, quietCheckedFor: FieldValue.delete(), waitUpdateFor: FieldValue.delete() });
+          return true;
+        });
+        console.log(`whatsappBotWorker: messages from the host's quiet time left to the host, ${kept.length} newer message(s) answered in a fresh run, for`, phone);
+        if (rewritten) await enqueueBotWorker({ phone, batchToken, delaySeconds: 0 });
+        return res.sendStatus(200);
+      }
+      const quiet = quietRun.quiet;
+      const quietEndMs = quiet ? quietRun.endMs : NaN;
       const deferToMuteEnd = async () => {
-        const deferSeconds = Math.max(0, Math.ceil((decision.deferUntilMs - Date.now()) / 1000)) + 2;
+        const deferSeconds = Math.max(0, Math.ceil((quietEndMs - Date.now()) / 1000)) + 2;
         console.log('whatsappBotWorker: DEFERRED — owner mute active, re-enqueueing in', deferSeconds, 's for', phone);
         await enqueueBotWorker({ phone, batchToken, delaySeconds: deferSeconds });
         return res.sendStatus(200);
@@ -977,7 +1016,6 @@ exports.whatsappBotWorker = onRequest(
           || (!wait && isWaitingFollowUpAfterEscalation(combinedGuestText, lastOwnerMsg.content))
           || (!wait && isNonTextPlaceholderOnly(combinedGuestText))
         )) {
-          if (quiet) return await deferToMuteEnd();
           console.log('whatsappBotWorker: STOPPED — owner continuation silence (within window + short ack/waiting nudge/non-text) for', phone);
           await deletePendingIfTokenMatches(db, phone, batchToken);
           await recordSilent('owner_recently_active');
@@ -989,7 +1027,6 @@ exports.whatsappBotWorker = onRequest(
       // already closed the topic in the immediately preceding turn.
       // ("Yes" to "Are you at the glass door?" is an answer, not an "okay".)
       if (!(wait && isWaitingNudge(combinedGuestText)) && !awaitsDoorAnswer(wait) && shouldStaySilentFromHistory(recentNewestFirst, combinedGuestText)) {
-        if (quiet) return await deferToMuteEnd();
         console.log('whatsappBotWorker: STOPPED — short-ack-after-owner/assistant silence for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('closed_topic');
@@ -1039,7 +1076,13 @@ exports.whatsappBotWorker = onRequest(
       const bookingRoom = roomCode || guestMatch?.form?.aptId || '';
       const otherProperty = otherPropertyForRoom(bookingRoom);
       rec.set({ room: bookingRoom || null, property: propertyForRoom(bookingRoom) });
-      if (otherProperty && quiet) return await deferToMuteEnd();
+      if (otherProperty && quiet) {
+        // The host is in this chat already: nothing is kept for the end of the quiet time (owner, 17 Dec).
+        console.log('whatsappBotWorker: STOPPED — other property, the host is handling this chat, for', phone);
+        await deletePendingIfTokenMatches(db, phone, batchToken);
+        await recordSilent('owner_handling');
+        return res.sendStatus(200);
+      }
       if (otherProperty) {
         const stayKey = guestMatch?.reservation?.reservationNumber
           || String(guestMatch?.form?.matchedReservationId || '').split('_')[0]
@@ -1097,7 +1140,6 @@ exports.whatsappBotWorker = onRequest(
       // fallback reply). Nothing unanswered -> nothing to reply to.
       const prepared = prepareClaudeHistory(recentNewestFirst, Date.now());
       if (prepared.silent) {
-        if (quiet) return await deferToMuteEnd();
         console.log('whatsappBotWorker: STOPPED — no unanswered guest message (history ends with a bot/Host reply), Claude not called, for', phone);
         await deletePendingIfTokenMatches(db, phone, batchToken);
         await recordSilent('nothing_unanswered');
@@ -1153,6 +1195,18 @@ exports.whatsappBotWorker = onRequest(
         stayMoment: stayStart || stayEnd ? stayMoment(timing, stayStart) : 'unknown',
         unitType: kb.units?.[String(bookingRoom).trim().toLowerCase()]?.type || null,
       });
+      // The host's messages in this chat (owner, 16 Dec): the last 14 days, for a deal the host
+      // made (a price, extra nights, a special deal), and the quiet time, for owner handling.
+      let ownerDeal = false;
+      let ownerHandlingTexts = [];
+      try {
+        const ownerRecent = (await convoMessagesRef.where('role', '==', 'owner').where('timestamp', '>=', new Date(Date.now() - DEAL_LOOKBACK_DAYS * 864e5)).get()).docs.map((d) => d.data());
+        ownerDeal = ownerDealIn(ownerRecent.map((m) => String(m.content || '')));
+        ownerHandlingTexts = ownerRecent.filter((m) => (quiet ? quietEndMs : Date.now()) - (toJsDate(m.timestamp)?.getTime() || 0) <= ownerMuteMinutes * 60 * 1000).map((m) => String(m.content || ''));
+      } catch (err) {
+        console.warn('whatsappBotWorker: the host\'s recent messages could not be read:', err?.message || err);
+      }
+      if (ownerDeal) console.log('whatsappBotWorker: the host made a deal in this chat (last 14 days): no price or offer of our own, for', phone);
       const guestContext = [
         `Guest name: ${guestName}`,
         `Room/apartment type: ${roomCode || 'unknown'}`,
@@ -1174,6 +1228,11 @@ exports.whatsappBotWorker = onRequest(
         ...bookingLookupLines(lookup, kb.properties?.[propertyIdForRoom(kb, lookup?.roomCode)]?.name),
         ...liveContextLines(live),
         ...waitContextLines(wait, Date.now(), bookingRoom),
+        // The host is writing in this chat: only fact answers (ownerHandling.js).
+        ...(quiet ? [HANDLING_CONTEXT_LINE] : []),
+        // After it: what the guest wrote in the quiet time is left to the host (owner, 17 Dec).
+        ...(quiet ? [] : leftToHostLines(recentNewestFirst, { muteMinutes: ownerMuteMinutes, nowMs: Date.now(), batchTexts: pending.messages || [] })),
+        ...(ownerDeal ? [DEAL_CONTEXT_LINE] : []),
       ].join('\n') + memoryContext;
 
       const modeContext = buildModeContext(effectiveMode, config.ownerPhone);
@@ -1200,6 +1259,8 @@ exports.whatsappBotWorker = onRequest(
         unitType: kb.units?.[String(bookingRoom).trim().toLowerCase()]?.type || null,
         // Booking not matched: the bot asks for the full name once; after that, "check with the host".
         nameAsked: nameAskedIn(recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content)),
+        // The host already agreed a price or deal with this guest: no price or offer of our own.
+        ownerDeal,
       };
       const runTool = async (name, input) => {
         if (name === CHECK_EXTENSION_TOOL.name) {
@@ -1234,7 +1295,7 @@ exports.whatsappBotWorker = onRequest(
           60 * 60 * 1000);
       };
       const askClaude = async (sys) => {
-        const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: [CHECK_AVAILABILITY_TOOL, CHECK_EXTENSION_TOOL], runTool });
+        const r = await callClaudeWithTools({ apiKey: process.env.ANTHROPIC_API_KEY, system: sys, messages: history, tools: quiet ? [] : [CHECK_AVAILABILITY_TOOL, CHECK_EXTENSION_TOOL], runTool });
         r.usages.forEach((u) => rec.addUsage(u));
         rec.set({ toolCalls: toolLog.length ? [...toolLog] : null });
         await alertStalePriceData();
@@ -1257,16 +1318,12 @@ exports.whatsappBotWorker = onRequest(
       const pushUrgent = (opts) => pushOwnerAlert({
         kind: opts.push, guestName, roomCode: bookingRoom, guestText: combinedGuestText, reason: opts.reason, phone, reminder: opts.reminder,
       });
-      if (!claude.ok && quiet) {
-        console.error(`whatsappBotWorker: Claude failed (${claude.errorType}) while the host's quiet time runs, no urgent check, for`, phone);
-        return await deferToMuteEnd();
-      }
       if (!claude.ok) {
         // Nothing is sent to the guest (no generic fallback). The pending batch is
         // kept, so the guest's message is answered together with their next one.
         // The alert doc is always written; the owner's WhatsApp notification is
         // limited to one per error type per 30 minutes.
-        console.error(`whatsappBotWorker: STOPPED — Claude failed after ${claude.attempts} attempt(s): ${claude.errorType}${claude.status ? ` (HTTP ${claude.status})` : ''}: ${claude.message} — nothing sent to the guest, pending batch kept, for`, phone);
+        console.error(`whatsappBotWorker: STOPPED — Claude failed after ${claude.attempts} attempt(s): ${claude.errorType}${claude.status ? ` (HTTP ${claude.status})` : ''}: ${claude.message} — nothing sent to the guest, ${quiet ? 'quiet-time batch dropped' : 'pending batch kept'}, for`, phone);
         await writeAlert(db, {
           reason: 'bot_error',
           phone,
@@ -1278,6 +1335,9 @@ exports.whatsappBotWorker = onRequest(
           errorMessage: claude.message,
         });
         await notifyOwnerThrottled(db, config.ownerPhone, `claude_${claude.errorType}`, { guest: label, issue: `Bot could not reply: ${describeClaudeError(claude)}` }, () => pushUrgent({ push: 'bot_error', reason: `Bot could not reply: ${describeClaudeError(claude)}` }));
+        // In the host's quiet time the batch is not kept: what the guest wrote then is
+        // never answered after it ends (owner, 17 Dec); the owner has the alert.
+        if (quiet) await deletePendingIfTokenMatches(db, phone, batchToken);
         await rec.record({ action: 'error', outcome: 'claude_failed', silentReason: 'claude_failed', errorType: claude.errorType || null });
         return res.sendStatus(200);
       }
@@ -1340,7 +1400,9 @@ exports.whatsappBotWorker = onRequest(
         afterReply: recentNewestFirst.some((m) => m.role === 'assistant' || m.role === 'owner'),
       });
       if (guarded.notes.length) console.log(`whatsappBotWorker: reply guards: ${guarded.notes.join('; ')}, for`, phone);
-      const planned = guarded.plan;
+      // After a deal the host made in this chat: no price or extension offer of our own (ownerHandling.js).
+      const planned = dealGuard(guarded.plan, { ownerDeal, lang: guestLanguage(combinedGuestText) === 'ka' ? 'ka' : 'en' });
+      if (planned !== guarded.plan) console.log('whatsappBotWorker: the host made a deal in this chat: price or offer replaced by "we\'ll check", with an alert, for', phone);
       const extensionPlanned = !!planned.extension;
       // A guest who cannot get in, and emergencies (urgentWait.js): steps first,
       // without an alert; then one handover with the urgent alert, and at most 3
@@ -1385,7 +1447,16 @@ exports.whatsappBotWorker = onRequest(
           await waitRef.set({ wait: quietWait(waited, wait, Date.now()) }, { mergeFields: ['wait'] });
           console.log('whatsappBotWorker: urgent alert sent during the host quiet time, nothing sent to the guest, for', phone);
         }
-        return await deferToMuteEnd();
+        // An emergency keeps its flow; anything else is answered now only when our facts cover it, else left to the host (owner, 16 Dec).
+        if (waited.firstAlert || waited.plan.urgent || waited.plan.step || waited.plan.waitUpdate || waited.action === 'defer') return await deferToMuteEnd();
+        const handling = handlingGuard(waited.plan, { ownerTexts: ownerHandlingTexts, usedTool: toolLog.length > 0 });
+        if (!handling.allowed) {
+          console.log(`whatsappBotWorker: STOPPED — the host is handling this chat (${handling.reason}), nothing sent, for`, phone);
+          await deletePendingIfTokenMatches(db, phone, batchToken);
+          await recordSilent('owner_handling');
+          return res.sendStatus(200);
+        }
+        console.log('whatsappBotWorker: the host is handling this chat, a fact answer goes out now, for', phone);
       }
       if (waited.action === 'defer' && !idSent) {
         // Too early for the next update: the batch is kept and answered when the

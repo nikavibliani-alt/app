@@ -98,7 +98,7 @@ function normalizePhone(phone) {
 function buildModeContext(effectiveMode, ownerPhone) {
   const hostRule = 'If a Host: message appears after the guest\'s latest message, the host already answered it — reply with only [SILENT]. A Host: message that came before the guest\'s latest message does not answer it — reply normally.';
   if (effectiveMode === 'away') {
-    return `AWAY MODE: The owner may be unreachable (traveling/no internet). Be helpful with everything you can. When a scenario escalates, its own "I'll check and get back to you" sentence is replaced by this one, so the reply has exactly one follow-up sentence: I have noted this and someone from our team will follow up as soon as possible. Example: "I'll check and get back to you. [ESCALATE]" becomes "I have noted this and someone from our team will follow up as soon as possible. [ESCALATE]". Never write both sentences. Do not promise immediate response times. ${hostRule}`;
+    return `AWAY MODE: The owner may be unreachable (traveling/no internet). Be helpful with everything you can. When a scenario escalates, its own "We'll check and get back to you" sentence is replaced by this one, so the reply has exactly one follow-up sentence: I have noted this and someone from our team will follow up as soon as possible. Example: "We'll check and get back to you. [ESCALATE]" becomes "I have noted this and someone from our team will follow up as soon as possible. [ESCALATE]". Never write both sentences. Do not promise immediate response times. ${hostRule}`;
   }
   if (effectiveMode === 'night') {
     const owner = normalizePhone(ownerPhone);

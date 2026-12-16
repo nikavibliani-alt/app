@@ -85,9 +85,9 @@ test('capMediaResend: photos or a video go out at most twice per conversation', 
   assert.equal(capMediaResend(plan, []), plan, 'first send');
   assert.equal(capMediaResend(plan, [`You can leave your bags...\n[VIDEO_SENT:${BAG}]`]), plan, 'one resend allowed');
   const capped = capMediaResend(plan, [`Sending it again.\n[VIDEO_SENT:${BAG}]`, 'ok', `You can leave...\n[VIDEO_SENT:${BAG}]`]);
-  assert.deepEqual(capped, { text: "I'll check and get back to you.", videoId: null, escalate: true, videoCapped: true });
+  assert.deepEqual(capped, { text: "We'll check and get back to you.", videoId: null, escalate: true, videoCapped: true });
   assert.equal(capMediaResend({ ...plan, videoId: PARK }, [`x\n[VIDEO_SENT:${BAG}]`, `y\n[VIDEO_SENT:${BAG}]`]).videoId, PARK, 'counted per media');
-  assert.equal(capMediaResend({ text: 'თავიდან გიგზავნით.', videoId: BAG }, [`[VIDEO_SENT:${BAG}]`, `[VIDEO_SENT:${BAG}]`]).text, 'შევამოწმებ და მოგწერთ.');
+  assert.equal(capMediaResend({ text: 'თავიდან გიგზავნით.', videoId: BAG }, [`[VIDEO_SENT:${BAG}]`, `[VIDEO_SENT:${BAG}]`]).text, 'შევამოწმებთ და მოგწერთ.');
 });
 
 test('checkMediaLink', async (t) => {

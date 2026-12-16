@@ -127,7 +127,8 @@ const EARLY_REPLY = {
   en: `Your door code will appear on your check-in page from 3pm, sometimes a bit earlier if your apartment gets cleaned ahead of schedule: ${PAGE}`,
   ka: KB.policies.checkin.doorCodeTimingKa,
 };
-const PASSED_ON = { en: "I've passed that on to the host too.", ka: 'ესეც მასპინძელს გადავეცი.' };
+// No "host" outside the handover and the who-are-you answer (owner, 16 Dec).
+const PASSED_ON = { en: "We've noted that too.", ka: 'ესეც გავითვალისწინეთ.' };
 const SOLVED_REPLY = { en: 'Have a comfortable stay, and if you need anything, just message me.', ka: 'კომფორტულად დასვენებას გისურვებთ, თუ რაიმე დაგჭირდებათ, მომწერეთ.' };
 
 /** 'rooms' (0-: glass door, smart lock), 'apartments' (6-/7-: black door, QR code) or null (unit not known). */
@@ -323,7 +324,7 @@ const hostSaidReady = (hostTexts) => (hostTexts || []).some((t) => HOST_READY_RE
 
 // Waiting for one of these can wait: a normal alert, whatever tag the model chose.
 const CAN_WAIT_RE = /\b(?:towels?|(?:bed ?)?sheets?|linens?|bedding|pillows?|blankets?|clean(?:er|ers|ing|ed)?|housekeep\w*|laundry|iron|hair ?dryer|tv|television|wi-?fi|internet|repairs?|repairman|handyman|fix(?:ed)?|toilet paper|shampoo|soap)\b|პირსახოც|თეთრეულ|ზეწარ|ბალიშ|საბან|დამლაგებ|დალაგ|დასუფთავ|სარეცხ|რეცხვ|უთო|ტელევიზ|ინტერნეტ|ვაიფაი|შეკეთ|ხელოსან|полотен|уборк|бель/i;
-const CHECK_REPLY = { en: "I'll check and get back to you.", ka: 'შევამოწმებ და მოგწერთ.' };
+const CHECK_REPLY = { en: "We'll check and get back to you.", ka: 'შევამოწმებთ და მოგწერთ.' };
 
 const NIGHT_RE = /If this is urgent please call the night contact number: \+\d+\.?/i;
 

@@ -58,10 +58,8 @@ const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864000
 /** "2026-12-15" -> "15 Dec". */
 const dayLabel = (ymd) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1]}`;
 
-const CHECK_WITH_HOST = {
-  en: 'Let me check with the host and get back to you.',
-  ka: 'მასპინძელთან შევამოწმებ და მოგწერთ.',
-};
+// "We", never "the host" before the handover (owner, 16 Dec): the holding sentence.
+const CHECK_WITH_HOST = { en: HOLDING_LINE.en, ka: HOLDING_LINE.ka };
 // Booking not matched: the full name on the booking (and the date when missing), in one message.
 const NAME_ASK = {
   withDate: { en: 'Could you send me the full name on your booking and until which date you would like to stay?', ka: 'გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა.' },
@@ -119,6 +117,17 @@ function reasonText(t, { guests, firstNight, newCheckOut }) {
 function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
   const checkout = isYmd(stay.checkout) ? stay.checkout : null;
   const code = TYPE_CODES[stay.unitType] || null;
+  // The host already agreed a price, extension or deal with this guest in this chat (owner, 16 Dec): no price or offer of our own.
+  if (stay.ownerDeal) {
+    const asked = isYmd(input?.newCheckOut) ? `new checkout ${dayLabel(input.newCheckOut)}` : Number(input?.extraNights) > 0 ? `${Number(input.extraNights)} extra night(s)` : 'extra nights';
+    const line = `Stay extension (${asked}): you already agreed a price or deal with this guest in this chat, so the bot gave no price or offer and said it will check.`;
+    return {
+      result: { ok: true, available: false, replyEnglish: CHECK_WITH_HOST.en, replyGeorgian: CHECK_WITH_HOST.ka, note: 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, with nothing before it and no [ESCALATE] tag: the host is told in code. Give no price and do not say whether the nights are free.' },
+      alert: { ok: false, issue: line, pushBody: `${asked[0].toUpperCase()}${asked.slice(1)}: you agreed a deal with this guest, bot gave no price.` },
+      summary: 'the host already made a deal in this chat: no price, check with the host',
+      staleMinutes: null,
+    };
+  }
   const extraNights = Number.isInteger(Number(input?.extraNights)) ? Number(input.extraNights) : 0;
   const newCheckOut = isYmd(input?.newCheckOut) ? input.newCheckOut
     : checkout && extraNights > 0 ? addDays(checkout, extraNights) : null;

@@ -110,11 +110,16 @@ test('stayLengthLines: whole-stay nights and Rule B (longer than 5 nights), deci
   assert.deepEqual(stayLengthLines({ checkin: '2026-11-01', checkout: '2026-12-06' }), [
     'Length of this stay: 35 nights (the whole stay, back-to-back bookings counted together; computed in code)',
     'Stay is longer than 5 nights: yes',
+    'Stay is 10 nights or more (free weekly towel change): yes',
   ]);
   assert.deepEqual(stayLengthLines({ checkin: '2026-11-21', checkout: '2026-11-22' }), [
     'Length of this stay: 1 night (the whole stay, back-to-back bookings counted together; computed in code)',
     'Stay is longer than 5 nights: no',
+    'Stay is 10 nights or more (free weekly towel change): no',
   ]);
+  // 16 Dec: towels, a free weekly change from 10 nights
+  assert.equal(stayLengthLines({ checkin: '2026-11-21', checkout: '2026-11-30' })[2], 'Stay is 10 nights or more (free weekly towel change): no', '9 nights');
+  assert.equal(stayLengthLines({ checkin: '2026-11-21', checkout: '2026-12-01' })[2], 'Stay is 10 nights or more (free weekly towel change): yes', '10 nights');
   assert.equal(stayLengthLines({ checkin: '2026-11-21', checkout: '2026-11-26' })[1], 'Stay is longer than 5 nights: no', '5 nights is not longer than 5');
   assert.equal(stayLengthLines({ checkin: '2026-11-21T14:00:00Z', checkout: '2026-11-27' })[1], 'Stay is longer than 5 nights: yes', '6 nights');
   assert.deepEqual(stayLengthLines({ checkin: '', checkout: '2026-11-22' }), [], 'unknown dates: no line');

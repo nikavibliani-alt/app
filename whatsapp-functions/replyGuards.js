@@ -24,6 +24,7 @@
 //     decides (replyLanguageProblem, used with the leak check's one retry).
 
 const { isWaitingNudge } = require('./ownerSilence');
+const { asksWho } = require('./urgentWait');
 
 const MIN = 60 * 1000;
 const TBILISI_OFFSET_MS = 4 * 60 * MIN;
@@ -33,7 +34,8 @@ const NIGHT_UNTIL_HOUR = 9;
 // "The same open topic": a holding sentence the bot sent since the host last wrote, in the last 3 hours.
 const OPEN_TOPIC_MS = 3 * 60 * MIN;
 
-const HOLDING_LINE = { en: "I'll check and get back to you.", ka: 'შევამოწმებ და მოგწერთ.' };
+// Before the handover the bot speaks as "we" (owner, 16 Dec).
+const HOLDING_LINE = { en: "We'll check and get back to you.", ka: 'შევამოწმებთ და მოგწერთ.' };
 const NIGHT_LINE = { en: "We'll get back to you during the day.", ka: 'დღის განმავლობაში მოგწერთ.' };
 const VIDEO_ASK = {
   en: 'What did you notice? Please describe it in a message so we can help.',
@@ -47,6 +49,15 @@ const FOOD_BOOKED_LINE = { en: "We don't serve breakfast or meals. If your booki
 const FOOD_RE = /\bbreakfast|\bmeals?\b|\b(?:serve|provide|offer|include[sd]?)\s+(?:any\s+)?food\b|\bfood\s+(?:is\s+)?included\b|საუზმ|კვება|завтрак/i;
 const FOOD_ANSWERED_RE = /breakfast|\bmeals?\b|საუზმ|კვებ|завтрак/i;
 const FOOD_BOOKED_RE = /(?:booking|reservation|ჯავშან)[^.?!]{0,40}(?:includ|breakfast|საუზმ|შედის)|\bbooked (?:with|including) breakfast/i;
+// "Host" (never "hosting", მასპინძლობა) and the who-are-you answer's second sentence, the one place it stays.
+const HOST_WORD_RE = /\bhosts?\b|მასპინძელ/i;
+const HOST_PASS_RE = /\bpass(?:ed|ing)?\b|let .{0,30}know|(?:will|'ll) (?:write|reply|contact|get back|be in touch)|\btold\b|\binform|\bremind|გადავეცი|გადავცემ|მოგწერთ|შევატყობინ/i;
+const THEY_WRITE_RE = /^(?:they|he|she)(?:'ll| will) (?:write|reply|contact|get back|be in touch)\b/i;
+const WHO_TAIL = new Set(['the host will write to you here', 'მასპინძელი აქვე მოგწერთ']);
+const ASSISTANT_RE = /virtual assistant|ვირტუალური ასისტენტ/i;
+const THANKS_RE = /\bthank|\bkind\b|appreciat|მადლობ|გმადლობ|спасибо/i;
+const WARM_THANKS = { en: "Thank you, that's very kind. Have a lovely stay.", ka: 'გმადლობთ, ძალიან სასიამოვნოა. სასიამოვნო დასვენებას გისურვებთ.' };
+const HI_HELP = { en: 'Hi, how can we help?', ka: 'გამარჯობა, რით შეგვიძლია დაგეხმაროთ?' };
 const KA_RE = /[Ⴀ-ჿᲐ-Ჿⴀ-⴯]/;
 const LATIN_RE = /[a-z]/i;
 const CYRILLIC_RE = /[Ѐ-ӿ]/;
@@ -56,8 +67,8 @@ const HOLDING_EN = /\b(?:get back to you|let you know|keep you (?:updated|posted
 const HOLDING_KA = /შევამოწმ|გადავამოწმ|მოგწერთ|გაგაგებინებთ|შეგატყობინებთ|გადავეცი/;
 const SOON_RE = /\b(?:shortly|soon|right away|immediately|right now|in a moment|asap)\b|მალე|ახლავე/i;
 // The old catch-all wordings and the new one: all become HOLDING_LINE.
-const GENERIC_EN_RE = /^(?:let me check(?: on that| on this| this(?: with the team)?)?|I(?:'ll| will) check(?: on that| this)?) and get back to you(?: shortly| soon)?\.$/i;
-const GENERIC_KA_RE = /^შევამოწმებ და (?:მალე(?:ვე)? )?მოგწერთ(?: მალე(?:ვე)?)?\.$/;
+const GENERIC_EN_RE = /^(?:let me check(?: on that| on this| this(?: with the team)?)?|(?:I|we)(?:'ll| will) check(?: on that| this)?) and get back to you(?: shortly| soon)?\.$/i;
+const GENERIC_KA_RE = /^შევამოწმებთ? და (?:მალე(?:ვე)? )?მოგწერთ(?: მალე(?:ვე)?)?\.$/;
 // "shortly" / "soon" taken out of any other holding sentence.
 const SOON_WORDS_EN_RE = /\s+(?:very |as )?(?:shortly|soon)(?: as possible)?(?=[\s.,!?]|$)/gi;
 const SOON_WORDS_KA_RE = /\s*მალე(?:ვე)?(?=[\s.,]|$)/g;
@@ -81,7 +92,7 @@ const HOW_CAN_I_HELP_RE = /^(?:(?:hi|hello|hey)(?: there)?,?\s*)?how can i help(
 const POLITE_PREFIX_RE = /^((?:sorry|thank you|thanks)[^,.?]{0,60}|ბოდიში|მადლობა)\s*,\s*/i;
 
 // The worried-guest scenario's reply: a reassurance, never treated as a holding sentence.
-const WORRIED_RE = /^don['’]t worry, our host is already on it and will write to you\.?$/i;
+const WORRIED_RE = /^don['’]t worry, (?:our host is|we['’]re) already on it and will write to you\.?$/i;
 const isHolding = (sentence) => !WORRIED_RE.test(String(sentence).trim()) && (HOLDING_EN.test(sentence) || HOLDING_KA.test(sentence));
 
 // Same open topic or a new question: the guest's newest words against the words that got the holding sentence.
@@ -218,6 +229,39 @@ function guardReply(plan, ctx) {
 
   let paras = sentencesOf(plan.text);
   const all = () => paras.flat();
+  let escalateOff = false;
+  // "Virtual assistant" only when the guest asks who they are talking to (owner, 16 Dec); a thank-you gets a warm answer.
+  const askedWho = asksWho(ctx.guestText);
+  if (!askedWho && all().some((s) => ASSISTANT_RE.test(s))) {
+    paras = paras.map((p) => p.filter((s) => !ASSISTANT_RE.test(s) && !WHO_TAIL.has(norm(s))));
+    notes.push('virtual assistant removed (not asked)');
+    if (!all().length) {
+      paras = [[(THANKS_RE.test(guestWords(ctx.guestText)) ? WARM_THANKS : HI_HELP)[lang]]];
+      escalateOff = true;
+    }
+  }
+  // No "host" before the handover (owner, 16 Dec): a sentence about the host is not sent; passing on becomes the holding sentence.
+  let hostRemoved = false;
+  paras = paras.map((p) => {
+    const out = [];
+    let afterHost = false;
+    for (const s of p) {
+      if (HOST_WORD_RE.test(s) && !(askedWho && WHO_TAIL.has(norm(s)))) {
+        hostRemoved = true;
+        if (isHolding(s) || HOST_PASS_RE.test(s)) out.push(HOLDING_LINE[KA_RE.test(s) ? 'ka' : 'en']);
+        afterHost = true;
+        continue;
+      }
+      if (afterHost && THEY_WRITE_RE.test(s)) continue;
+      afterHost = false;
+      out.push(s);
+    }
+    return out;
+  });
+  if (hostRemoved) {
+    notes.push('host mention removed');
+    if (!all().length) paras = [[HOLDING_LINE[lang]]];
+  }
   // The owner's wording for every holding sentence.
   const plain = paras.map((p) => p.map((x) => plainHolding(isHolding(x) && GREETING_LEAD_RE.test(x) ? x.replace(GREETING_LEAD_RE, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : x)));
   if (plain.flat().join(' ') !== all().join(' ')) { paras = plain; notes.push('holding sentence in the owner\'s wording'); }
@@ -284,10 +328,11 @@ function guardReply(plan, ctx) {
     notes.push(booked ? 'food question answered (booking says breakfast, alert)' : 'food question answered');
   }
   const text = join(paras);
-  const next = text === plan.text ? plan : { ...plan, text };
+  const changed = text === plan.text ? plan : { ...plan, text };
+  const next = escalateOff ? { ...changed, escalate: false } : changed;
   return { plan: alert && !next.escalate ? { ...next, escalate: true } : next, notes };
 }
 
 module.exports = {
-  FOOD_LINE, FOOD_BOOKED_LINE, HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, openHoldingTopics, sameTopic, guardReply,
+  WARM_THANKS, HI_HELP, FOOD_LINE, FOOD_BOOKED_LINE, HOLDING_LINE, plainHolding, NIGHT_LINE, VIDEO_ASK, OPEN_TOPIC_MS, isNight, isHolding, sentencesOf, onlyThanksOrOk, guestLanguage, replyLanguageProblem, languageRetryNote, openHoldingSentences, openHoldingTopics, sameTopic, guardReply,
 };

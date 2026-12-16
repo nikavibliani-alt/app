@@ -77,7 +77,7 @@ module.exports = {
   },
   "policies": {
     "access": {
-      "facts": "There is no key box or lock box at any of our properties. Keys are inside the apartment. The Shartava building has a left and a right side. Entrance 3, on the left side, is not ours. Both our entrances are on the right side, in its corners: in the left corner, on the Clean House side, a glass door with a smart lock, for the units starting 0- (the same door as the bag storage); in the right corner, a black door, for the units starting 6- and 7-, opened with the QR code from the check-in page. The round button on the handle of a smart lock is a fingerprint reader: pressing it shows an error or turns the keypad red. Touch the screen first so the digits appear, then type the code and press #."
+      "facts": "There are no keys at Shartava: the doors have smart locks with a code, and there is no key box or lock box. The guest's door code and step-by-step instructions are on their check-in page from 15:00. The Shartava building has a left and a right side. Entrance 3, on the left side, is not ours. Both our entrances are on the right side, in its corners: in the left corner, on the Clean House side, a glass door with a smart lock, for the units starting 0- (the same door as the bag storage); in the right corner, a black door, for the units starting 6- and 7-, opened with the QR code from the check-in page. The round button on the handle of a smart lock is a fingerprint reader: pressing it shows an error or turns the keypad red. Touch the screen first so the digits appear, then type the code and press #."
     },
     "earlyCheckin": {
       "reply": {
@@ -254,12 +254,13 @@ module.exports = {
       "detergentOnRequestUntil": "18:00"
     },
     "longStay": {
-      "en": "Back-to-back bookings in the same unit are one stay: we don't clean between them, and nights are counted over the whole stay. For a stay of more than 5 nights, the team checks and arranges a cleaning or a towel change on request. For a stay of 5 nights or less, cleaning is our paid service on the guest page and a towel change during the stay is not included.",
+      "en": "Back-to-back bookings in the same unit are one stay: we don't clean between them, and nights are counted over the whole stay. For a stay of more than 5 nights, the team checks and arranges a cleaning on request. For a stay of 5 nights or less, cleaning is our paid service on the guest page. Towels: we don't offer a free daily towel change; for a stay of 10 nights or more, towels are changed for free once a week, and for a shorter stay the team checks whether a change once in a few days is possible. Never promise free towels or a towel change beyond this.",
       "appliesTo": [
         "shartava"
       ],
       "overNights": "5",
-      "decided": "Owner, 25 Nov 2026 (replaces the free change every 7 nights)"
+      "towelWeeklyFromNights": "10",
+      "decided": "Owner, 25 Nov 2026 (replaces the free change every 7 nights); towels 16 Dec 2026: a free weekly change from 10 nights, no free daily change"
     },
     "houseRules": {
       "en": "Quiet hours are 22:00 to 08:00. Visitors are welcome during the day but can't stay overnight. Parties are not allowed. Children are welcome.",
@@ -271,13 +272,12 @@ module.exports = {
       "parties": false
     },
     "entrance": {
-      "en": "The QR code on the guest's check-in page opens the street entrance and the elevator. It changes every 24 hours, so the guest always uses the current one on the page (a screenshot stops working). There is no magnet card. Check-in starts at 15:00 on the check-in day; from then on it is self check-in at any hour, so a late arrival, even in the early hours of the next day, is fine. An arrival before 15:00 on the check-in day is an early check-in. A lost key costs 30 GEL.",
+      "en": "The QR code on the guest's check-in page opens the street entrance and the elevator. It changes every 24 hours, so the guest always uses the current one on the page (a screenshot stops working). There is no magnet card. Check-in starts at 15:00 on the check-in day; from then on it is self check-in at any hour, so a late arrival, even in the early hours of the next day, is fine. An arrival before 15:00 on the check-in day is an early check-in.",
       "appliesTo": [
         "shartava"
       ],
       "qrChangesHours": 24,
-      "magnetCard": false,
-      "lostKeyFee": 30
+      "magnetCard": false
     },
     "extraGuests": {
       "reply": {

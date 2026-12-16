@@ -11,7 +11,7 @@ const MIN = 60 * 1000;
 const NOON = Date.UTC(2026, 11, 13, 8, 0);
 const NIGHT = Date.UTC(2026, 11, 13, 23, 0);
 const OLD_HOLD = 'Let me check on that and get back to you shortly.';
-const HOLD = "I'll check and get back to you.";
+const HOLD = "We'll check and get back to you.";
 const plan = (raw) => parseAiReply(raw);
 const guard = (raw, over = {}) => G.guardReply(typeof raw === 'string' ? plan(raw) : raw, { guestText: 'Can we get a broom', sent: [], lastOwnerMs: -Infinity, nowMs: NOON, hasVideo: false, ...over });
 
@@ -49,7 +49,7 @@ test('a NEW question within the 3 hours is never silenced: the holding sentence 
 });
 
 test('the worried-guest reply always goes out, also a second time', () => {
-  const worried = "Don't worry, our host is already on it and will write to you.";
+  const worried = "Don't worry, we're already on it and will write to you.";
   assert.equal(G.isHolding(worried), false);
   const g = guard(worried, { guestText: "I'm worried, nobody answers", sent: [{ text: worried, atMs: NOON - 10 * MIN }, { text: HOLD, atMs: NOON - 30 * MIN }], guest: [{ text: "I'm worried", atMs: NOON - 11 * MIN }], nowMs: NIGHT });
   assert.deepEqual([g.plan.silent, g.plan.text], [false, worried]);
@@ -57,7 +57,7 @@ test('the worried-guest reply always goes out, also a second time', () => {
 
 test('never two holding sentences in one reply', () => {
   const g = guard("I've let the host know. They'll message you shortly. [ESCALATE]", { guestText: 'no one came' });
-  assert.equal(g.plan.text, "I've let the host know.");
+  assert.equal(g.plan.text, "We'll check and get back to you.", '16 Dec: no host before the handover');
 });
 
 test('night (23:00 to 09:00): "during the day", never "shortly"; small supplies and urgent flows unchanged', () => {
@@ -117,12 +117,12 @@ test('one extra night the model did not check is checked in code', async () => {
 
 test('the owner\'s holding sentence, never "shortly" or "soon"', () => {
   for (const old of [OLD_HOLD, 'Let me check this with the team and get back to you shortly.', 'Let me check on that and get back to you.', "I'll check on that and get back to you soon."]) assert.equal(G.plainHolding(old), HOLD, old);
-  assert.equal(G.plainHolding('შევამოწმებ და მალე მოგწერთ.'), 'შევამოწმებ და მოგწერთ.');
+  assert.equal(G.plainHolding('შევამოწმებ და მალე მოგწერთ.'), 'შევამოწმებთ და მოგწერთ.');
   assert.equal(G.plainHolding("Thank you, I've passed this on and our host will get back to you shortly."), "Thank you, I've passed this on and our host will get back to you.");
   assert.equal(G.plainHolding('ბოდიში, შევამოწმებ რაღაცას და მოგწერთ მალე.'), 'ბოდიში, შევამოწმებ რაღაცას და მოგწერთ.');
   assert.equal(G.plainHolding("Sure, we'll bring it as soon as our cleaner is available."), "Sure, we'll bring it as soon as our cleaner is available.", 'not a holding sentence');
   assert.equal(guard(`${OLD_HOLD} [ESCALATE]`, { guestText: 'is there an iron?' }).plan.text, HOLD);
-  assert.equal(guard('შევამოწმებ და მალე მოგწერთ. [ESCALATE]', { guestText: 'უთო გაქვთ?' }).plan.text, 'შევამოწმებ და მოგწერთ.');
+  assert.equal(guard('შევამოწმებ და მალე მოგწერთ. [ESCALATE]', { guestText: 'უთო გაქვთ?' }).plan.text, 'შევამოწმებთ და მოგწერთ.');
 });
 
 test('"thanks", "ok", a thumbs up after a bot or host message: no reply; "sure" or "yes" can be an answer', () => {
@@ -183,4 +183,48 @@ test('food: a booking mentioned next to a separate breakfast question gets the p
   const out = g({ text: 'Sure, I can check that.' }, { guestText: 'Can I change the booking dates? Also, do you serve breakfast?', sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
   assert.match(out.plan.text, /cafés and shops nearby\.$/);
   assert.ok(!out.plan.escalate);
+});
+
+// 16 Dec 2026 (owner): before the handover the bot speaks as "we"; "host" only in the handover and the who-are-you answer.
+test('host: a sentence about the host is never sent; passing on becomes "We\'ll check and get back to you."', () => {
+  const { guardReply: g, HOLDING_LINE: H } = require('./replyGuards');
+  assert.deepEqual(H, { en: "We'll check and get back to you.", ka: 'შევამოწმებთ და მოგწერთ.' });
+  const ctx = (guestText) => ({ guestText, sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  const cases = [
+    ["I can't make calls from here, but I've passed on your request to stay until Saturday to the host. They'll write to you here.", H.en],
+    ['That night was showing as available, but the host says extra nights now have to be booked through Booking.com. I\'ve passed your question on to the host too.', H.en],
+    ["Of course, I've passed on your request to the host as a special case. They'll write to you here.", H.en],
+    ['Sure. The host will bring it tomorrow. Check-in starts at 15:00.', 'Sure. Check-in starts at 15:00.'],
+  ];
+  for (const [text, want] of cases) {
+    const out = g({ text }, ctx('can I stay until Saturday?'));
+    assert.equal(out.plan.text, want, text);
+    assert.ok(out.notes.includes('host mention removed'), text);
+  }
+  assert.equal(g({ text: 'ესეც მასპინძელს გადავეცი.' }, ctx('კიდევ ერთი რამ')).plan.text, H.ka);
+  // "hosting" in the Georgian thank-you is not the host
+  const thanks = { text: 'დიდი მადლობა თქვენ, სასიამოვნო იყო თქვენი მასპინძლობა.' };
+  assert.equal(g(thanks, ctx('მადლობა ყველაფრისთვის, ძალიან კარგი იყო')).plan, thanks);
+  // the who-are-you answer keeps the host, when the guest asked
+  const who = { text: "I'm a virtual assistant and I answer guests' messages. The host will write to you here.", escalate: true };
+  assert.doesNotMatch(g(who, ctx('are you a bot?')).notes.join(';'), /host mention removed/);
+});
+
+test('virtual assistant: only when the guest asks who they are talking to; a thank-you gets a warm answer', () => {
+  const { guardReply: g } = require('./replyGuards');
+  const ctx = (guestText) => ({ guestText, sent: [], guest: [], nowMs: Date.parse('2027-03-01T10:00:00Z') });
+  const face = g({ text: "Thank you, that's kind of you. I'm a virtual assistant and I answer guests' messages. Have a lovely stay." }, ctx('I was just asking to see you and thank you face to face\nI hope we will enjoy our stay'));
+  assert.equal(face.plan.text, "Thank you, that's kind of you. Have a lovely stay.");
+  assert.ok(face.notes.includes('virtual assistant removed (not asked)'));
+  const only = g({ text: "I'm a virtual assistant and I answer guests' messages. The host will write to you here.", escalate: true }, ctx('Thank you so much, see you soon'));
+  assert.equal(only.plan.text, "Thank you, that's very kind. Have a lovely stay.");
+  assert.equal(only.plan.escalate, false);
+  const hi = g({ text: "I'm a virtual assistant and I answer guests' messages." }, ctx('Hi Nick, how are you?'));
+  assert.equal(hi.plan.text, 'Hi, how can we help?');
+  for (const asked of ['are you a bot?', 'who are you?', 'are you the host?', 'is this a real person?', 'ვინ ხართ?']) {
+    const text = "I'm a virtual assistant and I answer guests' messages. The host will write to you here.";
+    assert.match(g({ text }, ctx(asked)).plan.text, /^I'm a virtual assistant and I answer guests' messages\./, asked);
+  }
+  const ka = g({ text: 'გმადლობთ. ვირტუალური ასისტენტი ვარ და სტუმრების შეტყობინებებს ვპასუხობ.' }, ctx('დიდი მადლობა'));
+  assert.equal(ka.plan.text, 'გმადლობთ.');
 });
