@@ -234,6 +234,10 @@ Files: checkin-admin.html HK tab, plus a minimal matching change in hk-app.html,
 - The old import ran inside SleepyPMS.html (not deployed any more). Now `scripts/airbnb_ical_sync.py`, see docs/OPERATIONS.md.
 - Since the lock-down the cleaner server (`staffData`) dropped `mirroredFrom`, so the stale-marker check could not judge cleaners' markers. Fixed in code; needs a `staffData` deploy.
 
+### Calendar bookings are never linked by themselves (done)
+- Airbnb iCal has no guest names (every booking is "Reserved"). For `syncSource: airbnb_ical` / `ical_` ids the link rule returns `manual`: no automatic link, no suggestion banner or push, no "moving guest" notice. Admin keeps a "Link as one stay" button; a link made there works as before. Rule: shared/stay-chain.js + pipeline-functions/lib/stay-chain.js.
+- Not changed: the WhatsApp bot's own rule (whatsapp-functions/guestLookup.js `stayChain`) still joins back-to-back bookings with the same name in one room.
+
 ### Cleaners can press Done only on the day (done)
 - cleaner.html: the Done button is active only for a card dated TODAY or earlier (Tbilisi date). Yesterday and overdue carry-over rooms stay pressable for late marking. On future day tabs the button is greyed out and disabled and reads "Tomorrow" (or dd.mm for later days) with the line "Done only on the day" (Georgian: "ხვალ" / "მზადაა მხოლოდ იმ დღეს"). An already-Done future card shows "Done" with Undo disabled.
 - `toggleHkDone` returns immediately when `dateStr` is after today (old cached page, fast double tap). The Done contract itself is unchanged; the admin HK tab is unchanged (admin can still mark any day).

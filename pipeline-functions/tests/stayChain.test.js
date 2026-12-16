@@ -168,3 +168,31 @@ test('same chains as the bot Rule A, on the bot test cases', () => {
     }
   }
 });
+
+// Airbnb calendar bookings are all named "Reserved": the name says nothing about who is staying.
+const cal = (id, checkin, checkout, extra) => ({ id, roomCode: 'abashidze', checkin, checkout, guest: 'Reserved', syncSource: 'airbnb_ical', ...extra });
+const C1 = cal('ical_one', '2026-12-21', '2026-12-29');
+const C2 = cal('ical_two', '2026-12-29', '2027-01-02');
+
+test('two back-to-back calendar bookings are never linked by themselves, not even with equal phones', () => {
+  const phone = { phone: '+995 555 12 34 56' };
+  for (const [a, b] of [[C1, C2], [{ ...C1, ...phone }, { ...C2, ...phone }], [{ ...C1, syncSource: undefined }, { ...C2, syncSource: undefined }]]) {
+    assert.equal(S.stayLinkStatus(a, b, {}), 'manual');
+    const stay = S.stayChainOf(a, [a, b], {});
+    assert.deepEqual([ids(stay.chain), stay.end, stay.pending], [['ical_one'], '2026-12-29', null]);
+    assert.equal(S.stayViews([b], [a, b], {})[0].checkin, '2026-12-29');
+  }
+});
+
+test('a calendar pair linked or refused by hand follows that answer', () => {
+  const yes = { [key(C1, C2)]: 'confirmed' };
+  assert.equal(S.stayLinkStatus(C1, C2, yes), 'confirmed');
+  assert.deepEqual(ids(S.stayChainOf(C1, [C1, C2], yes).chain), ['ical_one', 'ical_two']);
+  assert.equal(S.stayLinkStatus(C1, C2, { [key(C1, C2)]: 'rejected' }), 'rejected');
+  assert.equal(S.stayLinkStatus(C1, C2, { [key(C1, C2)]: 'pending' }), 'manual', 'an old stored suggestion is not an answer');
+});
+
+test('calendar bookings in different units are not called a moving guest', () => {
+  const other = cal('ical_three', '2026-12-29', '2027-01-02', { roomCode: 'other' });
+  assert.equal(S.stayPairType(C1, other), 'none');
+});
