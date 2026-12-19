@@ -84,7 +84,7 @@ const OTHER_FIXED = [
   'What did you notice?', 'რა შენიშნეთ?',
   'Hi, have a comfortable stay, and if you need anything, just message me.',
   "I'm a virtual assistant and I answer guests' messages.", 'ვირტუალური ასისტენტი ვარ და სტუმრების შეტყობინებებს ვპასუხობ.',
-  'Sorry, that night is already taken.', 'Good news, that night is available.', 'Good news, those nights are available.',
+  'Sorry, that night is already taken.', 'You can leave the amount in the apartment on your checkout day.', 'თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.', 'Good news, those nights are available.',
 ].map((x) => x.toLowerCase());
 const isOtherFixed = (sentence) => OTHER_FIXED.includes(String(sentence).toLowerCase());
 const HOW_CAN_I_HELP_RE = /^(?:(?:hi|hello|hey)(?: there)?,?\s*)?how can i help(?: you)?(?: with [^?]{1,60})?(?: today)?\?$|^(?:გამარჯობა,?\s*)?რით შემიძლია დაგეხმაროთ\?$/i;

@@ -149,14 +149,14 @@ test('one extra night (13 Dec): no 2-night minimum, the cash price, and the cash
   for (const input of [{ newCheckOut: '', extraNights: 1, guests: 0 }, { newCheckOut: '2027-12-16', extraNights: 0, guests: 0 }]) {
     const out = extensionResult(input, stay, data(), NOW);
     assert.equal(out.result.available, true);
-    assert.equal(out.result.replyEnglish, "Good news, that night is available. It's 170 GEL for the night, paid in cash. You can leave the amount in the apartment. We'll confirm with you.", 'Booking.com 200 GEL minus 15%');
-    assert.equal(out.result.replyGeorgian, 'კარგი ამბავია, ეს ღამე თავისუფალია. ღამის ფასია 170 ლარი, გადახდა ნაღდი ფულით. თანხა შეგიძლიათ ბინაში დატოვოთ. დადასტურებისთვის დაგიკავშირდებით.');
+    assert.equal(out.result.replyEnglish, "Yes, that's possible. One night is 170 GEL, cash only. You can leave the amount in the apartment on your checkout day.", 'Booking.com 200 GEL minus 15%');
+    assert.equal(out.result.replyGeorgian, 'დიახ, შესაძლებელია, ერთი ღამის ფასი იქნება 170 ლარი. მხოლოდ ნაღდი ანგარიშსწორებით. თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.');
     assert.doesNotMatch(out.result.replyGeorgian + out.result.replyEnglish, /!|—|booking\.com/i);
     assert.deepEqual(out.alert, { ok: true, issue: 'One extra night 15 Dec (new checkout 16 Dec), Superior Apartment, 170 GEL, cash left in the apartment, confirm with the guest.', pushBody: 'One extra night 15 Dec (new checkout 16 Dec), Superior Apartment, 170 GEL, cash left in the apartment, confirm with the guest.' });
     assert.ok(extensionPush(out.alert, { guestName: 'Test Guest', roomCode: '6-4', phone: '' }).body.length <= 180);
   }
   const odd = extensionResult({ newCheckOut: '', extraNights: 1, guests: 0 }, stay, data({ '2027-12-15': { rateGel: 213 } }), NOW);
-  assert.match(odd.result.replyEnglish, /It's 181 GEL/, '213 minus 15% = 181.05, rounded');
+  assert.match(odd.result.replyEnglish, /One night is 181 GEL/, '213 minus 15% = 181.05, rounded');
 });
 
 test('one extra night taken or closed: "already taken" and a normal alert; other problems: check with the host', () => {
@@ -177,6 +177,10 @@ test('one extra night: the guard puts the exact reply first, and what the guest 
   const out = extensionResult({ newCheckOut: '', extraNights: 1, guests: 0 }, stay, data(), NOW);
   assert.equal(enforceExtensionReply("Great news, that night is available for you, it costs 170 GEL.", out.result), out.result.replyEnglish);
   assert.ok(sentExtensionReply(out.result.replyEnglish, out.result));
+  // 19 Dec: the new wording, paraphrased by the model, and a holding sentence in "we" form, are replaced too.
+  for (const t of ['Sure, one night is 170 GEL.', 'You can leave the amount in the apartment.']) assert.equal(enforceExtensionReply(t, out.result), out.result.replyEnglish, t);
+  for (const t of ['ერთი ღამის ფასი 170 ლარია.', 'შევამოწმებთ და მოგწერთ.']) assert.equal(enforceExtensionReply(t, out.result), out.result.replyGeorgian, t);
+  assert.equal(enforceExtensionReply(`${out.result.replyEnglish}\n\nYes, you can leave your bags on your checkout day.`, out.result), `${out.result.replyEnglish}\n\nYes, you can leave your bags on your checkout day.`, 'another answer is kept');
   const { wantsOneNight } = require('./extension');
   for (const t of ['Can l pay now for next night n 3?', 'I want pay for next night.now', 'can we stay one more night?', 'we want to stay tomorrow too', 'შეიძლება კიდევ ერთი ღამით დავრჩეთ?', 'Можно ещё одну ночь?']) assert.ok(wantsOneNight(t), t);
   for (const t of ['we arrive tomorrow night', 'can we stay 2 more nights?', 'the night was noisy', 'what time is checkout tomorrow?']) assert.ok(!wantsOneNight(t), t);
@@ -200,7 +204,7 @@ test('one extra night in a special period: free = "I\'ll check" and the owner de
     assert.equal(taken.alert, null, 'no alert needed');
   }
   // outside special periods the one-night rule stays: minimum 2 = the cash price
-  assert.match(extensionResult(input, stay, data({ '2027-12-15': { minNights: 2 } }), NOW).result.replyEnglish, /170 GEL for the night, paid in cash/);
+  assert.match(extensionResult(input, stay, data({ '2027-12-15': { minNights: 2 } }), NOW).result.replyEnglish, /One night is 170 GEL, cash only/);
 });
 
 // 16 Dec 2026 (owner): "we", never "the host"; after a deal the host made in this chat, no price or offer of our own.

@@ -17,8 +17,8 @@
 //
 // One extra night (owner, 13 Dec: "next night", "one more night", "tomorrow
 // too"): the same check without the 2-night minimum. Free: the price for that
-// night in cash, left in the apartment (the Booking.com regular price minus
-// 15%), and "we'll confirm"; the owner is told. Taken or closed: "already taken" and
+// night in cash, left in the apartment on the checkout day (the Booking.com
+// regular price minus 15%); the owner is told. Taken or closed: "already taken" and
 // a normal alert (the owner may have blocked it for this guest). The bot never
 // creates a reservation.
 //
@@ -40,10 +40,10 @@ const ONE_NIGHT_DISCOUNT = 0.15;
 // A night whose minimum stay is above this is a special period (New Year): no cash price.
 const SPECIAL_MIN_NIGHTS = 2;
 const ONE_NIGHT_TAKEN = { en: 'Sorry, that night is already taken.', ka: 'სამწუხაროდ, ეს ღამე უკვე დაკავებულია.' };
-/** The reply when the one extra night is free. */
+/** The reply when the one extra night is free (owner's wording, 19 Dec). */
 function oneNightReply(price, lang) {
-  if (lang === 'ka') return `კარგი ამბავია, ეს ღამე თავისუფალია. ღამის ფასია ${price} ლარი, გადახდა ნაღდი ფულით. თანხა შეგიძლიათ ბინაში დატოვოთ. დადასტურებისთვის დაგიკავშირდებით.`;
-  return `Good news, that night is available. It's ${price} GEL for the night, paid in cash. You can leave the amount in the apartment. We'll confirm with you.`;
+  if (lang === 'ka') return `დიახ, შესაძლებელია, ერთი ღამის ფასი იქნება ${price} ლარი. მხოლოდ ნაღდი ანგარიშსწორებით. თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.`;
+  return `Yes, that's possible. One night is ${price} GEL, cash only. You can leave the amount in the apartment on your checkout day.`;
 }
 /** The cash price of one extra night from its Booking.com regular price. */
 const oneNightPrice = (bookingHighGel) => Math.round(Number(bookingHighGel) * (1 - ONE_NIGHT_DISCOUNT));
@@ -333,7 +333,7 @@ function extensionPush(alert, { guestName, roomCode, phone }) {
 
 const KA_LETTERS = /[Ⴀ-ჿ]/;
 // A paragraph of the model's own extension reply (or the late checkout wording, never right for extra nights).
-const EXTENSION_PARA = /get back to you|შევამოწმებ და მოგწერთ|that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
+const EXTENSION_PARA = /get back to you|შევამოწმებთ? და მოგწერთ|one night is \d|leave the amount in the apartment|ერთი ღამის ფასი|თანხა შეგიძლიათ ბინაში|that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
 
 /**
  * Code guard: when check_extension gave a reply and the model's reply has its
