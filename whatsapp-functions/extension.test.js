@@ -333,3 +333,10 @@ test('a block that ends on the guest\'s checkout day is not the guest\'s own boo
   const out = extensionResult(oneNight, stay, { ...data(), bookings: [block('6-4', '2027-12-12', '2027-12-15')] }, NOW);
   assert.match(out.alert.issue, /Own room 6-4 could not be checked/);
 });
+
+test('one extra night: the offer itself is given for the automatic extension, only with the cash price', () => {
+  assert.deepEqual(extensionResult(oneNight, stay, data(), NOW).offer, { checkout: '2027-12-15', newCheckout: '2027-12-16', price: 170 });
+  assert.equal(extensionResult(threeNights, stay, data(), NOW).offer, undefined);
+  assert.equal(extensionResult(oneNight, stay, data({ '2027-12-15': { free: 0 } }), NOW).offer, undefined);
+  assert.equal(extensionResult(oneNight, stay, data({ '2027-12-15': { minNights: 5 } }), NOW).offer, undefined);
+});

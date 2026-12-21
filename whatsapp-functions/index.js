@@ -2,6 +2,7 @@ const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
 const { isRoomReadyDateToday, isRoomReadyExcluded } = require('./roomReadyDate');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
 const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
@@ -30,7 +31,7 @@ const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
 const { validMetaSignature } = require('./webhookSignature');
 const { checkIdPhoto, forgetPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
-const { sendOwnerAlert, ownerAlertGuest, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
+const { sendOwnerAlert, ownerAlertGuest, placeLabel, cleanParam, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
 const { urgentPushPayload, urgentDevices, sendOwnerPush } = require('./ownerPush');
 const { mediaFor, checkMediaLink, capMediaResend } = require('./videos');
 const { SEED: KB_SEED, renderSystemPrompt, loadKnowledgeBase, unitFactLines, loadUnitWifi, propertyIdForRoom } = require('./knowledge/knowledgeBase');
@@ -41,6 +42,10 @@ const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, ti
 const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
+const { COLLECTION: EXTENSIONS_COLLECTION, extendMode, isOfferText } = require('./stayExtension');
+const { recordOffer, handleAgreement, loadFacts } = require('./stayExtensionBot');
+const { createMiniHotel } = require('./minihotel');
+const { runExtensions, ACTIVE: ACTIVE_EXTENSIONS } = require('./stayExtensionRunner');
 const { guardReply, replyLanguageProblem, languageRetryNote, guestLanguage } = require('./replyGuards');
 const { HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, DEAL_LOOKBACK_DAYS, handlingGuard, ownerDealIn, dealGuard, quietPlan, leftToHost, leftToHostLines, heldNudgeAction } = require('./ownerHandling');
 const { parseAiReply, interpretMetaResponse, shouldNotifyNow, deliverReply, planWithLeakRetry, LEAK_RETRY_NOTE, dropVoiceReplyWhenTextSent } = require('./replyDelivery');
@@ -1008,6 +1013,38 @@ exports.whatsappBotWorker = onRequest(
       const wait = openWait(waitState, toJsDate(lastOwnerMsg?.timestamp)?.getTime(), Date.now());
       // After the handover a plain nudge needs no model call; before it, it gets the next step.
       const nudgeInWait = !!wait?.handedAtMs && isWaitingNudge(combinedGuestText);
+      // The guest's answer to the one-night cash offer (automatic extension, off
+      // unless globals/config autoExtendMode is set): before the short-ack silence,
+      // because "Yes" is an answer here.
+      if (!quiet && !wait && extendMode(config) !== 'off') {
+        const answered = await handleAgreement({
+          db,
+          mode: extendMode(config),
+          phone,
+          guestText: combinedGuestText,
+          recentNewestFirst,
+          nowMs: Date.now(),
+          lastMessageMs: toJsDate(pending.lastMessageAt)?.getTime() || Date.now(),
+          findGuest: () => findCurrentGuestForm(db, phone, Date.now()),
+          stillCurrent: async () => {
+            const nowPending = await pendingRef.get();
+            return preSendDecision({ pendingExists: nowPending.exists, pendingToken: nowPending.data()?.batchToken, batchToken, muteAction: nowPending.exists ? (await muteDecision()).action : undefined }) === 'send';
+          },
+          send: async (body) => {
+            const r = await sendWhatsAppChecked({ messaging_product: 'whatsapp', to: phone, type: 'text', text: { body } });
+            if (r.ok) await convoMessagesRef.add({ role: 'assistant', content: body, timestamp: FieldValue.serverTimestamp(), repliesToMs: toJsDate(pending.lastMessageAt)?.getTime() || Date.now() });
+            return r;
+          },
+          finish: () => deletePendingIfTokenMatches(db, phone, batchToken),
+          alert: alertExtension,
+          log: console,
+        });
+        if (answered) {
+          console.log('whatsappBotWorker: the guest answered the one-night offer, handled by the extension flow, for', phone);
+          await recordSilent('extension_agreed');
+          return res.sendStatus(200);
+        }
+      }
       if (lastOwnerMsg) {
         const ownerAt = toJsDate(lastOwnerMsg.timestamp);
         const withinWindow = ownerAt && (Date.now() - ownerAt.getTime()) < ownerSilenceWindowMinutes * 60 * 1000;
@@ -1638,6 +1675,11 @@ exports.whatsappBotWorker = onRequest(
         ]);
         console.log(`whatsappBotWorker: stay extension alert sent to the owner (${extensionAlert.ok ? 'link sent' : 'check with the host'}) for`, phone);
       }
+      // The one-night cash offer reached the guest: remembered, so a clear "yes" can start the automatic extension.
+      if (extendMode(config) !== 'off' && outcome === 'sent' && lastExtension?.offer && isOfferText(sent.text)) {
+        await recordOffer(db, { phone, lang: sent.text.includes(lastExtension.result.replyGeorgian) ? 'ka' : 'en', guestName, reservation: guestMatch?.reservation, offer: lastExtension.offer, nowMs: Date.now() })
+          .catch((err) => console.error('whatsappBotWorker: the one-night offer could not be saved:', err?.message || err));
+      }
       await rec.record(decisionForDelivery(outcome, extensionAlert && !extensionAlert.ok ? { ...plan, escalate: true } : plan, sent));
       return res.sendStatus(200);
     } catch (err) {
@@ -1645,6 +1687,57 @@ exports.whatsappBotWorker = onRequest(
       if (rec) await rec.record({ action: 'error', outcome: 'exception', silentReason: 'exception', errorType: String(err?.message || err).slice(0, 200) });
       return res.sendStatus(200); // clean completion so Cloud Tasks does not retry indefinitely
     }
+  }
+);
+
+/** WhatsApp and push to the owner about one automatic extension. { doc, issue, urgent }. */
+async function alertExtension({ doc, issue, urgent = false }) {
+  const config = await getGlobalsConfig(getFirestore());
+  const title = `${urgent ? 'URGENT: ' : ''}Stay extension: ${placeLabel(doc.roomCode)}`;
+  await Promise.all([
+    config.ownerPhone ? notifyOwner(config.ownerPhone, { guest: ownerAlertGuest(doc.guestName, doc.roomCode), issue: `${urgent ? 'URGENT. ' : ''}${issue}` }) : null,
+    pushToAdminDevices({ title, body: cleanParam(`${cleanParam(doc.guestName, 40, 'Guest')}: ${issue}`, 180, issue), url: `/checkin-admin?ext=${encodeURIComponent(doc.id)}`, tag: `wa-autoextend-${doc.id}` }),
+  ]);
+}
+
+// The automatic one-night extension (stayExtensionRunner.js): every 2 minutes the
+// open extensions take their next step. The only function with the MiniHotel
+// login; it signs in only when an extension needs it.
+exports.stayExtensionRunner = onSchedule(
+  {
+    schedule: 'every 2 minutes',
+    region: 'europe-west1',
+    maxInstances: 1,
+    concurrency: 1, // never two runs at once
+    timeoutSeconds: 300,
+    memory: '256MiB',
+    secrets: ['MINIHOTEL_EXTEND_HOTEL', 'MINIHOTEL_EXTEND_USER', 'MINIHOTEL_EXTEND_PASS', 'META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'],
+  },
+  async () => {
+    const db = getFirestore();
+    const col = db.collection(EXTENSIONS_COLLECTION);
+    await runExtensions({
+      now: () => Date.now(),
+      log: console,
+      config: () => getGlobalsConfig(db),
+      active: async () => (await col.where('status', 'in', ACTIVE_EXTENSIONS).get()).docs.map((d) => ({ ...d.data(), id: d.id })),
+      // Claims a step: only when the extension is still where this run found it.
+      update: (id, from, patch) => db.runTransaction(async (tx) => {
+        const ref = col.doc(id);
+        const now = await tx.get(ref);
+        if (!now.exists || now.data().status !== from) return false;
+        tx.update(ref, { ...patch, updatedAt: FieldValue.serverTimestamp() });
+        return true;
+      }),
+      facts: (x) => loadFacts(db, x, (phone) => findCurrentGuestForm(db, phone, Date.now())),
+      minihotel: () => createMiniHotel({ hotel: process.env.MINIHOTEL_EXTEND_HOTEL, user: process.env.MINIHOTEL_EXTEND_USER, pass: process.env.MINIHOTEL_EXTEND_PASS }),
+      sendGuest: async (x, body) => {
+        const r = await sendWhatsAppChecked({ messaging_product: 'whatsapp', to: x.phone, type: 'text', text: { body } });
+        if (r.ok) await db.collection('whatsapp_conversations').doc(x.phone).collection('messages').add({ role: 'assistant', content: body, timestamp: FieldValue.serverTimestamp(), repliesToMs: x.agreedAtMs || null });
+        return r;
+      },
+      alert: alertExtension,
+    });
   }
 );
 

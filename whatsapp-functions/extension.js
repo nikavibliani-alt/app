@@ -54,6 +54,8 @@ function oneNightReply(price, lang) {
   if (lang === 'ka') return `დიახ, შესაძლებელია, ერთი ღამის ფასი იქნება ${price} ლარი. მხოლოდ ნაღდი ანგარიშსწორებით. თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.`;
   return `Yes, that's possible. One night is ${price} GEL, cash only. You can leave the amount in the apartment on your checkout day.`;
 }
+/** The fixed part of that reply, in both languages: this message was a one-night cash offer. */
+const ONE_NIGHT_OFFER_RE = /One night is \d+ GEL, cash only\.|ერთი ღამის ფასი იქნება \d+ ლარი\. მხოლოდ ნაღდი/;
 /** The cash price of one extra night from its Booking.com regular price. */
 const oneNightPrice = (bookingHighGel) => Math.round(Number(bookingHighGel) * (1 - ONE_NIGHT_DISCOUNT));
 // The guest asks for exactly one more night ("next night", "one more night", "tomorrow too", "pay for the next night").
@@ -322,6 +324,8 @@ function oneNightResult({ stay, checkout, newCheckOut, night, code, unitLabel, g
   const price = oneNightPrice(t.bookingHighGel);
   const line = `${what}, ${price} GEL, cash left in the apartment, confirm with the guest.`;
   return withRoomNote({
+    // For the automatic extension (stayExtension.js); the model never sees it.
+    offer: { checkout, newCheckout: newCheckOut, price },
     result: { ok: true, available: true, replyEnglish: oneNightReply(price, 'en'), replyGeorgian: oneNightReply(price, 'ka'), note },
     alert: { ok: true, issue: line, pushBody: line },
     summary: `one extra night ${night} free: ${price} GEL in cash (Booking.com ${t.bookingHighGel} GEL minus 15%)`,
@@ -432,6 +436,7 @@ module.exports = {
   CHECK_WITH_HOST,
   ONE_NIGHT_TAKEN,
   oneNightReply,
+  ONE_NIGHT_OFFER_RE,
   oneNightPrice,
   wantsOneNight,
   oneNightFallbackText,

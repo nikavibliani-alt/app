@@ -1,0 +1,236 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { runExtensions } = require('./stayExtensionRunner');
+
+const MIN = 60000;
+const T0 = Date.parse('2027-12-14T10:00:00Z');
+const RES = { reservationNumber: '009000001', roomCode: '6-4', minihotelRoom: 'M-6-4', checkin: '2027-12-12', checkout: '2027-12-15', status: 'OK2', syncSource: 'minihotel_api', source: 'booking' };
+const DOC = { id: 'x', status: 'agreed', phone: '995500000000', lang: 'en', guestName: 'Test Guest', reservationNumber: '009000001', roomCode: '6-4', minihotelRoom: 'M-6-4', checkin: '2027-12-12', checkout: '2027-12-15', newCheckout: '2027-12-16', price: 170, offeredAtMs: T0 - 20 * MIN, agreedAtMs: T0 - 15 * MIN, dueMs: T0 };
+
+/** One world: our data, a pretend MiniHotel, and everything that was sent. */
+function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null } = {}) {
+  const w = {
+    now: T0, doc: { ...DOC, ...doc }, mode, guest: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
+    facts: { form: { aptId: '6-4' }, reservation: { ...RES }, sameNumber: [RES], bookings: [RES], ownerWrote: false, guestTexts: [], ...facts },
+    mh: { departure: '2027-12-15', phone: '500', amount: 600 },
+  };
+  const booking = () => ({
+    reservationId: '009000001', arrival: '2027-12-12T14:00:00', departure: `${w.mh.departure}T12:00:00`, status: 'OK2', firstName: 'Test', lastName: 'Guest', phone: w.mh.phone, pricing: { priceList: 'GEL', current: { amount: w.mh.amount, currency: 'GEL' } },
+    members: [{ serialId: '00001', room: 'M-6-4', arrival: '2027-12-12T00:00:00', departure: `${w.mh.departure}T00:00:00`, meal: 'RO', guests: { adults: 2 }, mealsByDay: [], guestDetails: [], eTuristVoucher: [] }],
+  });
+  const c = (d) => d.replace(/-/g, '');
+  const up = () => { if (w.mhDown) throw new Error('MiniHotel GET gave HTTP 500'); };
+  w.deps = {
+    now: () => w.now,
+    log: { log() {}, warn() {}, error() {} },
+    config: async () => ({ autoExtendMode: w.mode }),
+    active: async () => (['agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'].includes(w.doc.status) ? [{ ...w.doc }] : []),
+    update: async (id, from, patch) => { if (w.doc.status !== from) return false; Object.assign(w.doc, patch); return true; },
+    facts: async () => w.facts,
+    minihotel: () => {
+      w.signIns += 1;
+      return {
+        booking: async () => { up(); return booking(); },
+        list: async () => { up(); return [{ reservationNumber: '009000001', roomNumber: 'M-6-4', roomType: 'MAXELA', checkIn: '20271212', checkOut: c(w.mh.departure), status: 'OK2' }, ...w.rows]; },
+        roomAvailable: async () => { up(); return true; },
+        save: async (n, p) => { w.saves.push(p.rooms[0].checkOut); if (onSave) await onSave(w, p); else w.mh.departure = p.rooms[0].checkOut; },
+      };
+    },
+    sendGuest: async (doc, text) => { w.guest.push(text); return { ok: !w.guestFails }; },
+    alert: async (a) => { w.alerts.push(a); },
+  };
+  w.run = async (minutes = 0) => { w.now += minutes * MIN; await runExtensions(w.deps); return w.doc.status; };
+  w.synced = () => { w.facts.reservation = { ...RES, checkout: w.mh.departure }; w.facts.sameNumber = [w.facts.reservation]; w.facts.bookings = [w.facts.reservation]; };
+  return w;
+}
+const other = (over = {}) => ({ reservationNumber: '2', roomNumber: 'M-6-4', roomType: 'MAXELA', checkIn: '20271215', checkOut: '20271218', status: 'OK2', ...over });
+const text = (w) => w.alerts.map((a) => a.issue).join(' | ');
+
+test('the whole way: moved after 15 minutes, checked again, confirmed only when our system has the new date', async () => {
+  const w = world({ doc: { dueMs: T0 + MIN } });
+  assert.equal(await w.run(), 'agreed', 'not before the 15 minutes');
+  assert.equal(w.signIns, 0);
+  assert.equal(await w.run(1), 'moved');
+  assert.deepEqual(w.saves, ['2027-12-16']);
+  assert.equal(await w.run(2), 'moved', 'the second check waits 3 to 4 minutes');
+  assert.equal(await w.run(2), 'verified');
+  assert.deepEqual([w.guest, w.alerts], [[], []], 'nothing said yet');
+  w.synced();
+  assert.equal(await w.run(4), 'confirmed');
+  assert.deepEqual(w.guest, ['Your stay is extended until 16 December, checkout is at 12:00. Please leave 170 GEL in cash in the apartment on your checkout day.']);
+  assert.equal(w.alerts.length, 1);
+  assert.match(w.alerts[0].issue, /extended by one night in Shartava 6-4\. New checkout 16 December\. 170 GEL cash to collect\. The guest was told\./);
+  assert.equal(w.alerts[0].urgent, false);
+  await w.run(2);
+  assert.equal(w.guest.length, 1, 'once only');
+  assert.equal(await w.run(3 * 24 * 60), 'done');
+});
+
+test('approve mode: MiniHotel is checked, then nothing moves without the owner\'s tap', async () => {
+  const w = world({ mode: 'approve' });
+  assert.equal(await w.run(), 'waiting_approval');
+  assert.equal(w.saves.length, 0);
+  assert.match(text(w), /Tap to approve/);
+  await w.run(30);
+  assert.equal(w.alerts.length, 1);
+  w.doc.ownerAction = 'approve';
+  assert.equal(await w.run(1), 'moved');
+  assert.equal(w.doc.ownerAction, null, 'the tap is used up, so Undo can be tapped next');
+  const no = world({ mode: 'approve', doc: { status: 'waiting_approval', ownerAction: 'decline' } });
+  assert.equal(await no.run(), 'stopped');
+  const late = world({ mode: 'approve', doc: { status: 'waiting_approval' } });
+  assert.equal(await late.run(24 * 60), 'owner');
+  assert.match(text(late), /not approved in time/);
+  assert.equal(late.saves.length + no.saves.length + late.guest.length, 0);
+});
+
+test('anything wrong before the change: nothing is changed, the guest hears nothing, the owner is told why', async () => {
+  const cases = [
+    [{ mode: 'off' }, /switched off/],
+    [{ facts: { form: { guestConfirmedCheckout: true } } }, /Checked out/],
+    [{ facts: { guestTexts: ['Actually we changed our mind'] } }, /guest wrote again/],
+    [{ rows: [other()] }, /own room has another booking/],
+    [{ rows: [other({ roomNumber: '' })] }, /no room yet/],
+  ];
+  for (const [o, why] of cases) {
+    const w = world(o);
+    assert.equal(await w.run(), 'owner');
+    assert.match(text(w), why);
+    assert.equal(w.saves.length + w.guest.length, 0);
+  }
+  const wrote = world({ facts: { ownerWrote: true } });
+  assert.equal(await wrote.run(), 'owner');
+  assert.equal(wrote.alerts.length, 0, 'the owner is handling the chat: no alert');
+  const thanks = world({ facts: { guestTexts: ['Thank you!'] } });
+  assert.equal(await thanks.run(), 'moved');
+});
+
+test('MiniHotel not reachable before the change: tried again, then the owner gets it', async () => {
+  const w = world();
+  w.mhDown = true;
+  assert.equal(await w.run(), 'agreed');
+  assert.equal(await w.run(2), 'agreed');
+  assert.equal(await w.run(10), 'owner');
+  assert.match(text(w), /could not be reached/);
+  assert.equal(w.alerts[0].urgent, true);
+});
+
+test('another booking lands after the change: the old checkout is put back, urgent alert, guest not told', async () => {
+  const w = world();
+  await w.run();
+  w.rows.push(other());
+  assert.equal(await w.run(4), 'undone');
+  assert.deepEqual(w.saves, ['2027-12-16', '2027-12-15']);
+  assert.equal(w.guest.length, 0);
+  assert.equal(w.alerts[0].urgent, true);
+  assert.match(text(w), /another booking.*put back to 15 December.*guest was not told/i);
+});
+
+test('another booking shows up in our own data before the confirmation: put back, guest not told', async () => {
+  const w = world();
+  await w.run();
+  await w.run(4);
+  w.synced();
+  w.facts.bookings.push({ ...RES, reservationNumber: '2', checkin: '2027-12-15', checkout: '2027-12-18' });
+  assert.equal(await w.run(4), 'undone');
+  assert.equal(w.guest.length, 0);
+});
+
+test('a field other than the date changed, or our system never got the date: guest not told, urgent alert', async () => {
+  const w = world();
+  await w.run();
+  w.mh.phone = '';
+  assert.equal(await w.run(4), 'attention');
+  assert.match(text(w), /phone/);
+  assert.equal(w.alerts[0].urgent, true);
+  const slow = world();
+  await slow.run();
+  await slow.run(4);
+  assert.equal(await slow.run(20), 'verified');
+  assert.equal(await slow.run(25), 'attention');
+  assert.match(text(slow), /our system/);
+  assert.equal(w.guest.length + slow.guest.length, 0);
+});
+
+test('a save that errors: looked up in MiniHotel, never sent twice', async () => {
+  const lost = world({ onSave: async (w, p) => { w.mh.departure = p.rooms[0].checkOut; throw new Error('timeout'); } });
+  assert.equal(await lost.run(), 'moved', 'it did go through');
+  const refused = world({ onSave: async () => { throw new Error('MiniHotel refused the change'); } });
+  assert.equal(await refused.run(), 'owner');
+  assert.equal(refused.alerts[0].urgent, true);
+  await refused.run(2);
+  assert.equal(refused.saves.length, 1);
+  const stuck = world({ doc: { status: 'moving' } });
+  assert.equal(await stuck.run(), 'owner', 'a run that stopped before the change');
+  assert.equal(stuck.saves.length, 0);
+});
+
+test('the confirmation does not reach the guest: urgent alert, not sent twice', async () => {
+  const w = world({ doc: { status: 'verified', movedAtMs: T0 } });
+  w.mh.departure = '2027-12-16';
+  w.synced();
+  w.guestFails = true;
+  assert.equal(await w.run(1), 'attention');
+  assert.match(text(w), /did not reach the guest/);
+  await w.run(2);
+  assert.equal(w.guest.length, 1);
+  const crashed = world({ doc: { status: 'confirming' } });
+  assert.equal(await crashed.run(), 'attention');
+  assert.equal(crashed.guest.length, 0);
+});
+
+test('undo: the old checkout comes back; not when the booking was changed since', async () => {
+  const w = world({ doc: { status: 'confirmed', ownerAction: 'undo' } });
+  w.mh.departure = '2027-12-16';
+  assert.equal(await w.run(), 'undone');
+  assert.deepEqual(w.saves, ['2027-12-15']);
+  assert.match(text(w), /Undone.*15 December.*Tell the guest/);
+  const changed = world({ doc: { status: 'confirmed', ownerAction: 'undo' } });
+  changed.mh.departure = '2027-12-18';
+  assert.equal(await changed.run(), 'attention');
+  assert.equal(changed.saves.length, 0);
+});
+
+test('after the confirmation the old date comes back (a Booking.com update): one urgent alert', async () => {
+  const w = world({ doc: { status: 'confirmed', confirmedAtMs: T0 - 60 * MIN } });
+  assert.equal(await w.run(), 'attention');
+  assert.match(text(w), /checkout is 15 December again/);
+  await w.run(2);
+  assert.equal(w.alerts.length, 1);
+});
+
+test('the chat moved on after the change (the owner or the guest wrote): no confirmation, the owner decides', async () => {
+  for (const change of [{ ownerWrote: true }, { guestTexts: ['Actually we leave tomorrow'] }]) {
+    const w = world();
+    await w.run();
+    await w.run(4);
+    w.synced();
+    Object.assign(w.facts, change);
+    assert.equal(await w.run(4), 'attention');
+    assert.equal(w.guest.length, 0);
+    assert.match(text(w), /was moved.*wrote in the chat.*undo it or tell the guest/i);
+  }
+});
+
+test('a step another run is still taking is left alone; only an old one counts as stopped', async () => {
+  for (const [status, field] of [['moving', 'movingAtMs'], ['confirming', 'confirmingAtMs'], ['undoing', 'undoingAtMs']]) {
+    const w = world({ doc: { status, [field]: T0 - MIN } });
+    assert.equal(await w.run(), status);
+    assert.equal(w.alerts.length, 0);
+    assert.notEqual(await w.run(10), status);
+  }
+});
+
+test('Undo while MiniHotel is down: tried again, then an urgent alert', async () => {
+  const w = world({ doc: { status: 'confirmed', ownerAction: 'undo' } });
+  w.mh.departure = '2027-12-16';
+  w.synced();
+  w.mhDown = true;
+  assert.equal(await w.run(), 'confirmed');
+  assert.equal(await w.run(12), 'attention');
+  assert.equal(w.alerts[0].urgent, true);
+  assert.match(text(w), /not undone.*could not be reached/i);
+  assert.equal(w.saves.length, 0);
+});

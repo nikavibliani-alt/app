@@ -953,6 +953,9 @@ html.inbox-typing #main-nav{display:none}
     <div id="wasettings-root"></div>
   </div>
 
+  <div class="pane" id="pane-extensions">
+    <div id="extensions-root"></div>
+  </div>
   <div class="pane" id="pane-signins">
     <div id="alert-devices"></div>
     <h3 class="signin-head">Recent sign-ins</h3>
@@ -1106,6 +1109,7 @@ import{getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirect
 import{requireAdmin}from"./shared/admin-auth.js";
 import{computeGuestUnlock,tbilisiToday as unlockToday,tbilisiHour,normalizeStayDate}from"./shared/guest-unlock.js";
 import{stayLinkStatus,stayMovingTo,stayChainOf}from"./shared/stay-chain.js";
+import{extensionView,isShown as isExtensionShown}from"./shared/stay-extensions.js";
 import{hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON,hkPropertyGroupForRoom}from"./shared/hk-bedding.js";
 import{DEFAULT_ROOMS_SEED,ROOM_SITES}from"./shared/room-registry.js";
 import{roomGroup,APT_GROUPS,groupLabel,ACCESS_METHODS,ACCESS_LABELS,ACCESS_DESCRIPTIONS,ACCESS_GUEST_SEES,DEFAULT_RETURN_NOTES,PLACEHOLDERS,normalizeTypeCfg,resolveAccessMethod,resolveArrival,resolveCheckout,fillPlaceholders,unitProblems}from"./shared/apt-arrival.js";
@@ -1489,7 +1493,7 @@ const HK_DAMAGE_ENABLED=false;
 const INBOX_OPEN_DEFAULT='page';
 function inboxMode(){try{const v=localStorage.getItem('maxela_inbox_open');if(v==='tab'||v==='page')return v;}catch(e){}return INBOX_OPEN_DEFAULT;}
 const INBOX_IN_TAB=inboxMode()==='tab';
-const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','failures','signins','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
+const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','extensions','failures','signins','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
 
 const _NAV_KEY='maxela_admin_nav_v5';
 const NAV_MIN=2;
@@ -1510,6 +1514,7 @@ const DESTINATIONS=[
   {id:'pricing',label:'Pricing engine',tabLabel:'Pricing',icon:'trending-up',href:'/pricing-v2',section:'ops'},
   {id:'inbox',label:'Guest inbox',tabLabel:'Inbox',icon:'inbox',...(INBOX_IN_TAB?{tab:'inbox'}:{href:'/inbox'}),section:'ops',badge:'inbox',hint:'Booking.com messages'},
   {id:'inboxsettings',label:'Booking.com inbox',tabLabel:'Inbox setup',icon:'sliders-horizontal',section:'ops',hint:'Settings and AI tools',moreClick:"openInbox(null,'settings')"},
+  {id:'extensions',label:'Stay extensions',tabLabel:'Extra nights',icon:'moon',tab:'extensions',section:'ops',hint:'One extra night by the bot'},
   {id:'signins',label:'Admin sign-ins',tabLabel:'Sign-ins',icon:'lock',tab:'signins',section:'ops',hint:'Devices and refused tries'},
   {id:'failures',label:'Failed searches',tabLabel:'Failed',icon:'search',tab:'failures',section:'ops',badge:'failures',moreId:'more-failures-btn'},
   {id:'wasettings',label:'WhatsApp & bot settings',tabLabel:'WhatsApp',icon:'message-circle',tab:'wasettings',section:'guest',hint:'Modes · templates'},
@@ -1589,6 +1594,7 @@ function loadSavedTab(){
   if(STANDALONE_HK)return 'hk';
   try{
     if(new URLSearchParams(location.search).get('hc'))return 'stay';   // Hotel Collect alert deep link
+    if(new URLSearchParams(location.search).get('ext'))return 'extensions';   // stay extension alert
     const qt=new URLSearchParams(location.search).get('tab');   // e.g. /checkin-admin?tab=damage (push notification tap)
     if(qt==='damage'&&!HK_DAMAGE_ENABLED)return 'hk';   // deep link while damage reporting is hidden
     if(qt&&VALID_TABS.has(qt))return qt;
@@ -3665,6 +3671,59 @@ window.setAlertDevice=async function(button){
   catch(e){toast('Could not change it');}
   renderAlertDevices();
 };
+/* Stay extensions: the switch (globals/config autoExtendMode), the bot's one-night extensions, approve and undo.
+   A button only writes ownerAction; stayExtensionRunner does the work within 2 minutes. */
+const EXT_MODES=[['off','Off','The bot only offers. You extend it yourself.'],['approve','Ask me first','The bot checks the room, then waits for your tap.'],['auto','Automatic','15 minutes after the guest agrees, unless you write.']];
+let _extRows=null,_extUnsub=null,_extMode=null,_extError='';
+function openExtensions(){
+  renderExtensions();
+  getDoc(doc(db,'globals','config')).then(s=>{const m=s.data()?.autoExtendMode;_extMode=['approve','auto'].includes(m)?m:'off';renderExtensions();})
+    .catch(e=>{console.warn('[extensions]',e);_extError='Could not load the setting.';renderExtensions();});
+  if(!_extUnsub)_extUnsub=onSnapshot(query(collection(db,'stay_extensions'),orderBy('offeredAtMs','desc'),limit(40)),
+    s=>{_extRows=s.docs.map(d=>({...d.data(),id:d.id}));renderExtensions();},
+    e=>{console.warn('[extensions]',e);_extUnsub=null;_extError='Could not load the extensions.';renderExtensions();});
+}
+function extCard(x){
+  const v=extensionView(x);
+  const color=v.tone?`background:var(--${v.tone}-bg);color:var(--${v.tone})`:'background:var(--bg);color:var(--muted)';
+  const btn={approve:['Approve','btn btn-primary'],decline:['Do not extend','btn'],undo:['Undo','btn']};
+  const when=new Date(x.offeredAtMs||0).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tbilisi'});
+  return`<div class="card" style="padding:14px;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><b style="font-size:15px">${esc(x.guestName||'Guest')} · ${esc(x.roomCode||'')}</b><span class="pill" style="flex:none;${color}">${esc(v.label)}</span></div>
+    <p style="font-size:14px;margin-top:8px">Checkout ${esc(fmtDate(x.checkout))} to ${esc(fmtDate(x.newCheckout))} · ${esc(x.price)} GEL</p>
+    <p style="font-size:13px;color:var(--ink-2);margin-top:6px;line-height:1.45">${esc(v.text)}</p>
+    <p style="font-size:12px;color:var(--muted);margin-top:6px">Offered ${esc(when)}</p>
+    ${v.actions.length?`<div style="display:flex;gap:8px;margin-top:12px">${v.actions.map(a=>`<button type="button" class="${btn[a][1]}" onclick="extAct('${jsArg(x.id)}','${jsArg(a)}')">${btn[a][0]}</button>`).join('')}</div>`:''}
+  </div>`;
+}
+function renderExtensions(){
+  const root=document.getElementById('extensions-root');if(!root)return;
+  const rows=(_extRows||[]).filter(x=>isExtensionShown(x));
+  root.innerHTML=`<div class="wa-card"><div class="wa-card__hd"><div><h3>Automatic extension</h3><p>When a guest agrees to one extra night, the bot can move the checkout in MiniHotel and tell the guest.</p></div></div>
+    <div class="wa-card__bd"><div style="display:grid;gap:8px">${EXT_MODES.map(([id,name,text])=>`<button type="button" class="bot-mode${_extMode===id?' is-active':''}" aria-pressed="${_extMode===id}"${_extMode===null?' disabled':''} onclick="extSetMode('${jsArg(id)}')"><span class="bot-mode__title">${name}</span><span class="bot-mode__desc" style="font-size:13px">${text}</span></button>`).join('')}</div></div></div>
+    ${_extError?`<div class="empty">${esc(_extError)}</div>`:_extRows===null?'<div class="empty">Loading</div>':rows.length?rows.map(extCard).join(''):'<div class="empty">No extensions yet. They appear here when the bot offers one extra night.</div>'}`;
+}
+window.extSetMode=async function(mode){
+  if(mode===_extMode)return;
+  if(mode==='auto'&&!confirm('Let the bot change checkouts in MiniHotel by itself?\n\nYou get an alert for every extension and can undo it here.'))return;
+  const prev=_extMode;_extMode=mode;renderExtensions();
+  try{await setDoc(doc(db,'globals','config'),{autoExtendMode:mode,updatedAt:serverTimestamp()},{merge:true});toast('Saved');}
+  catch(e){_extMode=prev;renderExtensions();toast('Not saved: '+(e.message||e),5000);}
+};
+window.extAct=async function(id,action){
+  const x=(_extRows||[]).find(r=>r.id===id);if(!x)return;
+  const ask={approve:`Extend ${x.guestName||'this guest'} in ${x.roomCode} until ${fmtDate(x.newCheckout)}?`,decline:'Do not extend this stay?\n\nThe guest is waiting for an answer, so please write to them.',undo:`Put the checkout back to ${fmtDate(x.checkout)}?${x.status==='confirmed'?'\n\nThe guest was told the stay is extended, so please write to them.':''}`};
+  if(!confirm(ask[action]))return;
+  try{
+    // Only while the extension still has this button: the runner may have moved on.
+    await runTransaction(db,async tx=>{
+      const ref=doc(db,'stay_extensions',id),now=await tx.get(ref);
+      if(!now.exists()||!extensionView(now.data()).actions.includes(action))throw new Error('It changed meanwhile, look again');
+      tx.update(ref,{ownerAction:action,ownerActionAt:serverTimestamp()});
+    });
+    toast('Received');
+  }catch(e){toast('Not done: '+(e.message||e),5000);}
+};
 // Recent sign-ins to the admin, the inbox and the pricing pages, with refused attempts. Read only: it comes from the server.
 const _signInsFn=httpsCallable(fns,'adminSignIns');
 async function renderSignIns(){
@@ -4912,13 +4971,14 @@ const TAB_META={
   history:{title:'History',sub:'Past guests · last 3 months'},
   guestsettings:{title:'Guest page',sub:'Tiles, services, waiting tabs & location'},
   wasettings:{title:'WhatsApp & bot',sub:'AI assistant · modes · templates'},
+  extensions:{title:'Stay extensions',sub:'One extra night by the bot'},
   signins:{title:'Admin sign-ins',sub:'Devices, places and refused tries'},
   failures:{title:'Failed searches',sub:'Guests who could not find booking'},
   navsettings:{title:'Tab bar',sub:'Add tabs · reorder · landing page'},
   more:{title:'More',sub:'All admin tools'},
 };
-const MORE_TABS=new Set(['more','signins','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
-const MORE_SUB_PAGES=new Set(['signins','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_TABS=new Set(['more','signins','extensions','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_SUB_PAGES=new Set(['signins','extensions','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
 
 function updateHeaderBack(){
   const btn=document.getElementById('header-back');
@@ -4981,6 +5041,7 @@ window.switchTab=function(tab){
   if(tab==='more')ensureBotSettingsLoaded();
   if(tab==='failures')renderFailures();
   if(tab==='signins')renderSignIns();
+  if(tab==='extensions')openExtensions();
   if(tab==='navsettings')renderNavSettings();
   closeDetail();closeReqDetail();closeGpEditor();
   if(tab!=='apts'){closeAptEditor();closeAptType(true);}
