@@ -19,9 +19,12 @@ const nightsFrom = (from, n, extra = {}) => Object.fromEntries(Array.from({ leng
   const d = new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
   return [d, { free: 2, rateGel: 200, ...(extra[d] || {}) }];
 }));
+// The bookings of the guest's own room (6-4): only their own one.
+const OWN_BOOKING = [{ checkin: '2027-12-12', checkout: '2027-12-15', status: 'OK' }];
 const data = (extra = {}, updatedMinutesAgo = 5) => ({
   deals,
   rates: { MAXELA: { updatedAt: new Date(NOW - updatedMinutesAgo * 60000).toISOString(), nights: nightsFrom('2027-12-10', 30, extra) } },
+  roomBookings: OWN_BOOKING,
 });
 const stay = { roomCode: '6-4', checkout: '2027-12-15', guests: 1, unitType: 'superior' };
 
@@ -222,4 +225,61 @@ test('a deal the host made in this chat: no price or offer, "We\'ll check", and 
     assert.match(out.alert.issue, /you already agreed a price or deal with this guest in this chat/);
     assert.ok(extensionPush(out.alert, { guestName: 'Test Guest', roomCode: '6-4', phone: '' }).body.length <= 180);
   }
+});
+
+// 21 Dec 2026 (owner): the guest's own room must be free that night, not only the unit type.
+const oneNight = { newCheckOut: '', extraNights: 1, guests: 0 };
+const withRoom = (...others) => ({ ...data(), roomBookings: [...OWN_BOOKING, ...others] });
+
+test("one extra night: the type is free but the guest's own room is taken: We'll check, no price, and the owner is told", () => {
+  for (const next of [
+    { checkin: '2027-12-15', checkout: '2027-12-18', status: 'OK' },
+    { checkin: '2027-12-14', checkout: '2027-12-16', status: 'OK2' },
+  ]) {
+    const out = extensionResult(oneNight, stay, withRoom(next), NOW);
+    assert.equal(out.result.available, false);
+    assert.equal(out.result.replyEnglish, "We'll check and get back to you.");
+    assert.equal(out.result.replyGeorgian, 'შევამოწმებთ და მოგწერთ.');
+    assert.doesNotMatch(JSON.stringify(out.result), /170|taken|another/, 'the model gets no price and no reason to repeat');
+    assert.equal(out.alert.ok, false);
+    assert.equal(out.alert.issue, 'One extra night 15 Dec (new checkout 16 Dec), Superior Apartment: Shartava 6-4 is taken that night, but another Superior Apartment is free. The guest was told "We\'ll check and get back to you", no price.');
+    assert.equal(out.alert.pushBody, '15 Dec: Shartava 6-4 is taken, another Superior Apartment is free. Guest told you will check.');
+    assert.ok(sentExtensionReply(out.result.replyEnglish, out.result));
+  }
+});
+
+test("one extra night: bookings that don't use the guest's own room that night change nothing", () => {
+  for (const other of [
+    { checkin: '2027-12-15', checkout: '2027-12-18', status: 'CANCELLED' },
+    { checkin: '2027-12-15', checkout: '2027-12-18', status: 'CL' },
+    { checkin: '2027-12-16', checkout: '2027-12-18', status: 'OK' },
+    { checkin: '2027-12-09', checkout: '2027-12-12', status: 'OK' },
+  ]) assert.match(extensionResult(oneNight, stay, withRoom(other), NOW).result.replyEnglish, /One night is 170 GEL/, JSON.stringify(other));
+});
+
+test("one extra night: the guest's own room can't be checked: We'll check and an alert, never a yes", () => {
+  for (const roomBookings of [undefined, null, [], [{ checkin: '2027-12-01', checkout: '2027-12-05', status: 'OK' }], [{ ...OWN_BOOKING[0], status: 'CANCELLED' }]]) {
+    const out = extensionResult(oneNight, stay, { ...data(), roomBookings }, NOW);
+    assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en, JSON.stringify(roomBookings));
+    assert.match(out.alert.issue, /Reason: Shartava 6-4 could not be checked for that night\.$/);
+  }
+});
+
+test("one extra night in a special period: the alert says when the guest's own room is taken", () => {
+  const special = { ...data({ '2027-12-15': { minNights: 5 } }), roomBookings: [...OWN_BOOKING, { checkin: '2027-12-15', checkout: '2027-12-18', status: 'OK' }] };
+  const out = extensionResult(oneNight, stay, special, NOW);
+  assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en);
+  assert.match(out.alert.issue, /Shartava 6-4 is taken that night, but another Superior Apartment is free/);
+});
+
+test("runExtensionTool reads the guest's own room; a failed read is We'll check", async () => {
+  const load = async () => ({ ...data(), roomBookings: undefined });
+  const run = (loadRoom) => runExtensionTool(oneNight, { stay, load, loadRoom, nowMs: NOW });
+  const asked = [];
+  const free = await run(async (room) => { asked.push(room); return OWN_BOOKING; });
+  assert.deepEqual(asked, ['6-4']);
+  assert.match(free.result.replyEnglish, /One night is 170 GEL/);
+  const failed = await run(async () => { throw new Error('boom'); });
+  assert.equal(failed.result.replyEnglish, CHECK_WITH_HOST.en);
+  assert.match(failed.alert.issue, /Shartava 6-4 could not be checked/);
 });

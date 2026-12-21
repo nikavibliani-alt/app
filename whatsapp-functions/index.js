@@ -24,7 +24,7 @@ const {
   createFirestoreSummaryStore,
 } = require('./summarizer');
 const { loadCurrentStayHistory, prepareClaudeHistory, stripTimeLabels } = require('./stayContext');
-const { findCurrentGuestForm } = require('./guestLookup');
+const { findCurrentGuestForm, roomReservations } = require('./guestLookup');
 const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom, propertyForRoom, returningGuestLines, stayLabel, stayLengthLines, stayTiming, stayTimingContextLines } = require('./stayRules');
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
@@ -1285,7 +1285,7 @@ exports.whatsappBotWorker = onRequest(
       };
       const runTool = async (name, input) => {
         if (name === CHECK_EXTENSION_TOOL.name) {
-          const ext = await runExtensionTool(input, { stay: extensionStay, load: () => loadAvailabilityData(db) });
+          const ext = await runExtensionTool(input, { stay: extensionStay, load: () => loadAvailabilityData(db), loadRoom: (room) => roomReservations(db, room) });
           console.log(`whatsappBotWorker: check_extension ${ext.query.room || 'no room'}, checkout ${ext.query.checkout || 'unknown'}, new checkout ${ext.query.newCheckOut || '-'}, extra nights ${ext.query.extraNights}: ${ext.summary} — for`, phone);
           toolLog.push({ name, input: ext.query, summary: ext.summary });
           if (ext.result?.replyEnglish) lastExtension = ext;
