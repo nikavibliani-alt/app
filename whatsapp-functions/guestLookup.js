@@ -145,6 +145,12 @@ async function roomReservations(db, roomCode) {
   return snap.docs.map((d) => d.data());
 }
 
+/** Every reservation with a checkout on or after `day`, all rooms (single-field range, no composite index). */
+async function bookingsFrom(db, day) {
+  const snap = await db.collection('reservations').where('checkout', '>=', day).get();
+  return snap.docs.map((d) => d.data());
+}
+
 /**
  * The WhatsApp check-in form (and its reservation) for this phone's current or
  * upcoming stay, or null. Reads recent forms (single-field range on
@@ -238,6 +244,7 @@ module.exports = {
   stayChain,
   endsStay,
   roomReservations,
+  bookingsFrom,
   pickCurrentForm,
   findCurrentGuestForm,
 };

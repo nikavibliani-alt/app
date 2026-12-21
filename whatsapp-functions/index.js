@@ -24,7 +24,7 @@ const {
   createFirestoreSummaryStore,
 } = require('./summarizer');
 const { loadCurrentStayHistory, prepareClaudeHistory, stripTimeLabels } = require('./stayContext');
-const { findCurrentGuestForm, roomReservations } = require('./guestLookup');
+const { findCurrentGuestForm, bookingsFrom } = require('./guestLookup');
 const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom, propertyForRoom, returningGuestLines, stayLabel, stayLengthLines, stayTiming, stayTimingContextLines } = require('./stayRules');
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
@@ -1273,11 +1273,14 @@ exports.whatsappBotWorker = onRequest(
       // type, from their booking (room, the whole stay's checkout, guest count).
       // The owner alert goes out after the reply reached the guest (below).
       let lastExtension = null; // { result, alert } of the last check_extension call
+      const extensionUnitType = kb.units?.[String(bookingRoom).trim().toLowerCase()]?.type || null;
       const extensionStay = {
         roomCode: bookingRoom,
         checkout: stayEnd,
         guests: Number(guestMatch?.reservation?.guestCount) || Number(guestMatch?.form?.guests) || Number(lookup?.guests) || 0,
-        unitType: kb.units?.[String(bookingRoom).trim().toLowerCase()]?.type || null,
+        unitType: extensionUnitType,
+        // The other rooms of the category, for the owner's alert when the guest's own room is taken.
+        categoryRooms: extensionUnitType ? Object.keys(kb.units).filter((r) => kb.units[r]?.type === extensionUnitType).sort() : [],
         // Booking not matched: the bot asks for the full name once; after that, "check with the host".
         nameAsked: nameAskedIn(recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content)),
         // The host already agreed a price or deal with this guest: no price or offer of our own.
@@ -1285,7 +1288,7 @@ exports.whatsappBotWorker = onRequest(
       };
       const runTool = async (name, input) => {
         if (name === CHECK_EXTENSION_TOOL.name) {
-          const ext = await runExtensionTool(input, { stay: extensionStay, load: () => loadAvailabilityData(db), loadRoom: (room) => roomReservations(db, room) });
+          const ext = await runExtensionTool(input, { stay: extensionStay, load: () => loadAvailabilityData(db), loadBookings: (from) => bookingsFrom(db, from) });
           console.log(`whatsappBotWorker: check_extension ${ext.query.room || 'no room'}, checkout ${ext.query.checkout || 'unknown'}, new checkout ${ext.query.newCheckOut || '-'}, extra nights ${ext.query.extraNights}: ${ext.summary} — for`, phone);
           toolLog.push({ name, input: ext.query, summary: ext.summary });
           if (ext.result?.replyEnglish) lastExtension = ext;

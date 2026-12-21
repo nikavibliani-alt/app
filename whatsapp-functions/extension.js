@@ -26,10 +26,10 @@
 // (New Year), no cash price: taken or closed is "already taken" with no alert;
 // free is "I'll check and get back to you." and the owner decides (alert).
 //
-// The guest's own room (owner, 21 Dec): the price data is per unit type, so for
-// one extra night the bookings of the guest's own room are checked too. Type
-// free but their room taken (or the room can't be checked): "We'll check and
-// get back to you.", no price, and an alert.
+// The guest's own room (owner, 21 Dec): the unit type (category) alone decides
+// what the guest is told. When their own room has another booking on those
+// nights, the owner's alert says which booking to move and where to; the guest
+// is told nothing about it.
 
 const { quoteStay, stayNightDates, dataAgeMinutes, tbilisiToday, STALE_AFTER_MINUTES } = require('./availability');
 const { placeLabel, cleanParam } = require('./ownerAlert');
@@ -37,6 +37,8 @@ const { isHolding, HOLDING_LINE } = require('./replyGuards');
 
 // Knowledge base unit type (kb.units[room].type) -> live_rates / booking_deals type.
 const TYPE_CODES = { triple: 'ROOMS', superior: 'MAXELA', threeBedroom: 'BIG_APT' };
+// The category in the owner's alert: "a free Superior apartment".
+const CATEGORY_NAMES = { triple: 'Triple', superior: 'Superior', threeBedroom: 'Three-Bedroom' };
 const MAX_LISTED_NIGHTS = 10;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -102,16 +104,38 @@ const nightsRange = (nights) => (nights.length === 1 ? dayLabel(nights[0]) : `${
 const isCancelled = (status) => ['CL', 'CANCELLED'].includes(String(status || '').toUpperCase());
 
 /**
- * The guest's own room on the night of their checkout: 'free', 'taken' (another
- * booking has it) or 'unknown' (the read failed, or the guest's own booking is
- * not in that room's list, so the list can't be trusted). `bookings` = the
- * room's bookings.
+ * For the owner, when the category is free: what to do about the guest's own
+ * room ('' when it is free too). `bookings` = every booking with a checkout on
+ * or after the guest's checkout; `stay.categoryRooms` = the category's rooms.
+ * The rooms offered are free for the whole of the booking to move.
  */
-function ownRoomState(bookings, checkout) {
+function ownRoomNote(bookings, stay, { checkout, newCheckOut }) {
   const day = (v) => String(v || '').slice(0, 10);
+  const room = String(stay.roomCode);
   const live = (Array.isArray(bookings) ? bookings : []).filter((b) => b && !isCancelled(b.status));
-  if (!live.some((b) => day(b.checkout) === checkout)) return 'unknown';
-  return live.some((b) => day(b.checkin) <= checkout && checkout < day(b.checkout)) ? 'taken' : 'free';
+  const inRoom = (code, from, to) => live.filter((b) => b.roomCode === code && day(b.checkin) < to && from < day(b.checkout));
+  // The guest's own booking is not in the list: the read failed or the room differs, so the list can't be trusted.
+  if (!live.some((b) => b.roomCode === room && day(b.checkout) === checkout)) {
+    return `Own room ${room} could not be checked: look for another booking there before you confirm.`;
+  }
+  const category = `${CATEGORY_NAMES[stay.unitType]} apartment`;
+  return inRoom(room, checkout, newCheckOut)
+    .sort((x, y) => day(x.checkin).localeCompare(day(y.checkin)))
+    .map((b) => {
+      const [from, to] = [day(b.checkin), day(b.checkout)];
+      const free = (stay.categoryRooms || []).filter((code) => code !== room && !inRoom(code, from, to).length);
+      const head = `Own room ${room} has another booking from ${dayLabel(from)}`;
+      return free.length
+        ? `${head}: move that booking to a free ${category} (free: ${free.join(', ')}).`
+        : `${head}, and no other ${category} is free for all of it (${dayLabel(from)} to ${dayLabel(to)}): decide yourself.`;
+    }).join(' ');
+}
+
+/** The owner alert with the own-room note: last in the message, first in the push (a push is cut at 180 characters). */
+function withRoomNote(out, note) {
+  if (!note) return out;
+  const { alert } = out;
+  return { ...out, alert: { ...alert, issue: `${alert.issue} ${note}`, pushBody: `${note} ${alert.pushBody}` }, summary: `${out.summary}; own room taken or not checked, the owner is told` };
 }
 
 /** Why the extension can't be offered, for the owner, from quoteStay's reason. */
@@ -130,8 +154,8 @@ function reasonText(t, { guests, firstNight, newCheckOut }) {
 
 /**
  * The tool's answer and the owner alert, pure. `stay` = { roomCode, checkout,
- * guests, unitType } from the guest's booking (checkout = the whole stay's last
- * checkout); `input` = the tool input; `data` = { rates, deals }.
+ * guests, unitType, categoryRooms } from the guest's booking (checkout = the
+ * whole stay's last checkout); `input` = the tool input; `data` = { rates, deals, bookings }.
  * Returns { result (what the model sees), alert ({ ok, issue, pushBody }) or null, summary, staleMinutes }.
  */
 function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
@@ -197,7 +221,7 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
 
   const nights = stayNightDates(checkout, newCheckOut);
   const unitLabel = data.deals?.types?.[code]?.label || code;
-  if (nights.length === 1) return oneNightResult({ roomCode: stay.roomCode, checkout, newCheckOut, night: nights[0], code, unitLabel, guests, data, nowMs, checkWithHost });
+  if (nights.length === 1) return oneNightResult({ stay, checkout, newCheckOut, night: nights[0], code, unitLabel, guests, data, nowMs, checkWithHost });
   const head = (states) => `current checkout ${dayLabel(checkout)}, extra nights ${states ? nightsText(states) : nightsRange(nights)} (new checkout ${dayLabel(newCheckOut)}), ${unitLabel}`;
   const pushHead = (states, why) => `Extra nights ${states ? nightsText(states) : nightsRange(nights)}, ${why}`;
   const raw = quoteStay({ checkIn: checkout, checkOut: newCheckOut, adults: guests, children: 0, today: tbilisiToday(nowMs) }, data);
@@ -221,7 +245,7 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
 
   const quote = { label: t.label, low: t.bookingLowGel, high: t.bookingHighGel, nights: t.nights, link: t.bookingLink };
   const price = `about ${quote.low}–${quote.high} GEL`;
-  return {
+  return withRoomNote({
     result: {
       ok: true,
       available: true,
@@ -237,11 +261,11 @@ function extensionResult(input, stay = {}, data = {}, nowMs = Date.now()) {
     },
     summary: `all ${t.nights} night(s) free: ${quote.low}-${quote.high} GEL, link sent`,
     staleMinutes: null,
-  };
+  }, ownRoomNote(data.bookings, stay, { checkout, newCheckOut }));
 }
 
 /** One extra night (see the top of this file). */
-function oneNightResult({ roomCode, checkout, newCheckOut, night, code, unitLabel, guests, data, nowMs, checkWithHost }) {
+function oneNightResult({ stay, checkout, newCheckOut, night, code, unitLabel, guests, data, nowMs, checkWithHost }) {
   const what = `One extra night ${dayLabel(night)} (new checkout ${dayLabel(newCheckOut)}), ${unitLabel}`;
   const raw = quoteStay({ checkIn: checkout, checkOut: newCheckOut, adults: guests, children: 0, today: tbilisiToday(nowMs), ignoreMinStay: true }, data);
   if (!raw.ok) {
@@ -257,24 +281,7 @@ function oneNightResult({ roomCode, checkout, newCheckOut, night, code, unitLabe
     return { ...checkWithHost(why, what, what), staleMinutes };
   }
   const note = 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it and no [ESCALATE] tag: the host is told in code.';
-  // The type is free: is the guest's own room free too?
-  if (t.available) {
-    const room = placeLabel(roomCode);
-    const own = ownRoomState(data.roomBookings, checkout);
-    if (own === 'unknown') return { ...checkWithHost(`${room} could not be checked for that night`, what, what), staleMinutes: null };
-    if (own === 'taken') {
-      return {
-        result: { ok: true, available: false, replyEnglish: HOLDING_LINE.en, replyGeorgian: HOLDING_LINE.ka, note: `${note} Give no price.` },
-        alert: {
-          ok: false,
-          issue: `${what}: ${room} is taken that night, but another ${unitLabel} is free. The guest was told "${HOLDING_LINE.en.replace(/\.$/, '')}", no price.`,
-          pushBody: `${dayLabel(night)}: ${room} is taken, another ${unitLabel} is free. Guest told you will check.`,
-        },
-        summary: `one extra night ${night}: the type is free but the guest's own room is taken, the owner decides`,
-        staleMinutes: null,
-      };
-    }
-  }
+  const roomNote = t.available ? ownRoomNote(data.bookings, stay, { checkout, newCheckOut }) : '';
   const nightMin = Number(data.rates?.[code]?.nights?.[night]?.minNights) || 0;
   if (nightMin > SPECIAL_MIN_NIGHTS) {
     if (!t.available && ['not_free', 'closed', 'closed_arrival', 'closed_departure'].includes(t.reason)) {
@@ -282,12 +289,12 @@ function oneNightResult({ roomCode, checkout, newCheckOut, night, code, unitLabe
     }
     if (t.available) {
       const line = `${what}: free, special period (minimum stay ${nightMin} nights), decide yourself. The guest was told "${HOLDING_LINE.en.replace(/\.$/, '')}", no price.`;
-      return {
+      return withRoomNote({
         result: { ok: true, available: false, replyEnglish: HOLDING_LINE.en, replyGeorgian: HOLDING_LINE.ka, note: `${note} Give no price.` },
         alert: { ok: false, issue: line, pushBody: `${dayLabel(night)} free, special period (min ${nightMin} nights): decide yourself. Guest told you will check.` },
         summary: `one extra night ${night} free in a special period (minimum ${nightMin}): the owner decides`,
         staleMinutes: null,
-      };
+      }, roomNote);
     }
   }
   if (!t.available) {
@@ -305,21 +312,22 @@ function oneNightResult({ roomCode, checkout, newCheckOut, night, code, unitLabe
   }
   const price = oneNightPrice(t.bookingHighGel);
   const line = `${what}, ${price} GEL, cash left in the apartment, confirm with the guest.`;
-  return {
+  return withRoomNote({
     result: { ok: true, available: true, replyEnglish: oneNightReply(price, 'en'), replyGeorgian: oneNightReply(price, 'ka'), note },
     alert: { ok: true, issue: line, pushBody: line },
     summary: `one extra night ${night} free: ${price} GEL in cash (Booking.com ${t.bookingHighGel} GEL minus 15%)`,
     staleMinutes: null,
-  };
+  }, roomNote);
 }
 
 /**
  * Runs one check_extension call: loads the data (only when it is needed) and
- * returns { query, result, alert, summary, staleMinutes }. `loadRoom(roomCode)`
- * gives the bookings of the guest's own room. Never throws: a read error gives
+ * returns { query, result, alert, summary, staleMinutes }. `loadBookings(from)`
+ * gives the bookings with a checkout on or after that day; when it fails the
+ * answer stays and the owner is asked to look at the room. Never throws: a read error gives
  * "check with the host" and an alert.
  */
-async function runExtensionTool(input, { stay, load, loadRoom, nowMs = Date.now() }) {
+async function runExtensionTool(input, { stay, load, loadBookings, nowMs = Date.now() }) {
   const query = {
     newCheckOut: String(input?.newCheckOut || ''),
     extraNights: Number(input?.extraNights) || 0,
@@ -329,10 +337,10 @@ async function runExtensionTool(input, { stay, load, loadRoom, nowMs = Date.now(
   };
   try {
     const needsData = stay?.roomCode && TYPE_CODES[stay?.unitType] && isYmd(stay?.checkout);
-    const [loaded, roomBookings] = needsData
-      ? await Promise.all([load(), loadRoom ? loadRoom(stay.roomCode).catch(() => null) : null])
+    const [loaded, bookings] = needsData
+      ? await Promise.all([load(), loadBookings ? loadBookings(stay.checkout).catch(() => null) : null])
       : [{}, null];
-    const out = extensionResult(input, stay, { ...loaded, roomBookings }, nowMs);
+    const out = extensionResult(input, stay, { ...loaded, bookings }, nowMs);
     return { query, ...out };
   } catch (err) {
     const out = extensionResult({}, {}, {}, nowMs);
