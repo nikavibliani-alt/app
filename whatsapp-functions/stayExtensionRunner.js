@@ -35,11 +35,10 @@ const departure = (b) => String(b.members?.[0]?.departure || b.departure || '').
 const NOT_TOLD = 'The guest was not told anything.';
 
 async function runExtensions(d) {
-  const docs = await d.active();
-  if (!docs.length) return;
   let connection = null;
   const mh = () => (connection ||= d.minihotel());
-  const config = await d.config();
+  const [docs, config] = await Promise.all([d.active(), d.config()]);
+  if (extendMode(config) !== 'off') await checkLogin(d, mh).catch((err) => d.log.error(`stayExtension login check: ${err?.message || err}`));
   for (const x of docs) {
     try {
       await step(x, { ...d, mh, mode: extendMode(config) });
@@ -47,6 +46,20 @@ async function runExtensions(d) {
       d.log.error(`stayExtension ${x.id} (${x.status}): ${err?.message || err}`);
     }
   }
+}
+
+/** Once a day while the switch is on: does the MiniHotel login still work? Only reads. A failure is one alert a day. */
+async function checkLogin(d, mh) {
+  const now = d.now();
+  const last = await d.health.get();
+  if (last && now - last.checkedAtMs < (last.error ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000)) return;
+  let error = null;
+  const today = new Date(now + 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  try { await mh().list(today, addDays(today, 1)); } catch (err) { error = String(err?.message || err); }
+  d.log[error ? 'error' : 'log'](`stayExtension login check: ${error || 'ok'}`);
+  const alertNow = !!error && !(last?.alertedAtMs && now - last.alertedAtMs < 24 * 60 * 60 * 1000);
+  await d.health.set({ checkedAtMs: now, okAtMs: error ? last?.okAtMs || null : now, error, alertedAtMs: alertNow ? now : last?.alertedAtMs || null });
+  if (alertNow) await d.alertLogin({ issue: `The bot cannot reach MiniHotel (${error}). Automatic extensions wait or come to you until it works again.` });
 }
 
 async function step(x, d) {

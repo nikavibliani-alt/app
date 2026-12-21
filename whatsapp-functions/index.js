@@ -1737,6 +1737,17 @@ exports.stayExtensionRunner = onSchedule(
         return r;
       },
       alert: alertExtension,
+      health: {
+        get: async () => (await db.collection('globals').doc('stay_extension_health').get()).data() || null,
+        set: (h) => db.collection('globals').doc('stay_extension_health').set(h),
+      },
+      alertLogin: async ({ issue }) => {
+        const { ownerPhone } = await getGlobalsConfig(db);
+        await Promise.all([
+          ownerPhone ? notifyOwner(ownerPhone, { guest: 'MiniHotel', issue }) : null,
+          pushToAdminDevices({ title: 'MiniHotel login for extensions', body: cleanParam(issue, 180, issue), url: '/checkin-admin?tab=extensions', tag: 'wa-autoextend-login' }),
+        ]);
+      },
     });
   }
 );

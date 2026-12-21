@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { agreementIn, confirmationText, eligibility, isOfferText, extendMode, onlyThanks } = require('./stayExtension');
+const { agreementIn, ownerHandles, confirmationText, eligibility, isOfferText, extendMode, onlyThanks } = require('./stayExtension');
 const { oneNightReply } = require('./extension');
 
 test('agreementIn: a clear yes and nothing else', () => {
@@ -59,4 +59,16 @@ test('extendMode: off unless the owner switched it on', () => {
   assert.equal(extendMode({ autoExtendMode: 'auto' }), 'auto');
   assert.equal(extendMode({ autoExtendMode: 'yes' }), 'off');
   assert.equal(extendMode(null), 'off');
+});
+
+// 21 Dec 2026 (owner): only a message of mine from the last 2 hours, or one about the extension, price or dates during the stay, leaves it to me.
+test('ownerHandles: the last 2 hours, or the extension, the price or the dates at any time in the stay', () => {
+  const NOW = Date.parse('2027-12-14T10:00:00Z');
+  const said = (content, hoursAgo) => ownerHandles([{ role: 'user', content: 'price?', timestamp: new Date(NOW) }, { role: 'owner', content, timestamp: new Date(NOW - hoursAgo * 3600000) }], NOW);
+  assert.equal(said('Hello, welcome!', 1.9), true, 'anything in the last 2 hours');
+  for (const t of ['Hello, welcome!', 'Enjoy your stay', 'The wifi is on the page', 'The cleaner comes at 3 pm', 'Take the elevator to floor 6', 'გამარჯობა, კეთილი იყოს თქვენი მობრძანება', '[image]', 'Добро пожаловать', 'Good night!', 'I will bring extra towels', 'ღამე მშვიდობისა', 'ეს მარტივია', 'Спокойной ночи', 'We come at 10.30']) assert.equal(said(t, 3), false, t);
+  for (const t of ['It is 170 GEL', 'You can pay in cash', 'I can extend it for you', 'One more night is possible', 'You can stay until Friday', 'Which dates do you need?', 'Your checkout is on 15 December', 'until 16.12', 'I will give you a discount',
+    '170gel', '170₾', 'It is fine for the night', 'ფასი იქნება 170', '5 მარტამდე', 'კიდევ ერთი ღამე შეგიძლიათ', '16 დეკემბრამდე', 'რა თარიღში გნებავთ', 'ნაღდი ფულით', 'Цена 170', 'продлить можно', 'ещё одна ночь', '[audio]']) assert.equal(said(t, 30), true, t);
+  assert.equal(ownerHandles([], NOW), false);
+  assert.equal(ownerHandles([{ role: 'assistant', content: 'One night is 170 GEL', timestamp: new Date(NOW) }], NOW), false, 'the bot itself is not the owner');
 });

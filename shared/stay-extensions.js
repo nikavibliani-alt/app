@@ -7,7 +7,7 @@
 const REASONS = {
   no_form: 'The booking is not matched to a check-in form.', not_minihotel: 'The booking is not from MiniHotel.', airbnb: 'It is an Airbnb booking.',
   pinned_room: 'The room was pinned by hand.', several_rooms: 'The booking has more than one room.', checked_out: 'The guest pressed "Checked out".',
-  owner_wrote: 'You wrote in the chat.', booking_changed: 'The booking changed after the offer.', own_room_taken: 'The guest\'s own room has another booking or a block that night.',
+  owner_wrote: 'You wrote in the chat in the last 2 hours, or about the extension, price or dates.', booking_changed: 'The booking changed after the offer.', own_room_taken: 'The guest\'s own room has another booking or a block that night.',
   own_room_unknown: 'The guest\'s own room could not be checked.', too_late: 'It was already checkout time.', unassigned_booking: 'A booking of the same category has no room yet.',
   booking_not_found: 'The booking was not found in MiniHotel.', invoice_issued: 'An invoice was already issued.', agent_booking: 'The booking has a travel agent.',
   guest_details: 'The booking has extra guest details in MiniHotel.', room_not_available: 'MiniHotel says the room is not available.', guest_wrote: 'The guest wrote again.',

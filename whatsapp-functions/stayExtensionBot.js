@@ -10,7 +10,7 @@
 const { bookingsFrom } = require('./guestLookup');
 const { HOLDING_LINE } = require('./replyGuards');
 const { placeLabel } = require('./ownerAlert');
-const { COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, isOfferText, agreementIn, eligibility, reasonText, noonMs } = require('./stayExtension');
+const { COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, isOfferText, agreementIn, ownerHandles, eligibility, reasonText, noonMs } = require('./stayExtension');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayLabel = (ymd) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1]}`;
@@ -75,7 +75,7 @@ async function handleAgreement({ db, mode, phone, guestText, recentNewestFirst, 
     bookings: await bookingsFrom(db, offer.checkout).catch(() => null),
     checkout: offer.checkout,
     newCheckout: offer.newCheckout,
-    ownerWrote: recentNewestFirst.some((m) => m.role === 'owner'),
+    ownerWrote: ownerHandles(recentNewestFirst, nowMs),
     nowMs,
   });
 
@@ -109,7 +109,8 @@ async function loadFacts(db, x, findGuest) {
     findGuest(x.phone),
     sameNumberRows(db, x.reservationNumber),
     bookingsFrom(db, x.checkout).catch(() => null),
-    messages.where('role', '==', 'owner').where('timestamp', '>=', new Date(x.offeredAtMs)).get(),
+    // Since the guest's yes: any message of the owner. Earlier ones were judged when the guest agreed.
+    messages.where('role', '==', 'owner').where('timestamp', '>=', new Date(x.agreedAtMs || x.offeredAtMs)).get(),
     messages.where('role', '==', 'user').where('timestamp', '>=', new Date((x.agreedAtMs || x.offeredAtMs) + 1)).get(),
   ]);
   // The offer's own booking, also when a newer booking of this phone is found first.

@@ -61,7 +61,8 @@ test('a clear yes right after the offer: "We\'ll check", 15 minutes on the clock
 
 test('cases for the owner: the guest hears "We\'ll check", nothing is scheduled, the alert says why', async () => {
   const cases = [
-    [{ recent: chat({ role: 'owner', content: 'hi', timestamp: new Date(NOW - 60 * MIN) }) }, /you wrote in this chat/],
+    [{ recent: chat({ role: 'owner', content: 'hi', timestamp: new Date(NOW - 60 * MIN) }) }, /you wrote in this chat in the last 2 hours/],
+    [{ recent: chat({ role: 'owner', content: 'The price is the same', timestamp: new Date(NOW - 40 * 60 * MIN) }) }, /or about the extension, price or dates/],
     [{ match: { form: { ...FORM, guestConfirmedCheckout: true } } }, /Checked out/],
     [{ match: { reservation: { ...RES, manualRoom: true } } }, /pinned by hand/],
     [{ bookings: [RES, { ...RES, reservationNumber: '2', checkin: '2027-12-15', checkout: '2027-12-18' }] }, /own room has another booking/],
@@ -80,6 +81,12 @@ test('cases for the owner: the guest hears "We\'ll check", nothing is scheduled,
   nobody.db.data.reservations = {};
   await nobody.run();
   assert.equal(nobody.doc().status, 'owner');
+});
+
+test('an older message of the owner about something else does not stop it', async () => {
+  const s = setup({ recent: chat({ role: 'owner', content: 'Welcome! The wifi is on the page.', timestamp: new Date(NOW - 3 * 60 * MIN) }) });
+  await s.run();
+  assert.equal(s.doc().status, 'agreed');
 });
 
 test('perhaps a yes: one alert to the owner, the bot\'s normal reply goes on', async () => {
@@ -130,13 +137,13 @@ test('recordOffer: one document per booking and night; a running extension is ne
 test('loadFacts: the runner\'s own reading of the booking, the form and the chat', async () => {
   const msgs = `whatsapp_conversations/${PHONE}/messages`;
   const db = fakeDb({ reservations: { a: RES, b: { ...RES, reservationNumber: '2', roomCode: '6-1' } }, checkin_guests: { f: FORM } });
-  db.data[msgs] = { 1: { role: 'user', content: 'Yes', timestamp: new Date(NOW) }, 2: { role: 'user', content: 'Thanks', timestamp: new Date(NOW + MIN) }, 3: { role: 'owner', content: 'x', timestamp: new Date(NOW - 60 * MIN) } };
+  db.data[msgs] = { 1: { role: 'user', content: 'Yes', timestamp: new Date(NOW) }, 2: { role: 'user', content: 'Thanks', timestamp: new Date(NOW + MIN) }, 3: { role: 'owner', content: 'x', timestamp: new Date(NOW - MIN) } };
   const x = { ...offerSeed(), agreedAtMs: NOW };
   const f = await loadFacts(db, x, async () => ({ form: FORM, reservation: RES }));
   assert.equal(f.reservation.reservationNumber, '009000001');
   assert.equal(f.sameNumber.length, 1);
   assert.equal(f.bookings.length, 2);
-  assert.equal(f.ownerWrote, false, 'before the offer: checked when the guest agreed');
+  assert.equal(f.ownerWrote, false, 'before the yes: checked when the guest agreed');
   assert.deepEqual(f.guestTexts, ['Thanks']);
   db.data[msgs][4] = { role: 'owner', content: 'x', timestamp: new Date(NOW + MIN) };
   assert.equal((await loadFacts(db, x, async () => null)).ownerWrote, true);

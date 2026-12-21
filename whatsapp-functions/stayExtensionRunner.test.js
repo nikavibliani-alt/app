@@ -12,7 +12,7 @@ const DOC = { id: 'x', status: 'agreed', phone: '995500000000', lang: 'en', gues
 /** One world: our data, a pretend MiniHotel, and everything that was sent. */
 function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null } = {}) {
   const w = {
-    now: T0, doc: { ...DOC, ...doc }, mode, guest: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
+    now: T0, doc: { ...DOC, ...doc }, mode, health: { okAtMs: T0, checkedAtMs: T0 }, guest: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
     facts: { form: { aptId: '6-4' }, reservation: { ...RES }, sameNumber: [RES], bookings: [RES], ownerWrote: false, guestTexts: [], ...facts },
     mh: { departure: '2027-12-15', phone: '500', amount: 600 },
   };
@@ -26,6 +26,7 @@ function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null }
     now: () => w.now,
     log: { log() {}, warn() {}, error() {} },
     config: async () => ({ autoExtendMode: w.mode }),
+    alertLogin: async (a) => { w.loginAlerts = [...(w.loginAlerts || []), a]; },
     active: async () => (['agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'].includes(w.doc.status) ? [{ ...w.doc }] : []),
     update: async (id, from, patch) => { if (w.doc.status !== from) return false; Object.assign(w.doc, patch); return true; },
     facts: async () => w.facts,
@@ -38,6 +39,7 @@ function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null }
         save: async (n, p) => { w.saves.push(p.rooms[0].checkOut); if (onSave) await onSave(w, p); else w.mh.departure = p.rooms[0].checkOut; },
       };
     },
+    health: { get: async () => w.health || null, set: async (h) => { w.health = h; } },
     sendGuest: async (doc, text) => { w.guest.push(text); return { ok: !w.guestFails }; },
     alert: async (a) => { w.alerts.push(a); },
   };
@@ -233,4 +235,29 @@ test('Undo while MiniHotel is down: tried again, then an urgent alert', async ()
   assert.equal(w.alerts[0].urgent, true);
   assert.match(text(w), /not undone.*could not be reached/i);
   assert.equal(w.saves.length, 0);
+});
+
+test('the MiniHotel login is checked once a day while the switch is on, and a failure is one alert a day', async () => {
+  const w = world({ doc: { status: 'done' } });
+  w.health = null;
+  await w.run();
+  assert.equal(w.signIns, 1);
+  assert.equal(w.health.okAtMs, T0);
+  await w.run(60);
+  assert.equal(w.signIns, 1, 'not again the same day');
+  w.mhDown = true;
+  await w.run(24 * 60);
+  assert.equal(w.loginAlerts.length, 1);
+  await w.run(2);
+  assert.equal(w.signIns, 2, 'a failed check waits an hour');
+  await w.run(61);
+  assert.deepEqual([w.signIns, w.loginAlerts.length], [3, 1]);
+  w.mhDown = false;
+  await w.run(61);
+  assert.equal(w.health.error, null);
+  const off = world({ mode: 'off', doc: { status: 'done' } });
+  off.health = null;
+  await off.run();
+  assert.equal(off.signIns, 0);
+  assert.equal(w.saves.length, 0, 'it only reads');
 });

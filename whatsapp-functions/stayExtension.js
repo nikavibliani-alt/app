@@ -61,6 +61,26 @@ function agreementIn(text) {
 /** Words that change nothing while the extension is running ("ok thanks"). */
 const onlyThanks = (text) => !readAnswer(text).rest && !/[?？]/.test(String(text || ''));
 
+// ---- What the owner wrote ----------------------------------------------------
+
+const OWNER_RECENT_MS = 2 * 60 * 60 * 1000;
+// The extension, the price or the dates. A voice message counts: it can't be read.
+const OWNER_TOPIC_RE = new RegExp([
+  '\\d\\s*(?:gel|lari)\\b|\\b(?:gel|lari|usd|eur|prices?|costs?|pay(?:ment|ing)?|paid|cash|discount|deal|extend\\w*|extension|(?<!good )nights?|dates?|check-?\\s?out)\\b|[₾$€]',
+  '\\bstay (?:until|till|longer|more|one|another|extra)\\b|\\b(?:until|till)\\b',
+  '\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b|\\b(?:january|february|april|june|july|august|september|october|november|december)\\b|\\b\\d{1,2}[./](?:0?[1-9]|1[0-2])\\b',
+  'ლარ|ფას|ღამ(?!ე\\s+მშვიდობ)|თარიღ|რიცხვ|გახანგრძლივ|დარჩ|დამატებით|გასვლ|ნაღდ|გადა(?:იხ|ხდ)|თანხ|იანვ|თებერვ|\\d\\s*მარტ|აპრილ|მაის|ივნის|ივლის|აგვისტ|სექტემბ|ოქტომბ|ნოემბ|დეკემბ',
+  'цен|стоим|(?<!спокойной )ноч|дат[аыу]|продл|выезд|оплат|налич|скидк|лари|\\[audio\\]',
+].join('|'), 'i');
+const msOf = (t) => (typeof t?.toDate === 'function' ? t.toDate() : new Date(t ?? NaN)).getTime();
+
+/**
+ * Does the owner have this chat in hand (owner, 21 Dec)? Only when they wrote in
+ * it in the last 2 hours, or wrote about the extension, the price or the dates
+ * during this stay. `messages` = the stay's chat.
+ */
+const ownerHandles = (messages, nowMs) => (messages || []).some((m) => m.role === 'owner' && (nowMs - msOf(m.timestamp) < OWNER_RECENT_MS || OWNER_TOPIC_RE.test(String(m.content || ''))));
+
 // ---- Who can be extended automatically -------------------------------------
 
 const REASONS = {
@@ -70,7 +90,7 @@ const REASONS = {
   pinned_room: 'the room was pinned by hand',
   several_rooms: 'the booking has more than one room',
   checked_out: 'the guest already pressed "Checked out"',
-  owner_wrote: 'you wrote in this chat',
+  owner_wrote: 'you wrote in this chat in the last 2 hours, or about the extension, price or dates',
   booking_changed: 'the booking is not as it was when the night was offered',
   own_room_taken: 'their own room has another booking or a block that night',
   own_room_unknown: 'their own room could not be checked',
@@ -128,5 +148,5 @@ function confirmationText({ newCheckout, price }, lang) {
 }
 
 module.exports = {
-  COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, extendMode, isOfferText, agreementIn, onlyThanks, eligibility, reasonText, noonMs, confirmationText,
+  COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, extendMode, isOfferText, agreementIn, onlyThanks, ownerHandles, eligibility, reasonText, noonMs, confirmationText,
 };
