@@ -37,5 +37,13 @@ export function extensionView(x, now = Date.now()) {
   }
 }
 
+/** One open cash record: { label, tone, text }. Statuses: whatsapp-functions/cashRecords.js. */
+export function cashView(r, today) {
+  const when = r.statusAtMs ? `, ${tbilisiTime(r.statusAtMs)}` : '';
+  if (r.status === 'found') return { label: 'Found by cleaner', tone: 'green', text: `${r.statusBy || 'The cleaner'} found it${when}.` };
+  if (r.status === 'not_found') return { label: 'Not found', tone: 'red', text: `${r.statusBy || 'The cleaner'} did not find it${when}.` };
+  return r.checkout > today ? { label: 'Not due yet', tone: '', text: 'The guest leaves it on the checkout day.' } : { label: 'Open', tone: 'amber', text: 'It should be in the apartment.' };
+}
+
 /** An offer nobody answered is not worth showing after a day. */
 export const isShown = (x, now = Date.now()) => x.status !== 'offered' || now - (x.offeredAtMs || 0) < 24 * 3600000;

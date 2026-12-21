@@ -73,6 +73,7 @@ exports.FUNCTIONS = `
 export const getFunctions = () => ({});
 export const connectFunctionsEmulator = () => {};
 export const httpsCallable = (fns, name) => async data => {
+  if (name === 'adminAction' && window.__adminAction) return { data: window.__adminAction(data || {}) };
   const out = await window.__callFn(name, JSON.parse(JSON.stringify(data||{})));
   if (out && out.__error) { const e = new Error(out.__error.message); e.code = 'functions/' + out.__error.code; throw e; }
   return { data: out };

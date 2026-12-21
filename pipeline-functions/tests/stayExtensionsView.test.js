@@ -28,6 +28,15 @@ test('a tapped button is shown as on its way, without buttons', async () => {
   assert.deepEqual(extensionView(x('undone', { ownerAction: 'undo' }), T).label, 'Undone');
 });
 
+test('open cash: not due yet, open, found, not found, with who and when', async () => {
+  const { cashView } = await load();
+  const r = (status, over) => cashView({ status, checkout: '2027-12-16', statusBy: 'Cleaner', statusAtMs: T, ...over }, '2027-12-16');
+  assert.equal(r('open').label, 'Open');
+  assert.equal(r('open', { checkout: '2027-12-17' }).label, 'Not due yet');
+  assert.deepEqual(r('found'), { label: 'Found by cleaner', tone: 'green', text: 'Cleaner found it, 14:00.' });
+  assert.deepEqual(r('not_found'), { label: 'Not found', tone: 'red', text: 'Cleaner did not find it, 14:00.' });
+});
+
 test('an attention that never changed MiniHotel has no undo; an offer nobody answered disappears after a day', async () => {
   const { extensionView, isShown } = await load();
   assert.deepEqual(extensionView(x('attention', { reason: 'r' }), T).actions, []);

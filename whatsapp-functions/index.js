@@ -25,7 +25,7 @@ const {
   createFirestoreSummaryStore,
 } = require('./summarizer');
 const { loadCurrentStayHistory, prepareClaudeHistory, stripTimeLabels } = require('./stayContext');
-const { findCurrentGuestForm, bookingsFrom } = require('./guestLookup');
+const { findCurrentGuestForm, bookingsFrom, roomReservations, stayChain } = require('./guestLookup');
 const { backToBackLines, checkinDayLines, isReturningGuest, otherPropertyForRoom, propertyForRoom, returningGuestLines, stayLabel, stayLengthLines, stayTiming, stayTimingContextLines } = require('./stayRules');
 const { describeInbound } = require('./inboundContent');
 const { downloadMetaMedia, photosToAttach, attachPhotos } = require('./metaMedia');
@@ -45,6 +45,7 @@ const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionR
 const { COLLECTION: EXTENSIONS_COLLECTION, extendMode, isOfferText } = require('./stayExtension');
 const { recordOffer, handleAgreement, loadFacts } = require('./stayExtensionBot');
 const { createMiniHotel } = require('./minihotel');
+const { COLLECTION: CASH_COLLECTION, OPEN_STATUSES: OPEN_CASH, newRecord, cancelPatch, runCash } = require('./cashRecords');
 const { runExtensions, ACTIVE: ACTIVE_EXTENSIONS } = require('./stayExtensionRunner');
 const { guardReply, replyLanguageProblem, languageRetryNote, guestLanguage } = require('./replyGuards');
 const { HANDLING_CONTEXT_LINE, DEAL_CONTEXT_LINE, DEAL_LOOKBACK_DAYS, handlingGuard, ownerDealIn, dealGuard, quietPlan, leftToHost, leftToHostLines, heldNudgeAction } = require('./ownerHandling');
@@ -1716,7 +1717,18 @@ exports.stayExtensionRunner = onSchedule(
   async () => {
     const db = getFirestore();
     const col = db.collection(EXTENSIONS_COLLECTION);
+    const cash = db.collection(CASH_COLLECTION);
     await runExtensions({
+      cash: {
+        create: (x) => db.runTransaction(async (tx) => {
+          const record = newRecord((await tx.get(cash.doc(x.id))).data(), x, Date.now());
+          if (record) tx.set(cash.doc(x.id), record);
+        }),
+        cancel: (x) => db.runTransaction(async (tx) => {
+          const patch = cancelPatch((await tx.get(cash.doc(x.id))).data(), Date.now());
+          if (patch) tx.update(cash.doc(x.id), patch);
+        }),
+      },
       now: () => Date.now(),
       log: console,
       config: () => getGlobalsConfig(db),
@@ -1746,6 +1758,31 @@ exports.stayExtensionRunner = onSchedule(
         await Promise.all([
           ownerPhone ? notifyOwner(ownerPhone, { guest: 'MiniHotel', issue }) : null,
           pushToAdminDevices({ title: 'MiniHotel login for extensions', body: cleanParam(issue, 180, issue), url: '/checkin-admin?tab=extensions', tag: 'wa-autoextend-login' }),
+        ]);
+      },
+    }).catch((err) => console.error('stayExtensionRunner:', err?.message || err)); // the cash messages below still go out
+    // Cash to collect: runs whatever the switch says, the money is still due.
+    await runCash({
+      now: () => Date.now(),
+      log: console,
+      open: async () => (await cash.where('status', 'in', OPEN_CASH).get()).docs.map((d) => ({ ...d.data(), id: d.id })),
+      claim: (id, seen, patch) => db.runTransaction(async (tx) => {
+        const now = (await tx.get(cash.doc(id))).data();
+        if (!now || now.status !== seen.status || now.statusAtMs !== seen.statusAtMs) return false;
+        tx.update(cash.doc(id), patch);
+        return true;
+      }),
+      // The last checkout of the guest's whole stay in that room.
+      stayEnd: async (r) => {
+        const room = await roomReservations(db, r.roomCode);
+        const chain = stayChain(room.find((b) => b.reservationNumber === r.reservationNumber), room);
+        return String(chain[chain.length - 1]?.checkout || '').slice(0, 10);
+      },
+      alert: async ({ record, kind, text, whatsapp }) => {
+        const { ownerPhone } = await getGlobalsConfig(db);
+        await Promise.all([
+          whatsapp && ownerPhone ? notifyOwner(ownerPhone, { guest: ownerAlertGuest(record.guestFirstName, record.roomCode), issue: text }) : null,
+          pushToAdminDevices({ title: `Cash: ${placeLabel(record.roomCode)}`, body: text, url: '/checkin-admin?tab=extensions', tag: `wa-cash-${kind}-${record.id}` }),
         ]);
       },
     });

@@ -12,7 +12,7 @@ const DOC = { id: 'x', status: 'agreed', phone: '995500000000', lang: 'en', gues
 /** One world: our data, a pretend MiniHotel, and everything that was sent. */
 function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null } = {}) {
   const w = {
-    now: T0, doc: { ...DOC, ...doc }, mode, health: { okAtMs: T0, checkedAtMs: T0 }, guest: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
+    now: T0, doc: { ...DOC, ...doc }, mode, health: { okAtMs: T0, checkedAtMs: T0 }, guest: [], cash: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
     facts: { form: { aptId: '6-4' }, reservation: { ...RES }, sameNumber: [RES], bookings: [RES], ownerWrote: false, guestTexts: [], ...facts },
     mh: { departure: '2027-12-15', phone: '500', amount: 600 },
   };
@@ -39,6 +39,7 @@ function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null }
         save: async (n, p) => { w.saves.push(p.rooms[0].checkOut); if (onSave) await onSave(w, p); else w.mh.departure = p.rooms[0].checkOut; },
       };
     },
+    cash: { create: async (x) => { w.cash.push(['create', x.price]); }, cancel: async () => { w.cash.push(['cancel']); } },
     health: { get: async () => w.health || null, set: async (h) => { w.health = h; } },
     sendGuest: async (doc, text) => { w.guest.push(text); return { ok: !w.guestFails }; },
     alert: async (a) => { w.alerts.push(a); },
@@ -260,4 +261,29 @@ test('the MiniHotel login is checked once a day while the switch is on, and a fa
   await off.run();
   assert.equal(off.signIns, 0);
   assert.equal(w.saves.length, 0, 'it only reads');
+});
+
+test('cash record: one for every extension that stands, closed again by an undo', async () => {
+  const w = world();
+  await w.run();
+  await w.run(4);
+  assert.deepEqual(w.cash, [], 'not before the guest was told');
+  w.synced();
+  await w.run(4);
+  await w.run(2);
+  await w.run(12);
+  assert.deepEqual(w.cash, [['create', 170]]);
+  w.doc.ownerAction = 'undo';
+  assert.equal(await w.run(2), 'undone');
+  assert.deepEqual(w.cash.at(-1), ['cancel']);
+  // The message failed, but the stay is extended: the cash is still due.
+  const told = world({ doc: { status: 'attention', movedAtMs: T0 } });
+  told.mh.departure = '2027-12-16';
+  told.synced();
+  await told.run();
+  await told.run(12);
+  assert.deepEqual(told.cash, [['create', 170]]);
+  const old = world({ doc: { status: 'attention', movedAtMs: T0 } });
+  await old.run();
+  assert.deepEqual(old.cash, [], 'the checkout is the old one: nothing to collect');
 });

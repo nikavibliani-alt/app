@@ -1109,7 +1109,7 @@ import{getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirect
 import{requireAdmin}from"./shared/admin-auth.js";
 import{computeGuestUnlock,tbilisiToday as unlockToday,tbilisiHour,normalizeStayDate}from"./shared/guest-unlock.js";
 import{stayLinkStatus,stayMovingTo,stayChainOf}from"./shared/stay-chain.js";
-import{extensionView,isShown as isExtensionShown}from"./shared/stay-extensions.js";
+import{extensionView,cashView,isShown as isExtensionShown}from"./shared/stay-extensions.js";
 import{hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON,hkPropertyGroupForRoom}from"./shared/hk-bedding.js";
 import{DEFAULT_ROOMS_SEED,ROOM_SITES}from"./shared/room-registry.js";
 import{roomGroup,APT_GROUPS,groupLabel,ACCESS_METHODS,ACCESS_LABELS,ACCESS_DESCRIPTIONS,ACCESS_GUEST_SEES,DEFAULT_RETURN_NOTES,PLACEHOLDERS,normalizeTypeCfg,resolveAccessMethod,resolveArrival,resolveCheckout,fillPlaceholders,unitProblems}from"./shared/apt-arrival.js";
@@ -3674,9 +3674,38 @@ window.setAlertDevice=async function(button){
 /* Stay extensions: the switch (globals/config autoExtendMode), the bot's one-night extensions, approve and undo.
    A button only writes ownerAction; stayExtensionRunner does the work within 2 minutes. */
 const EXT_MODES=[['off','Off','The bot only offers. You extend it yourself.'],['approve','Ask me first','The bot checks the room, then waits for your tap.'],['auto','Automatic','15 minutes after the guest agrees, unless you write.']];
-let _extRows=null,_extUnsub=null,_extMode=null,_extError='';
+let _extRows=null,_extUnsub=null,_extMode=null,_extError='',_cashRows=null,_cashError='',_cashTimer=null;
+/* Open cash: the records are closed to browsers, so the list and Collected go through adminAction. */
+async function loadCash(){
+  try{const r=await pipelineAdmin({actionType:'cash_list',payload:{}});if(!r.ok)throw new Error(r.message);_cashRows=r.data.records;_cashError='';}
+  catch(e){console.warn('[cash]',e);_cashError='Could not load the open cash. Open the page again.';}
+  renderExtensions();
+}
+function cashHtml(){
+  if(_cashError)return`<div class="empty">${esc(_cashError)}</div>`;
+  if(_cashRows===null)return'<div class="empty">Loading</div>';
+  if(!_cashRows.length)return'<div class="empty">No cash to collect.</div>';
+  return _cashRows.map(r=>{
+    const v=cashView(r,tbilisiToday());
+    const color=v.tone?`background:var(--${v.tone}-bg);color:var(--${v.tone})`:'background:var(--bg);color:var(--muted)';
+    return`<div class="cash-row" style="padding:14px 0;border-bottom:1px solid var(--line)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><b style="font-size:15px">${esc(r.amount)} ${esc(r.currency)} · ${esc(r.roomCode)}</b><span class="pill" style="flex:none;${color}">${esc(v.label)}</span></div>
+      <p style="font-size:13px;color:var(--ink-2);margin:6px 0 12px;line-height:1.45">${esc(r.guestFirstName)}, checkout ${esc(fmtDate(r.checkout))}. ${esc(v.text)}</p>
+      <button type="button" class="btn" style="width:100%" onclick="cashCollected('${jsArg(r.id)}')">Collected</button>
+    </div>`;}).join('');
+}
+window.cashCollected=async function(id){
+  const r=(_cashRows||[]).find(x=>x.id===id);if(!r)return;
+  if(!confirm(`Collected ${r.amount} ${r.currency} from ${r.roomCode}?`))return;
+  try{const a=await pipelineAdmin({actionType:'cash_collected',payload:{id}});toast(a.ok?'Collected':a.message,a.ok?undefined:5000);}
+  catch(e){toast('Not saved: '+(e.message||e),5000);}
+  loadCash();
+};
 function openExtensions(){
   renderExtensions();
+  loadCash();
+  // a cleaner's tap shows up while the page is open
+  if(!_cashTimer)_cashTimer=setInterval(()=>{if(currentTab==='extensions'&&!document.hidden)loadCash();},60000);
   getDoc(doc(db,'globals','config')).then(s=>{const m=s.data()?.autoExtendMode;_extMode=['approve','auto'].includes(m)?m:'off';renderExtensions();})
     .catch(e=>{console.warn('[extensions]',e);_extError='Could not load the setting.';renderExtensions();});
   if(!_extUnsub)_extUnsub=onSnapshot(query(collection(db,'stay_extensions'),orderBy('offeredAtMs','desc'),limit(40)),
@@ -3701,6 +3730,7 @@ function renderExtensions(){
   const rows=(_extRows||[]).filter(x=>isExtensionShown(x));
   root.innerHTML=`<div class="wa-card"><div class="wa-card__hd"><div><h3>Automatic extension</h3><p>When a guest agrees to one extra night, the bot can move the checkout in MiniHotel and tell the guest.</p></div></div>
     <div class="wa-card__bd"><div style="display:grid;gap:8px">${EXT_MODES.map(([id,name,text])=>`<button type="button" class="bot-mode${_extMode===id?' is-active':''}" aria-pressed="${_extMode===id}"${_extMode===null?' disabled':''} onclick="extSetMode('${jsArg(id)}')"><span class="bot-mode__title">${name}</span><span class="bot-mode__desc" style="font-size:13px">${text}</span></button>`).join('')}</div></div></div>
+    <div class="wa-card"><div class="wa-card__hd"><div><h3>Open cash</h3><p>Money the guests leave in the apartment for the extra night.</p></div></div><div class="wa-card__bd" id="cash-list" style="padding-top:4px">${cashHtml()}</div></div>
     ${_extError?`<div class="empty">${esc(_extError)}</div>`:_extRows===null?'<div class="empty">Loading</div>':rows.length?rows.map(extCard).join(''):'<div class="empty">No extensions yet. They appear here when the bot offers one extra night.</div>'}`;
 }
 window.extSetMode=async function(mode){

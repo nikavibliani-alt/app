@@ -16,7 +16,8 @@
 // Rules: a state is claimed before anything is sent or saved, so a run that
 // stops half way never repeats it. The guest hears nothing unless every check
 // passed. Everything outside is given in `d`: { now, log, config, active,
-// update, facts, minihotel, sendGuest, alert }.
+// update, facts, minihotel, sendGuest, alert, health, alertLogin, cash }. An
+// extension that stands gets a cash record (cashRecords.js); an undo closes it.
 
 const { placeLabel } = require('./ownerAlert');
 const { extendMode, eligibility, reasonText, onlyThanks, noonMs, confirmationText } = require('./stayExtension');
@@ -24,6 +25,7 @@ const { buildSavePayload, fingerprint, changedFields, liveCheck, overlaps, addDa
 
 const VERIFY_AFTER_MS = 3.5 * 60 * 1000;
 const RETRY_MS = 10 * 60 * 1000; // MiniHotel down before the change: how long to keep trying
+const WATCH_EVERY_MS = 10 * 60 * 1000; // after the confirmation
 const SYNC_LIMIT_MS = 40 * 60 * 1000; // our sync runs every 10 minutes
 // A run lasts 5 minutes at most: a step younger than this may still be running somewhere else.
 const RUN_LIMIT_MS = 6 * 60 * 1000;
@@ -155,6 +157,7 @@ async function step(x, d) {
       d.log.error(`stayExtension ${x.id}: undo: ${err?.message || err}`);
       return await failed('MiniHotel gave an error');
     }
+    await d.cash.cancel(x);
     if (await to('undone', { closedAtMs: d.now() })) await alert(x.undoWhy, x.undoUrgent === true);
     return undefined;
   };
@@ -174,6 +177,7 @@ async function step(x, d) {
     return putBack(`${place}: Undone, the checkout is ${longDay(x.checkout)} again. ${told ? 'Tell the guest: they were told the stay is extended.' : NOT_TOLD}`, false);
   }
 
+  const makeCashRecord = async () => { await d.cash.create(x); await d.update(x.id, x.status, { cashAtMs: now }); };
   const startedAtMs = { moving: x.movingAtMs, confirming: x.confirmingAtMs, undoing: x.undoingAtMs }[x.status];
   if (startedAtMs && now - startedAtMs < RUN_LIMIT_MS) return undefined;
 
@@ -233,12 +237,22 @@ async function step(x, d) {
     case 'confirming': return attention(`${asked}. The stay is extended in MiniHotel, but the bot stopped while telling the guest: check the chat.`);
     case 'undoing': return finishUndo(false);
     case 'confirmed': {
+      if (!x.cashAtMs) await makeCashRecord();
       if (now >= noonMs(x.newCheckout)) return to('done', { closedAtMs: now });
+      if (now - (x.watchedAtMs || 0) < WATCH_EVERY_MS) return undefined;
+      await d.update(x.id, x.status, { watchedAtMs: now });
       const { reservation } = await d.facts(x);
       if (String(reservation?.checkout || '').slice(0, 10) === x.checkout) return attention(`${place}: the checkout is ${longDay(x.checkout)} again, but the guest was told ${longDay(x.newCheckout)}. A Booking.com update may have changed it: check MiniHotel.`);
       return undefined;
     }
-    case 'attention': return now >= noonMs(x.newCheckout) ? to('done', { closedAtMs: now }) : undefined;
+    case 'attention': {
+      // Extended, though the guest was not told by the bot: the cash is due when the new checkout stands.
+      if (x.movedAtMs && !x.cashAtMs && (now >= noonMs(x.newCheckout) || now - (x.watchedAtMs || 0) >= WATCH_EVERY_MS)) {
+        await d.update(x.id, x.status, { watchedAtMs: now });
+        if (String((await d.facts(x)).reservation?.checkout || '').slice(0, 10) >= x.newCheckout) await makeCashRecord();
+      }
+      return now >= noonMs(x.newCheckout) ? to('done', { closedAtMs: now }) : undefined;
+    }
     default: return undefined;
   }
 }

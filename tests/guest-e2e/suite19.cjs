@@ -18,6 +18,13 @@ const DOCS = Object.assign({ 'globals/config': { botMode: 'available' } },
   await page.addInitScript(d => Object.assign(window.__DB.docs, d), DOCS);
   const asked = [];
   page.on('dialog', async d => { asked.push(d.message()); await d.accept(); });
+  // adminAction (cash_list, cash_collected) as the server answers it
+  await page.addInitScript(() => {
+    const cash = [{ id: 'c1', roomCode: '6-4', guestFirstName: 'Anna', checkout: '2026-10-13', amount: 170, currency: 'GEL', status: 'not_found', statusBy: 'Test Cleaner', statusAtMs: Date.parse('2026-10-13T05:40:00Z') },
+      { id: 'c2', roomCode: '7-1', guestFirstName: 'Mark', checkout: '2026-10-15', amount: 150, currency: 'GEL', status: 'open', statusBy: 'bot', statusAtMs: 1 }];
+    window.__calls = [];
+    window.__adminAction = d => { window.__calls.push(d); if (d.actionType === 'cash_collected') cash.splice(cash.findIndex(c => c.id === d.payload.id), 1); return { ok: true, errorCode: 'OK', message: 'ok', data: { records: cash.map(c => ({ ...c })) } }; };
+  });
   await page.goto('http://test.local/checkin-admin.html?ext=B');
   await page.waitForFunction(() => document.querySelectorAll('#extensions-root .card').length === 5, null, { timeout: 25000 });
   await page.waitForTimeout(800);
@@ -49,6 +56,13 @@ const DOCS = Object.assign({ 'globals/config': { botMode: 'available' } },
   ok('Approve and Undo ask, then only leave a note for the bot');
   if (SHOT) await page.screenshot({ path: SHOT + '/ext-after.png', fullPage: true });
 
+  const cash = () => page.locator('#cash-list').innerText();
+  assert.match(await cash(), /170 GEL · 6-4[\s\S]*Not found[\s\S]*Anna, checkout 13 Oct\. Test Cleaner did not find it, 09:40\.[\s\S]*150 GEL · 7-1[\s\S]*Not due yet/);
+  await page.locator('.cash-row', { hasText: '6-4' }).locator('button').click();
+  await page.waitForFunction(() => document.querySelectorAll('.cash-row').length === 1);
+  assert.match(asked.at(-1), /Collected 170 GEL from 6-4\?/);
+  assert.deepEqual(await page.evaluate(() => window.__calls.find(c => c.actionType === 'cash_collected').payload), { id: 'c1' });
+  ok('open cash: who and when, and Collected takes it off the list');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   assert.equal(wide, false);
   const blue = await page.evaluate(() => [...document.querySelectorAll('#extensions-root *')].some(e => { const m = getComputedStyle(e).color.match(/\d+/g).map(Number); return m[2] > m[0] + 40 && m[2] > m[1] + 20; }));

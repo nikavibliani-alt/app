@@ -13,6 +13,7 @@ const { noteRefused } = require('../lib/signins');
 const { isAdmin } = require('../lib/adminAccess');
 const { runRoomAssignment, buildLiveCtx: buildRoomCtx } = require('./roomAssignment');
 const { runGuestUnlock, buildLiveCtx: buildGuestUnlockCtx } = require('./guestUnlock');
+const { CASH_ACTIONS, runCashAction, buildLiveCtx: buildCashCtx } = require('./cashRecords');
 const crypto = require('crypto');
 
 function newCorrelationId() {
@@ -243,6 +244,8 @@ function registerCloudFunction() {
 
     const ctx = buildLiveCtx();
     try {
+      const cash = normalizeActionType(actionType);
+      if (CASH_ACTIONS.has(cash)) return await runCashAction(buildCashCtx(ctx.logRun), { actionType: cash, payload: payload || {} });
       return await runAdminAction(ctx, { actionType, payload: payload || {}, actor: actor || 'admin' });
     } catch (err) {
       await ctx.logRun({
