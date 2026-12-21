@@ -29,11 +29,13 @@
 // The guest's own room (owner, 21 Dec): the unit type (category) alone decides
 // what the guest is told. When their own room has another booking on those
 // nights, the owner's alert says which booking to move and where to; the guest
-// is told nothing about it.
+// is told nothing about it. A "fake fake" reservation is the owner's own block:
+// the room is not free, but there is no booking to move.
 
 const { quoteStay, stayNightDates, dataAgeMinutes, tbilisiToday, STALE_AFTER_MINUTES } = require('./availability');
 const { placeLabel, cleanParam } = require('./ownerAlert');
 const { isHolding, HOLDING_LINE } = require('./replyGuards');
+const { isRoomBlock } = require('./guestLookup');
 
 // Knowledge base unit type (kb.units[room].type) -> live_rates / booking_deals type.
 const TYPE_CODES = { triple: 'ROOMS', superior: 'MAXELA', threeBedroom: 'BIG_APT' };
@@ -115,15 +117,22 @@ function ownRoomNote(bookings, stay, { checkout, newCheckOut }) {
   const live = (Array.isArray(bookings) ? bookings : []).filter((b) => b && !isCancelled(b.status));
   const inRoom = (code, from, to) => live.filter((b) => b.roomCode === code && day(b.checkin) < to && from < day(b.checkout));
   // The guest's own booking is not in the list: the read failed or the room differs, so the list can't be trusted.
-  if (!live.some((b) => b.roomCode === room && day(b.checkout) === checkout)) {
+  if (!live.some((b) => b.roomCode === room && !isRoomBlock(b) && day(b.checkout) === checkout)) {
     return `Own room ${room} could not be checked: look for another booking there before you confirm.`;
   }
   const category = `${CATEGORY_NAMES[stay.unitType]} apartment`;
+  const freeRooms = (from, to) => (stay.categoryRooms || []).filter((code) => code !== room && !inRoom(code, from, to).length);
   return inRoom(room, checkout, newCheckOut)
     .sort((x, y) => day(x.checkin).localeCompare(day(y.checkin)))
     .map((b) => {
       const [from, to] = [day(b.checkin), day(b.checkout)];
-      const free = (stay.categoryRooms || []).filter((code) => code !== room && !inRoom(code, from, to).length);
+      if (isRoomBlock(b)) {
+        const forGuest = freeRooms(checkout, newCheckOut);
+        return `Own room ${room} is blocked by you ("fake fake") from ${dayLabel(from)} to ${dayLabel(to)}: remove the block${forGuest.length
+          ? ` or move this guest to a free ${category} (free: ${forGuest.join(', ')}).`
+          : `, no other ${category} is free.`}`;
+      }
+      const free = freeRooms(from, to);
       const head = `Own room ${room} has another booking from ${dayLabel(from)}`;
       return free.length
         ? `${head}: move that booking to a free ${category} (free: ${free.join(', ')}).`

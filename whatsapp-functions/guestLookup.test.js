@@ -228,3 +228,10 @@ test('findCurrentGuestForm: a form for an earlier booking of a back-to-back stay
   });
 });
 
+
+// 21 Dec 2026 (owner): a reservation named "fake fake" is the host's own block of the room, not a guest.
+test('isRoomBlock: "fake fake" in any case or spacing, never a real name', () => {
+  const { isRoomBlock } = require('./guestLookup');
+  for (const r of [{ guest: 'fake fake' }, { firstName: 'Fake', lastName: 'FAKE' }, { guest: ' fake  fake fake' }]) assert.equal(isRoomBlock(r), true, JSON.stringify(r));
+  for (const r of [{ guest: 'Anna Berg' }, { guest: 'Anna Fake' }, { guest: 'fake' }, { guest: 'fakefake' }, {}, null]) assert.equal(isRoomBlock(r), false, JSON.stringify(r));
+});

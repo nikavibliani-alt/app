@@ -307,3 +307,29 @@ test('runExtensionTool reads the bookings from the checkout on; a failed read ne
   assert.match(failed.result.replyEnglish, /One night is 170 GEL/);
   assert.match(failed.alert.issue, /Own room 6-4 could not be checked/);
 });
+
+// 21 Dec 2026 (owner): "fake fake" reservations are the owner's blocks: the room is not free, but there is no booking to move.
+const block = (roomCode, checkin, checkout) => ({ ...booking(roomCode, checkin, checkout), guest: 'fake fake', firstName: 'fake', lastName: 'fake' });
+
+test('own room blocked with "fake fake": still the yes, and the alert says block, never "move that booking"', () => {
+  const d = withBookings(block('6-4', '2027-12-15', '2027-12-19'), booking('7-1', '2027-12-15', '2027-12-16'));
+  for (const [input, free] of [[oneNight, '6-1, 6-2'], [threeNights, '6-1, 6-2']]) {
+    const out = extensionResult(input, stay, d, NOW);
+    assert.equal(out.result.available, true);
+    assert.ok(out.alert.issue.endsWith(`Own room 6-4 is blocked by you ("fake fake") from 15 Dec to 19 Dec: remove the block or move this guest to a free Superior apartment (free: ${free}).`), out.alert.issue);
+    assert.doesNotMatch(out.alert.issue + out.alert.pushBody, /move that booking|another booking/);
+    assert.doesNotMatch(JSON.stringify(out.result), /block|fake/i);
+  }
+  const full = extensionResult(oneNight, stay, withBookings(block('6-4', '2027-12-15', '2027-12-19'), ...['6-1', '6-2', '7-1'].map((r) => booking(r, '2027-12-15', '2027-12-16'))), NOW);
+  assert.match(full.alert.issue, /is blocked by you \("fake fake"\) from 15 Dec to 19 Dec: remove the block, no other Superior apartment is free\.$/);
+});
+
+test('a room blocked with "fake fake" is never offered as free for the booking to move', () => {
+  const out = extensionResult(oneNight, stay, withBookings(booking('6-4', '2027-12-15', '2027-12-19'), block('6-1', '2027-12-18', '2027-12-19')), NOW);
+  assert.match(out.alert.issue, /\(free: 6-2, 7-1\)\.$/);
+});
+
+test('a block that ends on the guest\'s checkout day is not the guest\'s own booking', () => {
+  const out = extensionResult(oneNight, stay, { ...data(), bookings: [block('6-4', '2027-12-12', '2027-12-15')] }, NOW);
+  assert.match(out.alert.issue, /Own room 6-4 could not be checked/);
+});

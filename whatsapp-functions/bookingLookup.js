@@ -12,6 +12,7 @@
 // when the booking isn't matched" (a found booking gives the room and dates).
 
 const console = require('./logSafe'); // masks phones
+const { isRoomBlock } = require('./guestLookup');
 const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_WINDOW_BEFORE_DAYS = 3;
@@ -82,7 +83,7 @@ async function lookupBooking(db, { guestTexts, nowMs = Date.now(), log = console
     for (const n of numbers) {
       for (const field of ['bookingId', 'reservationNumber']) {
         const snap = await db.collection('reservations').where(field, '==', n).limit(3).get();
-        const hit = snap.docs.map((d) => d.data()).find((r) => !isCancelled(r.status));
+        const hit = snap.docs.map((d) => d.data()).find((r) => !isCancelled(r.status) && !isRoomBlock(r));
         if (hit) return foundFrom(hit, 'confirmation number');
       }
     }
@@ -95,7 +96,7 @@ async function lookupBooking(db, { guestTexts, nowMs = Date.now(), log = console
       .get();
     const inWindow = (r) => dateOnly(r.checkin) >= tbilisiDate(nowMs, -NAME_WINDOW_BEFORE_DAYS) || dateOnly(r.checkout) >= today;
     const byName = snap.docs.map((d) => d.data())
-      .filter((r) => !isCancelled(r.status) && inWindow(r) && nameWrittenBy(r, guestTexts))
+      .filter((r) => !isCancelled(r.status) && !isRoomBlock(r) && inWindow(r) && nameWrittenBy(r, guestTexts))
       .sort((a, b) => dateOnly(a.checkin).localeCompare(dateOnly(b.checkin)));
     if (byName.length) return foundFrom(byName[0], 'name');
     return numbers.length ? { status: 'not_found', via: 'confirmation number' } : { status: 'no_details' };

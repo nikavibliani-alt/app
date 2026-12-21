@@ -89,3 +89,9 @@ test('guestTextsFrom: only the guest\'s own messages, plus the new batch', () =>
   const msgs = [{ role: 'user', content: 'Anna Berg' }, { role: 'assistant', content: 'Bob Smith 5123456789' }, { role: 'owner', content: 'x' }];
   assert.deepEqual(guestTextsFrom(msgs, 'new text'), ['Anna Berg', 'new text']);
 });
+
+test('lookupBooking: a "fake fake" block is never found as a guest\'s booking', async () => {
+  const block = { reservationNumber: '999000077', firstName: 'fake', lastName: 'fake', guest: 'fake fake', roomCode: '6-2', checkin: '2026-10-17', checkout: '2026-10-20', status: 'OK' };
+  assert.equal((await lookupBooking(fakeDb([block]), { guestTexts: ['is this fake?'], nowMs: NOW })).status, 'no_details');
+  assert.equal((await lookupBooking(fakeDb([block]), { guestTexts: ['999000077'], nowMs: NOW })).status, 'not_found');
+});

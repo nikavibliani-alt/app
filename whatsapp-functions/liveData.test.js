@@ -117,3 +117,14 @@ test('deliverReply: escalation alerts carry the stay and next-arrival note', asy
     { name: 'A', guestText: 'Can we check out at 3pm?', mode: 'available', ownerNote: 'Stay 2026-10-17 to 2026-10-20; next arrival in 6-2: 2026-10-20 (same day as this checkout)' }, deps);
   assert.equal(calls.find((c) => c[0] === 'notifyOwner')[1], 'Guest needs help (mode available) [Stay 2026-10-17 to 2026-10-20; next arrival in 6-2: 2026-10-20 (same day as this checkout)]: Can we check out at 3pm?');
 });
+
+test('a "fake fake" block is not a next arrival: the owner note says the room is blocked', () => {
+  const block = { ...RES, reservationNumber: '77', guest: 'fake fake', firstName: 'fake', lastName: 'fake', checkin: '2026-10-20', checkout: '2026-10-22' };
+  const guest = { ...RES, reservationNumber: '78', guest: 'Test Next', checkin: '2026-10-25', checkout: '2026-10-27' };
+  const at = { roomCode: '6-2', fromDate: '2026-10-20', excludeReservation: RES.reservationNumber };
+  const next = nextArrivalIn([block, guest], at);
+  assert.equal(next.date, '2026-10-25');
+  assert.equal(ownerStayNote({ roomCode: '6-2', reservation: RES, next }), 'Stay 17 Oct to 20 Oct, 3 nights; next arrival in 6-2: 2026-10-25; blocked by you 2026-10-20 to 2026-10-22');
+  assert.equal(ownerStayNote({ roomCode: '6-2', reservation: RES, next: nextArrivalIn([block], at) }), 'Stay 17 Oct to 20 Oct, 3 nights; next arrival in 6-2: none in the next 30 days; blocked by you 2026-10-20 to 2026-10-22');
+  assert.equal(nextArrivalIn([guest, { ...block, checkin: '2026-10-28', checkout: '2026-10-29' }], at).blocked, undefined, 'a block after the next arrival is not mentioned');
+});

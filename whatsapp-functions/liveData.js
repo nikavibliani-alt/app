@@ -14,6 +14,7 @@
 const console = require('./logSafe'); // masks phones
 const { computeGuestUnlock, parseCheckInHour } = require('./guestUnlock');
 const { stayLabel } = require('./stayRules');
+const { isRoomBlock } = require('./guestLookup');
 
 const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,15 +83,24 @@ function liveContextLines({ page, airportTransfer }) {
 /**
  * The earliest non-cancelled arrival in `roomCode` on or after `fromDate`
  * (within 30 days), other than `excludeReservation`. { date, sameDay } or null.
+ * A "fake fake" block is not an arrival: the first one before the next arrival
+ * is given as `blocked` { from, to } (date null when nobody arrives).
  */
 function nextArrivalIn(reservations, { roomCode, fromDate, excludeReservation }) {
   const until = addDays(fromDate, NEXT_ARRIVAL_WINDOW_DAYS);
-  const next = (reservations || [])
+  const coming = (reservations || [])
     .filter((r) => r && r.roomCode === roomCode && !isCancelled(r.status) && String(r.reservationNumber || '') !== String(excludeReservation || ''))
-    .map((r) => dateOnly(r.checkin))
-    .filter((d) => d && d >= fromDate && d <= until)
-    .sort()[0];
-  return next ? { date: next, sameDay: next === fromDate } : null;
+    .map((r) => ({ from: dateOnly(r.checkin), to: dateOnly(r.checkout), block: isRoomBlock(r) }))
+    .filter((r) => r.from && r.from >= fromDate && r.from <= until)
+    .sort((a, b) => a.from.localeCompare(b.from));
+  const next = coming.find((r) => !r.block);
+  const block = coming.find((r) => r.block && (!next || r.from <= next.from));
+  if (!next && !block) return null;
+  return {
+    date: next ? next.from : null,
+    sameDay: !!next && next.from === fromDate,
+    ...(block ? { blocked: { from: block.from, to: block.to } } : {}),
+  };
 }
 
 /**
@@ -103,10 +113,11 @@ function nextArrivalIn(reservations, { roomCode, fromDate, excludeReservation })
 function ownerStayNote({ roomCode, reservation, stay, next }) {
   const whole = stay?.checkout ? stay : reservation;
   if (!roomCode || !whole?.checkout) return '';
-  const nextText = next ? `${next.date}${next.sameDay ? ' (same day as this checkout)' : ''}` : `none in the next ${NEXT_ARRIVAL_WINDOW_DAYS} days`;
+  const nextText = next?.date ? `${next.date}${next.sameDay ? ' (same day as this checkout)' : ''}` : `none in the next ${NEXT_ARRIVAL_WINDOW_DAYS} days`;
   const label = stayLabel(whole);
   const stayText = label ? label.charAt(0).toUpperCase() + label.slice(1) : `Stay ${dateOnly(whole.checkin)} to ${dateOnly(whole.checkout)}`;
-  return `${stayText}; next arrival in ${roomCode}: ${nextText}`;
+  const blockedText = next?.blocked ? `; blocked by you ${next.blocked.from} to ${next.blocked.to}` : '';
+  return `${stayText}; next arrival in ${roomCode}: ${nextText}${blockedText}`;
 }
 
 /**

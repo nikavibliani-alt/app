@@ -92,6 +92,9 @@ function reservationGuestName(r) {
   return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+/** The host blocks a room with a reservation named "fake fake" (owner, 21 Dec): the room is not free, but there is no guest. */
+const isRoomBlock = (r) => /\bfake fake\b/.test(reservationGuestName(r));
+
 function dayDiff(fromDay, toDay) {
   const a = Date.parse(`${String(fromDay || '').slice(0, 10)}T00:00:00Z`);
   const b = Date.parse(`${String(toDay || '').slice(0, 10)}T00:00:00Z`);
@@ -245,6 +248,7 @@ module.exports = {
   endsStay,
   roomReservations,
   bookingsFrom,
+  isRoomBlock,
   pickCurrentForm,
   findCurrentGuestForm,
 };
