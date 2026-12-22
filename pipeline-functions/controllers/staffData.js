@@ -6,13 +6,14 @@
  * Who: the token of an active staff link (hk_staff_links). It is told about its own team's ROOMS, not about people:
  * dates, times, head count, "the same guest stays on" and "the guest has left". No names, phones, booking numbers or
  * real record ids (the id of an arrival form is the key to that guest's page). It may mark its rooms done, add damage
- * reports and photos, and open the door for an arrival that is due.
+ * reports and photos, open the door for an arrival that is due, and say whether the cash of an extension was there.
  */
 
 const crypto = require('crypto');
 const api = require('./guestApi');
 const { stayLinkStatus } = require('../lib/stay-chain');
 const { tbilisiToday, normalizeStayDate } = require('../lib/guest-unlock');
+const cash = require('./cashRecords');
 
 const ID = /^[A-Za-z0-9_-]{1,150}$/;
 const TOKEN = /^[0-9a-f]{32}$/i;
@@ -24,6 +25,7 @@ const DONE_FIELDS = ['done', 'roomCode', 'date', 'updatedAt', 'doneBy', 'doneByL
 const REPORT_FIELDS = ['reportId', 'roomCode', 'reportDate', 'createdAt', 'clientCreatedAt', 'categories', 'description', 'urgent',
   'photos', 'photoCount', 'roomDoneAt', 'doneBeforeReport', 'claimDeadline', 'checkout'];   // 'guest' is filled in by the server
 const REPORT_SHOWN = ['roomCode', 'reportDate', 'clientCreatedAt', 'categories', 'description', 'urgent'];
+const CASH_SHOWN = ['roomCode', 'checkout', 'amount', 'currency', 'status'];   // no guest name, no booking number
 
 const no = (errorCode = 'FORBIDDEN', message = 'Not allowed') => ({ ok: false, errorCode, message });
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => obj && obj[k] !== undefined).map(k => [k, obj[k]]));
@@ -124,6 +126,12 @@ const QUERIES = {
 async function list(ctx, p, s) {
   if (p.col === 'checkin_rooms') return rows(await ctx.listDocs(p.col), d => pick(d, ['site', 'displayName', 'showInHk', 'active', 'sortOrder', 'roomCode']));
   const where = Array.isArray(p.where) ? p.where : [];
+  if (p.col === 'cash_records') {   // cash to collect after an automatic extension, still open, in this link's rooms
+    const from = where.length === 1 && where[0][0] === 'checkout' && where[0][1] === '>=' ? String(where[0][2] || '') : '';
+    if (!from) return no();
+    const open = (await ctx.cash.listOpen()).filter(r => s.has(r.roomCode) && String(r.checkout) >= from);
+    return { ok: true, docs: open.map(r => ({ id: standIn(ctx, 'c', r.id), data: pick(r, CASH_SHOWN) })) };
+  }
   const fields = QUERIES[p.col];
   if (!fields || !where.length || where.length > 2) return no();
   if (!where.every(([f, op, v]) => fields.includes(f) && ['==', '>=', '<='].includes(op) && typeof v === 'string' && v)) return no();
@@ -156,6 +164,13 @@ async function write(ctx, p, s, data) {
   if (col === 'hk_staff_links') {
     if (id !== s.token) return no();
     await ctx.writeDoc(col, id, { lastSeenAt: ctx.serverTimestamp() }, true);
+    return { ok: true };
+  }
+  if (col === 'cash_records') {   // "Found" / "Not found": the status only, never before the check-out day
+    if (p.op !== 'update' || !['found', 'not_found'].includes(data.status)) return no();
+    const rec = (await ctx.cash.listOpen()).find(r => standIn(ctx, 'c', r.id) === id);
+    if (!rec || !s.has(rec.roomCode) || String(rec.checkout) > today(ctx)) return no();
+    await cash.setCashStatus(ctx.cash, { id: rec.id, status: data.status, by: s.link.name || '', allowed: r => s.has(r.roomCode) });
     return { ok: true };
   }
   if (col === 'hk_status') {
@@ -248,6 +263,7 @@ function liveCtx(secret) {
     arrayUnion: items => FieldValue.arrayUnion(...items),
     increment: n => FieldValue.increment(n),
     idKey: secret,   // makes the stand-in ids
+    cash: cash.buildLiveCtx(),
   };
 }
 

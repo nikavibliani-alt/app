@@ -20,6 +20,7 @@ const ALLOWED_WRITES = {
   checkin_guests: ['updateDoc', 'setDoc'],
   hk_staff_links: ['updateDoc', 'setDoc'],
   hk_damage_reports: ['setDoc', 'updateDoc'],
+  cash_records: ['updateDoc'],   // "Found" / "Not found"; the server changes the status only
 };
 const ALLOWED_WRITE_COLLECTIONS = Object.keys(ALLOWED_WRITES);
 

@@ -185,3 +185,49 @@ test('the cleaner page never gets "same guest continues" for two calendar bookin
   d['stay_links/ical_one__ical_two'] = { status: 'confirmed' };
   assert.deepEqual((await flags()).sort(), [false, true]);
 });
+
+// ---------------------------------------------------------------- cash to collect after an automatic extension
+const cashRecord = extra => ({ roomCode: '6-1', checkout: '2026-10-12', amount: 120, currency: 'GEL', status: 'open', guestFirstName: 'Ada', reservationNumber: '00999', extensionId: 'ext_00999', history: [], ...extra });
+/** The same database, plus the cash records' own adapter (pipeline-functions/controllers/cashRecords.js). */
+function cashCtx(docs, records) {
+  return { ...fakeCtx(docs), cash: {
+    now: () => 111,
+    listOpen: async () => Object.entries(records).filter(([, r]) => ['open', 'found', 'not_found'].includes(r.status)).map(([id, r]) => ({ id, ...r })),
+    change: async (id, make) => { const patch = make(records[id] ? { ...records[id] } : null); if (patch) Object.assign(records[id], patch); return !!patch; },
+  } };
+}
+const cashRun = (records, p, token = T) => runStaffData(cashCtx(seed(), records), { staffToken: token, ...p }, { ip: '1' });
+const cashList = records => cashRun(records, { op: 'query', col: 'cash_records', where: [['checkout', '>=', '2026-10-01']] });
+
+test('cash: a cleaner gets the amount for their own rooms only, without the guest or booking', async () => {
+  const records = { ext_00999: cashRecord(), other: cashRecord({ roomCode: 'tab-1' }), done: cashRecord({ status: 'collected' }) };
+  const r = await cashList(records);
+  assert.equal(r.docs.length, 1);
+  assert.deepEqual(r.docs[0].data, { roomCode: '6-1', checkout: '2026-10-12', amount: 120, currency: 'GEL', status: 'open' });
+  assert.ok(!JSON.stringify(r).match(/Ada|00999/), JSON.stringify(r));
+});
+
+test('cash: Found / Not found changes only the status, under the cleaner\'s name; a wrong tap can be corrected', async () => {
+  const records = { ext_00999: cashRecord() };
+  const id = (await cashList(records)).docs[0].id;
+  const tap = status => cashRun(records, { op: 'update', col: 'cash_records', id, data: { status, amount: 1 } });
+  assert.equal((await tap('found')).ok, true);
+  assert.deepEqual([records.ext_00999.status, records.ext_00999.statusBy, records.ext_00999.statusAtMs, records.ext_00999.amount], ['found', 'Nino', 111, 120]);
+  assert.equal((await tap('found')).ok, true, 'tapping the same again is not an error');
+  assert.equal(records.ext_00999.history.length, 1);
+  assert.equal((await tap('not_found')).ok, true);
+  assert.equal(records.ext_00999.status, 'not_found');
+});
+
+test('cash: nothing else can be done with it', async () => {
+  const records = { mine: cashRecord(), theirs: cashRecord({ roomCode: 'tab-1' }), later: cashRecord({ checkout: '2026-10-14' }) };
+  const id = k => 'c_' + require('node:crypto').createHmac('sha256', 'staff').update('c|' + k).digest('hex').slice(0, 24);
+  const upd = (k, data, token) => cashRun(records, { op: 'update', col: 'cash_records', id: k, data }, token);
+  denied(await upd(id('mine'), { status: 'collected' }));
+  denied(await upd(id('theirs'), { status: 'found' }));
+  denied(await upd(id('later'), { status: 'found' }));       // the guest has not checked out yet
+  denied(await upd('mine', { status: 'found' }));            // real ids are not accepted
+  denied(await upd(id('mine'), { status: 'found' }, OFF));
+  denied(await cashRun(records, { op: 'set', col: 'cash_records', id: id('mine'), data: { status: 'found' }, merge: true }));
+  assert.deepEqual(Object.values(records).map(r => r.status), ['open', 'open', 'open']);
+});

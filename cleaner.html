@@ -66,6 +66,13 @@ button{font-family:inherit;touch-action:manipulation;}
 .bed .hk-icon{color:#c2410c;width:22px;height:22px;}
 .same{display:table;margin-bottom:12px;font-size:15px;font-weight:700;color:var(--green);background:var(--green-bg);border:1px solid #86efac;border-radius:999px;padding:6px 12px;}
 .out{display:inline-block;margin-bottom:12px;font-size:15px;font-weight:700;color:var(--green);background:var(--green-bg);border:1px solid #86efac;border-radius:999px;padding:6px 12px;}
+.cash{margin-bottom:12px;background:#fff7ed;border:2px solid #f59e0b;border-radius:var(--r);padding:12px;}
+.cash__t{font-size:20px;font-weight:700;color:#9a3412;margin-bottom:10px;}
+.cash__row{display:flex;gap:10px;}
+.cashbtn{flex:1;min-height:52px;border:2px solid var(--line);border-radius:var(--r);background:#fff;color:var(--ink);font-size:18px;font-weight:700;cursor:pointer;}
+.cashbtn.ok.on{background:var(--green);border-color:var(--green);color:#fff;}
+.cashbtn.bad.on{background:var(--red);border-color:var(--red);color:#fff;}
+.cashbtn:disabled{opacity:.5;cursor:default;}
 .donebtn{width:100%;min-height:60px;border:none;border-radius:var(--r);background:var(--ink);color:#fff;font-size:22px;font-weight:700;cursor:pointer;}
 .donebtn.undo{background:var(--line);color:var(--ink-2);font-size:18px;}
 .donebtn:disabled{opacity:.5;}
@@ -171,6 +178,7 @@ const STR={
     noLink:'ბმული ვერ მოიძებნა. სთხოვეთ მენეჯერს თქვენი ბმული.',
     noRooms:'ბინები არ არის მიმაგრებული. დაუკავშირდით მენეჯერს.',
     offline:'ინტერნეტი არ არის.',retry:'ხელახლა',
+    cash:'ასაღები ნაღდი ფული: {a} {c}',cashFound:'ვიპოვე',cashNotFound:'ვერ ვიპოვე',
     toastDone:'ბინა მზადაა ✓',toastUndo:'გაუქმებულია',toastErr:'ვერ შეინახა. სცადეთ ხელახლა.',
     beforeArr:'15:00-მდე',afterMidnight:'შუაღამის შემდეგ',nextMorning:'მეორე დილით',asap:'რაც შეიძლება მალე',
     langBtn:'EN',
@@ -213,6 +221,7 @@ const STR={
     noLink:'No link found. Ask your manager for your link.',
     noRooms:'No apartments assigned. Contact your manager.',
     offline:'No internet connection.',retry:'Try again',
+    cash:'Cash to collect: {a} {c}',cashFound:'Found',cashNotFound:'Not found',
     toastDone:'Room marked done ✓',toastUndo:'Undone',toastErr:'Could not save. Try again.',
     beforeArr:'Before 15:00',afterMidnight:'After midnight',nextMorning:'Next morning',asap:'ASAP',
     langBtn:'ქარ',
@@ -288,7 +297,7 @@ let roomsData={},aptData={};
 let hkSettings={defaultCheckOut:'12:00',defaultCheckIn:'15:00',cleanMinutesByType:{...HK_CLEAN_TYPE_DEFAULTS},cleanMinutesByRoom:{},teams:[]};
 let hkCategoryCapacity={ROOMS:{default:2},MAXELA:{default:2},BIG_APT:{default:6},FREEDOM:{default:2},ORBELIANI:{default:2},VGL:{default:2}};
 let teamRooms=[],teamCodeSet=new Set();
-let _resCache=null,guestData=[],hkStatusData={};
+let _resCache=null,guestData=[],hkStatusData={},cashRecords={};
 let hkActiveDay=0;
 const busy=new Set();
 const storage=getStorage(fb);
@@ -593,6 +602,27 @@ function hkSameGuestContinues(roomCode,dateStr){
   // the server sends the answer with the booking (a.continues): this page is not told who the guest is
   return res.some(a=>a.checkout===dateStr&&(a.continues!==undefined?a.continues===true:res.some(b=>b.checkin===dateStr&&['auto','confirmed'].includes(stayLinkStatus(a,b,stayDecisions)))));
 }
+/* Cash left in the room after an automatic extension (server: staffData cash_records). Only on that checkout's task:
+ * the card of the check-out day, or the same un-cleaned room carried over to today. */
+function cashHtml(room,dateStr){
+  const coDate=room.overdueFrom||dateStr;
+  return Object.entries(cashRecords).filter(([,c])=>c.roomCode===room.code&&c.checkout===coDate).map(([id,c])=>{
+    const off=dateStr>tbilisiToday()||busy.has('cash_'+id)?' disabled':'';
+    const btn=(s,cls,label)=>`<button type="button" class="cashbtn ${cls}${c.status===s?' on':''}" data-act="cash" data-id="${esc(id)}" data-s="${s}" aria-pressed="${c.status===s}"${off}>${esc(t(label))}</button>`;
+    return `<div class="cash"><div class="cash__t">${esc(t('cash',{a:c.amount,c:c.currency}))}</div><div class="cash__row">${btn('found','ok','cashFound')}${btn('not_found','bad','cashNotFound')}</div></div>`;
+  }).join('');
+}
+async function tapCash(id,status){
+  const c=cashRecords[id],key='cash_'+id;
+  if(!c||busy.has(key)||c.checkout>tbilisiToday())return;
+  busy.add(key);
+  try{
+    await updateDoc(doc(db,'cash_records',id),{status});
+    cashRecords[id]={...c,status};
+  }catch(e){console.warn('[cash]',e);toast(t('toastErr'),4000);}
+  busy.delete(key);
+  render();
+}
 function buildCard(room,dateStr,tomorrowStr){
   const key=room.code+'_'+dateStr;
   const st=hkStatusData[key]||{};
@@ -626,6 +656,7 @@ function buildCard(room,dateStr,tomorrowStr){
     ${sameGuest?`<div class="same">${esc(t('sameGuest'))}</div>`:''}
     ${guestCheckedOut?`<div class="out">${esc(t('guestOut'))}</div>`:''}
     ${nextRes?beddingHtml(room.code,inGuests):''}
+    ${cashHtml(room,dateStr)}
     ${futureDay
       ?`<button type="button" class="donebtn locked" disabled aria-disabled="true">${esc(done?t('done'):(dateStr===tomorrowStr0()?t('tomorrow'):dateStr.slice(8,10)+'.'+dateStr.slice(5,7)))}</button><div class="donehint">${esc(t('doneOnlyOnDay'))}</div>`
       :`<button type="button" class="donebtn${done?' undo':''}" data-act="done" data-room="${esc(room.code)}" data-date="${dateStr}"${busy.has(key)?' disabled':''}>${esc(done?t('undo'):t('done'))}</button>`}
@@ -849,7 +880,7 @@ async function uploadExtra(files,kind,target){
 /* ══ ACCESS + DATA ══ */
 let unsubs=[],boardStarted=false,boardDay='',linkOk=false,lastTouch=0;
 function stopListeners(){unsubs.forEach(u=>{try{u();}catch(e){}});unsubs=[];boardStarted=false;}
-function clearData(){damageReports={};_resCache=null;guestData=[];hkStatusData={};stayDecisions={};teamRooms=[];teamCodeSet=new Set();roomsData={};aptData={};link=null;}
+function clearData(){cashRecords={};damageReports={};_resCache=null;guestData=[];hkStatusData={};stayDecisions={};teamRooms=[];teamCodeSet=new Set();roomsData={};aptData={};link=null;}
 function showScreen(kind){
   $('hdr').hidden=true;$('tabs').innerHTML='';$('list').innerHTML='';
   const s=$('screen');s.hidden=false;
@@ -965,6 +996,9 @@ function subscribeData(){
   unsubs.push(onSnapshot(query(collection(db,'stay_links'),where('nextCheckin','>=',lo)),snap=>{
     stayDecisions=Object.fromEntries(snap.docs.map(d=>[d.id,d.data().status]));render();   // the manager's confirm / reject answers
   },onErr('stay_links')));
+  unsubs.push(onSnapshot(query(collection(db,'cash_records'),where('checkout','>=',lo)),snap=>{
+    cashRecords=Object.fromEntries(snap.docs.map(d=>[d.id,d.data()]));render();
+  },onErr('cash')));
   unsubs.push(onSnapshot(query(collection(db,'hk_status'),where('date','>=',lo)),snap=>{
     const m={};
     snap.docs.forEach(d=>{const x=d.data();if(teamCodeSet.has(x.roomCode))m[d.id]=x;});
@@ -995,6 +1029,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const act=b.dataset.act;
   if(act==='done')toggleHkDone(b.dataset.room,b.dataset.date);
+  else if(act==='cash')tapCash(b.dataset.id,b.dataset.s);
   else if(act==='day'){hkActiveDay=parseInt(b.dataset.i,10);renderNow();
     const a=$('tabs').querySelector('.tab.active');if(a)a.scrollIntoView({inline:'center',block:'nearest'});}
   else if(act==='retry'){showScreen('loading');refresh();}

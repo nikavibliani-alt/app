@@ -413,6 +413,46 @@ test('mirror: admin Move day and + Add room onto a marker date make a real, not-
   assert(added.done === false && added.arrivalMirror === false && added.manuallyAdded === true);
 });
 
+/* ─────────── Cash to collect (automatic extension) ─────────── */
+const cashBtns = (html) => [...html.matchAll(/data-act="cash" data-id="([^"]+)" data-s="([^"]+)"/g)].map((m) => m[1] + ':' + m[2]);
+const stayDoc = (room, checkin, checkout) => ({ roomCode: room, checkin, checkout, status: 'OK' });
+const cashDoc = (room, checkout, status = 'open') => ({ roomCode: room, checkout, amount: 120, currency: 'GEL', status });
+const click = async (b, data) => { b.dl.click.forEach((f) => f({ target: { closest: () => ({ dataset: data }) } })); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r)); };
+
+test('cash: shown with Found / Not found only on the checkout task of that room and day', async () => {
+  const T = tbToday();
+  const b = await boot({ init: { ...baseInit(T),
+    'reservations/a': stayDoc('6-1', addD(T, -3), T), 'reservations/b': stayDoc('6-2', addD(T, -3), T),
+    'reservations/c': stayDoc('6-1', addD(T, 3), addD(T, 5)), 'cash_records/c1': cashDoc('6-1', T) } });
+  assert.strictEqual((b.api.html.match(/Cash to collect: 120 GEL/g) || []).length, 1);
+  assert.deepStrictEqual(cashBtns(b.api.html), ['c1:found', 'c1:not_found']);
+  b.api.setDay(5);   // the same room's later checkout has no cash
+  assert.ok(!b.api.html.includes('Cash to collect'), 'not on another day');
+});
+
+test('cash: a tap writes only the status, and the card shows which one was tapped', async () => {
+  const T = tbToday();
+  const b = await boot({ init: { ...baseInit(T), 'reservations/a': stayDoc('6-1', addD(T, -3), T), 'cash_records/c1': cashDoc('6-1', T) } });
+  await click(b, { act: 'cash', id: 'c1', s: 'not_found' });
+  assert.deepStrictEqual(b.log.writes.filter((w) => !w[1].startsWith('hk_staff_links/')), [['upd', 'cash_records/c1', { status: 'not_found' }]]);
+  assert.match(b.api.html, /class="cashbtn bad on"[^>]*data-s="not_found"/);
+});
+
+test('cash: it stays with an un-cleaned room carried over to today, and cannot be tapped ahead of the day', async () => {
+  const T = tbToday();
+  const late = await boot({ init: { ...baseInit(T), 'reservations/a': stayDoc('6-1', addD(T, -4), addD(T, -1)), 'cash_records/c1': cashDoc('6-1', addD(T, -1)) } });
+  assert.ok(late.api.html.includes('Cash to collect: 120 GEL'));
+  const early = await boot({ init: { ...baseInit(T), 'reservations/a': stayDoc('6-1', addD(T, -2), addD(T, 1)), 'cash_records/c1': cashDoc('6-1', addD(T, 1)) } });
+  early.api.setDay(1);
+  assert.match(early.api.html, /class="cashbtn ok"[^>]*disabled/);
+});
+
+test('cash: Georgian text', async () => {
+  const T = tbToday();
+  const b = await boot({ lang: 'ka', init: { ...baseInit(T), 'reservations/a': stayDoc('6-1', addD(T, -3), T), 'cash_records/c1': cashDoc('6-1', T) } });
+  assert.ok(b.api.html.includes('ასაღები ნაღდი ფული: 120 GEL'));
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {
