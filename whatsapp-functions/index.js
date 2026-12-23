@@ -33,6 +33,7 @@ const { validMetaSignature } = require('./webhookSignature');
 const { checkIdPhoto, forgetPhoto, namesIdDocument, askForUpload, CONTEXT_LINE: ID_CONTEXT_LINE } = require('./idPhoto');
 const { sendOwnerAlert, ownerAlertGuest, placeLabel, cleanParam, ownerStatusIds, guestFailedStatusLines, ownerAlertStatusLines, alertDocId, ALERTS_COLLECTION } = require('./ownerAlert');
 const { urgentPushPayload, urgentDevices, sendOwnerPush } = require('./ownerPush');
+const { signInAlert } = require('./macRunnerAlert');
 const { mediaFor, checkMediaLink, capMediaResend } = require('./videos');
 const { SEED: KB_SEED, renderSystemPrompt, loadKnowledgeBase, unitFactLines, loadUnitWifi, propertyIdForRoom } = require('./knowledge/knowledgeBase');
 const { lookupBooking, bookingLookupLines, guestTextsFrom } = require('./bookingLookup');
@@ -1932,4 +1933,13 @@ exports.summarizeGuestConversation = onDocumentWritten(
       console.error(`summarizeGuestConversation: failed for reservation ${reservation.reservationNumber}`, err);
     }
   }
+);
+
+// The MacBook helper could not reach MiniHotel without you (signed out, or the human check): tell your approved phones.
+exports.macRunnerAlert = onDocumentWritten(
+  { document: 'mac_runner/alert', region: 'europe-west1', secrets: ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'] },
+  async (event) => {
+    const payload = signInAlert(event.data.before.data(), event.data.after.data());
+    if (payload) await pushToAdminDevices(payload, { TTL: 3600 }, { urgent: true });
+  },
 );

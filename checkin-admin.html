@@ -836,7 +836,7 @@ html.inbox-typing #main-nav{display:none}
         <div class="app-header__titles">
           <div class="app-header__row" style="margin:0;padding:0;border:none">
             <div class="app-title" id="header-title">Stay</div>
-            <span class="app-badge" id="app-version-badge">Build 1021 · Live</span>
+            <span class="app-badge" id="app-version-badge">Build 1022 · Live</span>
           </div>
           <div class="app-sub" id="header-sub">Schedule &amp; guests</div>
         </div>
@@ -955,6 +955,9 @@ html.inbox-typing #main-nav{display:none}
 
   <div class="pane" id="pane-extensions">
     <div id="extensions-root"></div>
+  </div>
+  <div class="pane" id="pane-minihotel">
+    <div id="minihotel-root"></div>
   </div>
   <div class="pane" id="pane-signins">
     <div id="alert-devices"></div>
@@ -1110,6 +1113,7 @@ import{requireAdmin}from"./shared/admin-auth.js";
 import{computeGuestUnlock,tbilisiToday as unlockToday,tbilisiHour,normalizeStayDate}from"./shared/guest-unlock.js";
 import{stayLinkStatus,stayMovingTo,stayChainOf}from"./shared/stay-chain.js";
 import{extensionView,cashView,isShown as isExtensionShown}from"./shared/stay-extensions.js";
+import{macView}from"./shared/mac-runner.js";
 import{hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON,hkPropertyGroupForRoom}from"./shared/hk-bedding.js";
 import{DEFAULT_ROOMS_SEED,ROOM_SITES}from"./shared/room-registry.js";
 import{roomGroup,APT_GROUPS,groupLabel,ACCESS_METHODS,ACCESS_LABELS,ACCESS_DESCRIPTIONS,ACCESS_GUEST_SEES,DEFAULT_RETURN_NOTES,PLACEHOLDERS,normalizeTypeCfg,resolveAccessMethod,resolveArrival,resolveCheckout,fillPlaceholders,unitProblems}from"./shared/apt-arrival.js";
@@ -1493,7 +1497,7 @@ const HK_DAMAGE_ENABLED=false;
 const INBOX_OPEN_DEFAULT='page';
 function inboxMode(){try{const v=localStorage.getItem('maxela_inbox_open');if(v==='tab'||v==='page')return v;}catch(e){}return INBOX_OPEN_DEFAULT;}
 const INBOX_IN_TAB=inboxMode()==='tab';
-const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','extensions','failures','signins','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
+const VALID_TABS=new Set([...(INBOX_IN_TAB?['inbox']:[]),'stay','elevator','requests','apts','hk','guestsettings','wasettings','extensions','minihotel','failures','signins','navsettings','hksettings',...(HK_DAMAGE_ENABLED?['damage']:[]),'history','more']);
 
 const _NAV_KEY='maxela_admin_nav_v5';
 const NAV_MIN=2;
@@ -1515,6 +1519,7 @@ const DESTINATIONS=[
   {id:'inbox',label:'Guest inbox',tabLabel:'Inbox',icon:'inbox',...(INBOX_IN_TAB?{tab:'inbox'}:{href:'/inbox'}),section:'ops',badge:'inbox',hint:'Booking.com messages'},
   {id:'inboxsettings',label:'Booking.com inbox',tabLabel:'Inbox setup',icon:'sliders-horizontal',section:'ops',hint:'Settings and AI tools',moreClick:"openInbox(null,'settings')"},
   {id:'extensions',label:'Stay extensions',tabLabel:'Extra nights',icon:'moon',tab:'extensions',section:'ops',hint:'One extra night by the bot'},
+  {id:'minihotel',label:'MiniHotel',tabLabel:'MiniHotel',icon:'wifi',tab:'minihotel',section:'ops',hint:'Runs on your Mac'},
   {id:'signins',label:'Admin sign-ins',tabLabel:'Sign-ins',icon:'lock',tab:'signins',section:'ops',hint:'Devices and refused tries'},
   {id:'failures',label:'Failed searches',tabLabel:'Failed',icon:'search',tab:'failures',section:'ops',badge:'failures',moreId:'more-failures-btn'},
   {id:'wasettings',label:'WhatsApp & bot settings',tabLabel:'WhatsApp',icon:'message-circle',tab:'wasettings',section:'guest',hint:'Modes · templates'},
@@ -3754,6 +3759,54 @@ window.extAct=async function(id,action){
     toast('Received');
   }catch(e){toast('Not done: '+(e.message||e),5000);}
 };
+/* MiniHotel: the jobs run on the owner's MacBook. The page only writes mac_runner/control (the button and the auto
+   switch); the helper writes mac_runner/status. shared/mac-runner.js turns both into words. */
+let _macStatus,_macControl,_macError='',_macStop=null,_macTimer=null,_macSending=false;
+function openMiniHotel(){
+  _macError='';
+  renderMiniHotel();
+  if(!_macStop){
+    const fail=e=>{console.warn('[minihotel]',e);_macStop?.();_macStop=null;_macError='Could not load. Open the page again.';renderMiniHotel();};
+    const a=onSnapshot(doc(db,'mac_runner','status'),s=>{_macStatus=s.data()||null;renderMiniHotel();},fail);
+    const b=onSnapshot(doc(db,'mac_runner','control'),s=>{_macControl=s.data()||null;renderMiniHotel();},fail);
+    _macStop=()=>{a();b();};
+  }
+  // "offline" is the absence of news, so the page has to look again by itself
+  if(!_macTimer)_macTimer=setInterval(()=>{if(currentTab==='minihotel'&&!document.hidden)renderMiniHotel();},15000);
+}
+function renderMiniHotel(){
+  const root=document.getElementById('minihotel-root');if(!root)return;
+  if(_macError){root.innerHTML=`<div class="empty">${esc(_macError)}</div>`;return;}
+  if(_macStatus===undefined||_macControl===undefined){root.innerHTML='<div class="empty">Loading</div>';return;}
+  const v=macView(_macStatus,_macControl);
+  const tone=t=>t?`color:var(--${t})`:'color:var(--muted)';
+  root.innerHTML=`<div class="wa-card"><div class="wa-card__bd">
+      <p style="font-size:15px;font-weight:600;line-height:1.4;${tone(v.mac.tone)}">${esc(v.mac.text)}</p>
+      <p style="font-size:14px;margin-top:6px;${tone(v.signIn.tone)}">${esc(v.signIn.text)}</p>
+      ${v.signIn.help?`<p style="font-size:13px;color:var(--ink-2);margin-top:4px;line-height:1.45">${esc(v.signIn.help)}</p>`:''}
+      <div style="display:flex;margin-top:14px"><button type="button" class="btn btn-primary" onclick="macRun()"${_macSending?' disabled':''}>Run MiniHotel jobs</button></div>
+      ${v.note?`<p style="font-size:13px;color:var(--ink-2);margin-top:8px;line-height:1.45">${esc(v.note)}</p>`:''}
+    </div></div>
+    <div class="wa-card"><div class="wa-card__bd" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <div><b style="font-size:14px">Automatic while the Mac is on</b><p style="font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45">Bookings, cleaning list and live rates every 15 minutes. Prices at 04:00, 09:00, 13:00, 16:00 and 22:00.</p></div>
+      <label class="switch"><input type="checkbox" aria-label="Automatic while the Mac is on"${v.auto?' checked':''} onchange="macSetAuto(this.checked)"><span class="switch-track"></span></label>
+    </div></div>
+    ${v.runs.map(r=>`<div class="wa-card"><div class="wa-card__bd">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><b style="font-size:14px">${esc(r.title)}</b><span style="font-size:12px;color:var(--muted);flex:none">${esc(r.when)}</span></div>
+      <p style="font-size:14px;margin-top:6px;line-height:1.45;${r.tone==='green'?'color:var(--ink)':'color:var(--amber)'}">${esc(r.text)}</p>
+      ${r.differences.length?`<ul style="margin:8px 0 0 18px;font-size:13px;color:var(--ink-2);line-height:1.6">${r.differences.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>`:''}
+    </div></div>`).join('')}`;
+}
+window.macRun=async function(){
+  _macSending=true;renderMiniHotel();
+  try{await setDoc(doc(db,'mac_runner','control'),{runRequestedAt:serverTimestamp(),updatedAt:serverTimestamp()},{merge:true});toast('Sent');}
+  catch(e){toast('Not sent: '+(e.message||e),5000);}
+  _macSending=false;renderMiniHotel();
+};
+window.macSetAuto=async function(on){
+  try{await setDoc(doc(db,'mac_runner','control'),{auto:!!on,updatedAt:serverTimestamp()},{merge:true});toast('Saved');}
+  catch(e){toast('Not saved: '+(e.message||e),5000);renderMiniHotel();}
+};
 // Recent sign-ins to the admin, the inbox and the pricing pages, with refused attempts. Read only: it comes from the server.
 const _signInsFn=httpsCallable(fns,'adminSignIns');
 async function renderSignIns(){
@@ -5002,13 +5055,14 @@ const TAB_META={
   guestsettings:{title:'Guest page',sub:'Tiles, services, waiting tabs & location'},
   wasettings:{title:'WhatsApp & bot',sub:'AI assistant · modes · templates'},
   extensions:{title:'Stay extensions',sub:'One extra night by the bot'},
+  minihotel:{title:'MiniHotel',sub:'Runs on your MacBook'},
   signins:{title:'Admin sign-ins',sub:'Devices, places and refused tries'},
   failures:{title:'Failed searches',sub:'Guests who could not find booking'},
   navsettings:{title:'Tab bar',sub:'Add tabs · reorder · landing page'},
   more:{title:'More',sub:'All admin tools'},
 };
-const MORE_TABS=new Set(['more','signins','extensions','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
-const MORE_SUB_PAGES=new Set(['signins','extensions','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_TABS=new Set(['more','signins','extensions','minihotel','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
+const MORE_SUB_PAGES=new Set(['signins','extensions','minihotel','apts','guestsettings','wasettings','navsettings','failures','elevator','hksettings','damage','hk','history']);
 
 function updateHeaderBack(){
   const btn=document.getElementById('header-back');
@@ -5072,6 +5126,7 @@ window.switchTab=function(tab){
   if(tab==='failures')renderFailures();
   if(tab==='signins')renderSignIns();
   if(tab==='extensions')openExtensions();
+  if(tab==='minihotel')openMiniHotel();
   if(tab==='navsettings')renderNavSettings();
   closeDetail();closeReqDetail();closeGpEditor();
   if(tab!=='apts'){closeAptEditor();closeAptType(true);}
