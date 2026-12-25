@@ -57,6 +57,7 @@ Note: `.github/workflows/minihotel_reservation_sync.yml` may also define a GitHu
 | Live rates sync (WhatsApp bot prices) | cron-job.org every 15 min → `workflow_dispatch` on `live_rates_sync.yml` (no GitHub `schedule:`). Writes `live_rates/{type}`. Older than 30 min: the bot sends the Booking.com link without a price and alerts the owner at most once an hour (WhatsApp + push). |
 | Health monitor | GitHub schedule 2× daily (`health-monitor.yml`) |
 | Elevator monitor | cron-job.org every 10-30 min → `workflow_dispatch` on `elevator-monitor.yml` (the GitHub `schedule:` is removed). Alerts when the code has passed `expires_at` + 30 min with no new code: one email per problem, no push. Details: docs/ELEVATOR_APP.md |
+| Noon price-run check | Google Cloud Scheduler -> `pricingRunWatch` (own codebase `pricingwatch`, folder `pricing-watch-functions/`), :15 and :45 from 12:15 to 21:45 Tbilisi. WhatsApp + push when no good morning price run (GitHub or Mac helper) by 12:00, with the reason (Mac offline / signed out / ...). Deploy by name only: `firebase deploy --only functions:pricingwatch --project sleepy-5c962`. Details: `pricing-watch-functions/README.md` |
 | Pipeline unit tests | GitHub on PR / push to `pipeline-functions/` |
 
 ---
