@@ -79,13 +79,22 @@ def main(since="2026-12-23"):
     print("price writes saved in pmslog_price_events, per day (written only):")
     day = datetime.fromisoformat(since).date()
     while day <= now.date():
-        n, last = 0, ""
+        evs = []
         for e in db.collection("pmslog_price_events").where("day", "==", day.isoformat()).stream():
             d = e.to_dict()
             if d.get("written"):
-                n += 1
-                last = max(last, str(d.get("ts") or d.get("at") or ""))
-        print(f"  {day}: {n} writes, latest {last[:16].replace('T', ' ') or '-'}")
+                evs.append(d)
+        nights = {(d.get("rt"), d.get("date")) for d in evs}
+        same = sum(1 for d in evs if d.get("old") is not None and d.get("new") is not None and abs(d["new"] - d["old"]) < 1e-9)
+        by_cur = collections.Counter(d.get("currency") for d in evs)
+        both = collections.Counter(d.get("currency") for d in evs)
+        night_cur = collections.defaultdict(set)
+        for d in evs:
+            night_cur[(d.get("rt"), d.get("date"))].add(d.get("currency"))
+        two = sum(1 for v in night_cur.values() if len(v) > 1)
+        latest = max((str(d.get("ts") or d.get("at") or "") for d in evs), default="")
+        print(f"  {day}: {len(evs)} writes | {len(nights)} different room-nights | {two} room-nights with more than one currency | "
+              f"{same} writes where the price did not change | by currency {dict(by_cur)} | latest {latest[:16].replace('T', ' ') or '-'}")
         day += timedelta(days=1)
 
     wd = (db.collection("pricing_watchdog").document("latest").get().to_dict() or {})
