@@ -128,6 +128,9 @@ def main(task, dry):
     if task == "scan_dec2":
         import scan_dec2 as m
         return m.main()
+    if task == "mac_runs_probe":
+        import mac_runs_probe as m
+        return m.main()
     if task == "scan_dec":
         import scan_dec as m
         return m.main()
