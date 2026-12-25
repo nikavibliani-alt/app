@@ -93,6 +93,10 @@ def main(since="2026-12-23"):
             night_cur[(d.get("rt"), d.get("date"))].add(d.get("currency"))
         two = sum(1 for v in night_cur.values() if len(v) > 1)
         latest = max((str(d.get("ts") or d.get("at") or "") for d in evs), default="")
+        same_ev = [d for d in evs if d.get("old") is not None and d.get("new") is not None and abs(d["new"] - d["old"]) < 1e-9]
+        print(f"    same-price writes by kind: {dict(collections.Counter(d.get('kind') for d in same_ev))} | by room: {dict(collections.Counter(d.get('rt') for d in same_ev))} "
+              f"| by currency: {dict(collections.Counter(d.get('currency') for d in same_ev))} | by main_run: {dict(collections.Counter(d.get('main_run') for d in same_ev))}")
+        print(f"    their dates: {sorted({str(d.get('date')) for d in same_ev})[:6]} ... {sorted({str(d.get('date')) for d in same_ev})[-3:]}")
         print(f"  {day}: {len(evs)} writes | {len(nights)} different room-nights | {two} room-nights with more than one currency | "
               f"{same} writes where the price did not change | by currency {dict(by_cur)} | latest {latest[:16].replace('T', ' ') or '-'}")
         day += timedelta(days=1)
