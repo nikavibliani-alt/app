@@ -11,17 +11,20 @@ const SHOTS = process.env.SHOTS || '';
 // The same stand-ins, plus: a second, named database keeps its documents apart ("familypage:..."), writes can be refused
 // per database, and the main database is the unnamed one.
 const swap = (text, from, to) => { assert.ok(text.includes(from), 'stub changed: ' + from); return text.replace(from, to); };
-const stubs = {...base, 'firebase-firestore': swap(swap(base['firebase-firestore'],
+const stubs = {...base, 'firebase-firestore': swap(swap(swap(swap(base['firebase-firestore'],
   'export const getFirestore = () => ({});', "export const getFirestore = (app, id) => ({ __db: id || '' });"),
   'export const doc = (a, ...s) => ({ path: a && a.__col ? [a.__col, ...s].join(\'/\') : s.join(\'/\') });',
-  "export const doc = (a, ...s) => ({ path: (a && a.__db ? a.__db + ':' : '') + (a && a.__col ? [a.__col, ...s].join('/') : s.join('/')) });")};
+  "export const doc = (a, ...s) => ({ path: (a && a.__db ? a.__db + ':' : '') + (a && a.__col ? [a.__col, ...s].join('/') : s.join('/')) });"),
+  // an offline phone answers from its empty cache; listeners may be given options before the callback
+  'ref: { path: p }, metadata: {} });', 'ref: { path: p }, metadata: { fromCache: !!S.offline } });'),
+  'export const onSnapshot = (r, cb) => { const l = { r, cb };', "export const onSnapshot = (r, a, b) => { const cb = typeof a === 'function' ? a : b; const l = { r, cb };")};
 
 const LINK = 'familypage:family/link', LOG = 'familypage:family/log';
 const KEY = 'a'.repeat(43);
 const URL_OF = (k) => 'https://app.maxelaapartments.com/family?k=' + k;
 let BROWSER, passed = 0, failed = 0;
 
-async function test(name, {docs = {}, clipboard = true, query = '?tab=elevator'} = {}, fn) {
+async function test(name, {docs = {}, clipboard = true, offline = false, query = '?tab=elevator'} = {}, fn) {
   const ctx = await BROWSER.newContext({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
   const page = await ctx.newPage();
   const errors = [], dialogs = [];
@@ -39,15 +42,15 @@ async function test(name, {docs = {}, clipboard = true, query = '?tab=elevator'}
     if (fs.existsSync(f) && fs.statSync(f).isFile()) return r.fulfill({body: fs.readFileSync(f), contentType: MIME[path.extname(f)] || 'application/octet-stream'});
     return r.fulfill({status: 404, body: ''});
   });
-  await page.addInitScript(([seed, canCopy]) => {
-    window.__FS = {docs: {}, writes: [], listeners: [], failWrites: false};
+  await page.addInitScript(([seed, canCopy, isOffline]) => {
+    window.__FS = {docs: {}, writes: [], listeners: [], failWrites: false, offline: isOffline};
     for (const [p, d] of Object.entries(seed)) {
       for (const [k, v] of Object.entries(d)) if (v && v.__ago !== undefined) d[k] = new Date(Date.now() - v.__ago);
       window.__FS.docs[p] = d;
     }
     window.__copied = null;
     Object.defineProperty(navigator, 'clipboard', {value: {writeText: async (t) => { if (!canCopy) throw new Error('refused'); window.__copied = t; }}});
-  }, [docs, clipboard]);
+  }, [docs, clipboard, offline]);
   try {
     await page.goto('http://test.local/checkin-admin.html' + query);
     await page.waitForFunction(() => typeof window.switchTab === 'function');
@@ -72,6 +75,15 @@ const made = {[LINK]: {key: KEY, createdAt: {__ago: 3600000}}};
   await test('with no link yet it says so, and only offers to make one', {}, async (page) => {
     await has(page, 'No link yet');
     assert.ok(await copyBtn(page).isDisabled());
+    assert.ok(await newBtn(page).isEnabled());
+  });
+
+  await test('with no connection it does not claim there is no link, or offer to replace it', {offline: true}, async (page) => {
+    await page.waitForTimeout(300);
+    assert.ok(!(await card(page).innerText()).includes('No link yet'));
+    assert.ok(await newBtn(page).isDisabled());
+    await page.evaluate((k) => { window.__FS.offline = false; window.__FS.docs['familypage:family/link'] = {key: k, createdAt: new Date()}; window.__FS.emit('familypage:family/link'); }, KEY);
+    await has(page, 'Link is ready');
     assert.ok(await newBtn(page).isEnabled());
   });
 

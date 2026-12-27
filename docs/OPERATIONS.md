@@ -121,6 +121,7 @@ A page for family that shows only the elevator code and QR. Kept apart from ever
   code from the open `/elevator_code`, so it needs no other permission. Do not give this account anything else, and do
   not put anything else in that database.
 - Deploy: `firebase deploy --only functions:familypage --project sleepy-5c962`. Its database rules:
-  `firebase deploy --only firestore:familypage --project sleepy-5c962`.
+  `firebase deploy --config firebase.familypage.json --only firestore --project sleepy-5c962`. It has its own settings
+  file on purpose: listing a second database in `firebase.json` changes how the main rules are tested and deployed.
 - Link seen by the wrong people: press "New family link"; the old one stops at once.
 - Tests: `node --test` in `familypage-functions/`; `tests/family-page/`.

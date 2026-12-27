@@ -7774,7 +7774,10 @@ function openFamilyLink(){
   _familyDb=_familyDb||getFirestore(fb,'familypage');
   _familyFailed=false;
   const fail=()=>{_familyFailed=true;_familyStop?.();_familyStop=null;renderFamilyLink();};
-  const a=onSnapshot(doc(_familyDb,'family','link'),s=>{_familyLink=s.exists()?s.data():null;renderFamilyLink();},fail);
+  const a=onSnapshot(doc(_familyDb,'family','link'),{includeMetadataChanges:true},s=>{
+    if(!s.exists()&&s.metadata.fromCache)return;   // offline: not in this phone's memory does not mean there is no link
+    _familyLink=s.exists()?s.data():null;renderFamilyLink();
+  },fail);
   const b=onSnapshot(doc(_familyDb,'family','log'),s=>{_familyOpened=s.exists()?s.data().lastOpenedAt:null;renderFamilyLink();},()=>{});
   _familyStop=()=>{a();b();};
   renderFamilyLink();

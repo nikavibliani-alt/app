@@ -1,0 +1,7 @@
+{
+  "firestore": {
+    "database": "familypage",
+    "location": "eur3",
+    "rules": "familypage.rules"
+  }
+}

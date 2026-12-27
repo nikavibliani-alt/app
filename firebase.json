@@ -1,15 +1,8 @@
 {
-  "firestore": [
-    {
-      "database": "(default)",
-      "rules": "firestore.rules",
-      "indexes": "firestore.indexes.json"
-    },
-    {
-      "database": "familypage",
-      "rules": "familypage.rules"
-    }
-  ],
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "storage": {
     "rules": "storage.rules"
   },
@@ -152,6 +145,7 @@
       "apps-script/**",
       "whatsapp-functions/**",
       "familypage-functions/**",
+      "firebase.familypage.json",
       "sandbox_rebuild/**",
       "scripts/**",
       "clear-reservations.html",

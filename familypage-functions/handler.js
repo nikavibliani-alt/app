@@ -20,20 +20,28 @@ const addressOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',
 
 const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
 
+// A time in milliseconds, from a number, a numeric string, or a database timestamp saved as an object.
+function millis(v) {
+  const ms = v && typeof v === 'object'
+    ? Number(v._seconds ?? v.seconds) * 1000 + Math.floor(Number(v._nanoseconds ?? v.nanoseconds ?? 0) / 1e6)
+    : Number(v);
+  return ms > 0 && ms < 1e14 ? ms : null;
+}
+
 // The elevator database is open to anyone, so whatever is in it is cut down to three plain values.
 function threeFields(data) {
   const d = data || {};
-  const time = Number(d.updatedAt);
   return {
     code: text(d.display_code, 20) || text(d.code, 20) || text(d.lastCode, 20),
     qr: text(d.qr_code, 300) || text(d.qrCode, 300),
-    updatedAt: Number.isFinite(time) && time > 0 ? time : null,
+    updatedAt: millis(d.updatedAt),
   };
 }
 
 function createHandler({ readKey, readElevator, noteOpened, now = Date.now }) {
   const wrong = new Map();   // address -> { count, until }. One instance only (maxInstances 1), so one list.
   let notedAt = 0;
+  let notedKey = '';
 
   const locked = (who) => {
     const w = wrong.get(who);
@@ -41,15 +49,22 @@ function createHandler({ readKey, readElevator, noteOpened, now = Date.now }) {
     return Boolean(w && w.count >= MAX_WRONG);
   };
 
-  const countWrong = (who) => {
+  // A try is counted before anything is waited for, so a burst sent all at once cannot slip past the limit.
+  // It is given back if the key turns out to be right, or could not be checked.
+  const countTry = (who) => {
     const w = wrong.get(who) || { count: 0, until: now() + LOCK_MS };
     w.count += 1;
     if (w.count === MAX_WRONG) {
       w.until = now() + LOCK_MS;
-      console.warn('family page: an address is locked for ten minutes after wrong tries');
+      console.warn('family page: ten tries from one address, it may be locked for ten minutes');
     }
     if (!wrong.has(who) && wrong.size >= MAX_ADDRESSES) wrong.delete(wrong.keys().next().value);
     wrong.set(who, w);
+  };
+
+  const giveBack = (who) => {
+    const w = wrong.get(who);
+    if (w && --w.count <= 0) wrong.delete(who);
   };
 
   async function handle(req, res) {
@@ -64,22 +79,27 @@ function createHandler({ readKey, readElevator, noteOpened, now = Date.now }) {
     if (locked(who)) return nothing(404);
 
     const sent = req.rawBody && req.rawBody.length === 43 ? req.rawBody.toString('utf8') : '';
-    const refuse = () => { countWrong(who); return nothing(404); };
-    if (!KEY.test(sent)) return refuse();
+    countTry(who);
+    if (!KEY.test(sent)) return nothing(404);
 
     let fields;
+    let right = false;
     try {
       const key = await readKey();
-      if (!key || !same(sent, String(key))) return refuse();
+      if (!key || !same(sent, String(key))) return nothing(404);
+      right = true;
+      giveBack(who);
       fields = threeFields(await readElevator());
     } catch (e) {
+      if (!right) giveBack(who);
       console.error('family page: could not read:', e && e.message);
       return nothing(503);
     }
     if (!fields.code && !fields.qr) return nothing(503);
 
-    if (now() - notedAt > NOTE_EVERY_MS) {
+    if (sent !== notedKey || now() - notedAt > NOTE_EVERY_MS) {
       notedAt = now();
+      notedKey = sent;
       try { await noteOpened(); } catch (e) { console.error('family page: could not note the visit:', e && e.message); }
     }
     return res.status(200).json(fields);

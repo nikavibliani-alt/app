@@ -65,6 +65,15 @@ const tick = async (page, ms) => { await page.clock.fastForward(ms); await page.
     await context.close();
   });
 
+  await check('the page carries the same lock inside itself, for any address that misses the headers', async () => {
+    const html = fs.readFileSync(path.join(ROOT, 'family.html'), 'utf8');
+    const inside = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/) || [])[1] || '';
+    const { response, context } = await open(browser);
+    const parts = (csp) => csp.split(';').map((x) => x.trim()).filter((x) => x && !/^(sandbox|frame-ancestors)/.test(x)).sort();
+    assert.deepEqual(parts(inside), parts(response.headers()['content-security-policy'] || ''));
+    await context.close();
+  });
+
   await check('the right link shows the code, the QR and when it was updated', async () => {
     const { page, context, world } = await open(browser);
     await until(page, '482913');

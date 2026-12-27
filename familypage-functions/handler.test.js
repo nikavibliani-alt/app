@@ -145,3 +145,35 @@ test('the function runs as its own account, on its own database, and is the only
   assert.match(text, /const DATABASE = 'familypage'/);
   assert.deepEqual([...text.matchAll(/exports\.(\w+)/g)].map((m) => m[1]), ['familypage']);
 });
+
+test('a burst of wrong tries at once cannot slip past the limit', async () => {
+  const w = world();
+  await Promise.all(Array.from({ length: 80 }, () => call(w, { body: OTHER })));
+  assert.ok(w.keyReads <= 10, `the key was read ${w.keyReads} times`);
+  empty404(await call(w));
+});
+
+test('a new link opened right after the old one is still noted', async () => {
+  const over = { key: KEY };
+  const w = world(over);
+  await call(w);
+  over.key = OTHER;
+  await call(w, { body: OTHER });
+  assert.equal(w.opened, 2);
+});
+
+test('an update time saved as a database timestamp is still understood', async () => {
+  const a = await call(world({ data: { code: '1', updatedAt: { _seconds: 1798000000, _nanoseconds: 500000000 } } }));
+  assert.equal(a.body.updatedAt, 1798000000500);
+  const b = await call(world({ data: { code: '1', updatedAt: { seconds: 1798000000 } } }));
+  assert.equal(b.body.updatedAt, 1798000000000);
+});
+
+test('the family database has its own settings file, and the main one lists one database', () => {
+  const fs = require('node:fs');
+  const root = (f) => JSON.parse(fs.readFileSync(require('node:path').join(__dirname, '..', f), 'utf8'));
+  const main = root('firebase.json');
+  assert.equal(Array.isArray(main.firestore), false, 'two databases here make local rule tests pass for anyone');
+  assert.ok(main.hosting.ignore.includes('firebase.familypage.json'), 'the website must not publish it');
+  assert.equal(root('firebase.familypage.json').firestore.database, 'familypage');
+});
