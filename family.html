@@ -49,7 +49,7 @@ var QRCode;!function(){function a(a){this.mode=c.MODE_8BIT_BYTE,this.data=a,this
 (function () {
   'use strict';
   var API = 'https://europe-west1-sleepy-5c962.cloudfunctions.net/familypage';
-  var DAY_AND_A_BIT = 26 * 3600 * 1000;
+  var DAY_AND_A_BIT = (24 * 60 + 31) * 60 * 1000;
   var key = new URLSearchParams(location.search).get('k') || '';
   var el = function (id) { return document.getElementById(id); };
   var timer = null, dead = false, busy = false, drawn = null;

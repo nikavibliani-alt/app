@@ -150,6 +150,15 @@ const tick = async (page, ms) => { await page.clock.fastForward(ms); await page.
     await context.close();
   });
 
+  await check('the warning starts at 24 and a half hours, like on the guest page', async () => {
+    for (const [minutes, warned] of [[24 * 60, false], [24 * 60 + 40, true]]) {
+      const { page, context } = await open(browser, { data: { display_code: '482913', qr_code: '1', updatedAt: String(Date.now() - minutes * 60e3) } });
+      await until(page, '482913');
+      assert.equal((await page.innerText('body')).includes('more than a day old'), warned, `${minutes} minutes old`);
+      await context.close();
+    }
+  });
+
   await check('an old code is marked as possibly not working', async () => {
     const { page, context } = await open(browser, { data: { display_code: '482913', qr_code: '1', updatedAt: String(Date.now() - 27 * 3600e3) } });
     await until(page, 'more than a day old');
