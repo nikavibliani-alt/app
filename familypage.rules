@@ -1,0 +1,29 @@
+rules_version = '2';
+// The "familypage" database: only the family elevator page's link and when it was last opened. It is separate from the
+// main database on purpose: the page's function may use this one and nothing else. From a browser only the owner can
+// reach it (the function uses its own account, which these rules do not apply to).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The same pinned Google account as in firestore.rules (a test compares them).
+    function googleAccount(email, pin) {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.firebase.identities['google.com'].size() == 1
+        && hashing.sha256(request.auth.token.firebase.identities['google.com'][0]).toHexString().lower() == pin;
+    }
+    function isOwner() { return googleAccount('nikavibliani@gmail.com', '9270da3fd8e4120d9cfa41cc695c6882b2341a5ee8d1d5428ed404cbe88110ee'); }
+
+    match /family/link {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['key', 'createdAt'])
+        && request.resource.data.key is string
+        && request.resource.data.key.matches('^[A-Za-z0-9_-]{43}$');
+    }
+    match /family/log {
+      allow read: if isOwner();
+    }
+  }
+}
