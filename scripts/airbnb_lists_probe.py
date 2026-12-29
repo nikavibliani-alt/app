@@ -203,6 +203,28 @@ def plus_one(db, today, wr):
             r["floor"] += abs(c["USD"] - int(q)) < 0.5
         print(f"       {rt:8} {n:3d} nights: USD = GEL/2.65 rounded {r['round'] / max(1, n):.0%}, up {r['ceil'] / max(1, n):.0%}, down {r['floor'] / max(1, n):.0%}")
 
+    print("   E4. THE EARLIER CHECK (C), DONE WITH THE PICTURE'S OWN TIME: for each room's newest picture, only writes made BEFORE the picture are compared with it")
+    for rt in rooms:
+        key = next(((rt, d) for d in reversed(days) if (rt, d) in pics), None)
+        if not key:
+            continue
+        t_pic, nights = pics[key]
+        last = {}
+        after_pic = 0
+        for e in sorted(wr, key=lambda e: str(e["ts"])):
+            if e["rt"] == rt and e["currency"] == "USD" and e["date"] >= key[1]:
+                if str(e["ts"])[:19] < t_pic:
+                    last[e["date"]] = e
+                else:
+                    after_pic += 1
+        cnt = collections.Counter()
+        for ds, e in last.items():
+            v = (nights.get(ds) or {}).get("USD")
+            if v is not None:
+                cnt[bucket(v - e["new"])] += 1
+        print(f"       {rt:8} picture {t_pic} ({key[1]}): {sum(cnt.values())} nights written before it: " + ", ".join(f"{k} {v}" for k, v in sorted(cnt.items())) + f" | writes after the picture (not comparable): {after_pic}")
+    print("   E5. PICTURE TIMES (XCV_1): " + ", ".join(f"{d[5:]} {pics[('XCV_1', d)][0][5:16]}" for d in days if ("XCV_1", d) in pics))
+
 
 if __name__ == "__main__":
     sys.exit(main())
