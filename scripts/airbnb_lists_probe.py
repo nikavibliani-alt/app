@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pricing_shadow as ps  # noqa: E402
 
-DAYS_BACK = 5
+DAYS_BACK = 8
 
 
 def main():
@@ -114,8 +114,94 @@ def main():
             print(f"        {rt:8} {x.get('date')}: EUR {x.get('eur')}  *ALL {x.get('all')}")
         for x in (af.get('differ_nights') or [])[:5]:
             print(f"        STILL DIFFERENT {x}")
+    plus_one(db, today, wr)
     print("\nNote: the *ALL list is not in the saved pictures (they keep only GEL and the EUR list), so a difference between EUR and *ALL cannot be seen from here.")
     return 0
+
+
+def plus_one(db, today, wr):
+    """E. WHY DOES THE EUR LIST COME BACK +1? Read only. Compares the saved nightly pictures (EUR list) with what the engine pushed and with the lari price."""
+    rooms = sorted({e["rt"] for e in wr if e["currency"] == "USD"})
+    days = [(today - timedelta(days=k)).isoformat() for k in range(DAYS_BACK, -1, -1)]
+    pics = {}
+    for rt in rooms:
+        for d in days:
+            x = db.collection("pmslog_snapshots").document(f"{d}_{rt}").get()
+            if x.exists:
+                dd = x.to_dict() or {}
+                pics[(rt, d)] = (str(dd.get("ts") or f"{d}T23:59")[:19], dd.get("nights") or {})
+    print(f"\nE. WHY DOES THE EUR LIST COME BACK +1? Saved pictures found: {len(pics)} (one per room and day: the start of the day's last run). Writes of the last {DAYS_BACK} days: {len(wr)}.")
+    after = collections.Counter()
+    by_day, by_kind, by_gel_same, by_room = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+    spont = collections.Counter()
+    ex = []
+    bucket = lambda d: "same" if abs(d) < 0.5 else ("+1" if abs(d - 1) < 0.5 else ("-1" if abs(d + 1) < 0.5 else ("+2 or more" if d > 0 else "-2 or less")))   # noqa: E731
+    for rt in rooms:
+        for i in range(len(days) - 1):
+            a, b = pics.get((rt, days[i])), pics.get((rt, days[i + 1]))
+            if not a or not b:
+                continue
+            t0, t1 = a[0], b[0]
+            usd = collections.defaultdict(list)
+            gel = collections.defaultdict(list)
+            for e in wr:
+                if e["rt"] == rt and t0 <= str(e["ts"])[:19] < t1:
+                    (usd if e["currency"] == "USD" else gel)[e["date"]].append(e)
+            for ds, cell0 in a[1].items():
+                if ds < days[i + 1]:
+                    continue
+                n0, n1 = (cell0 or {}).get("USD"), ((b[1].get(ds) or {}).get("USD"))
+                if n1 is None:
+                    continue
+                if usd.get(ds):
+                    last = sorted(usd[ds], key=lambda e: str(e["ts"]))[-1]
+                    d = n1 - last["new"]
+                    k = bucket(d)
+                    after[k] += 1
+                    pday = str(last["ts"])[:10]
+                    by_day[pday][k] += 1
+                    by_kind[str(last.get("kind"))][k] += 1
+                    same_run_gel = any(str(g["ts"]) == str(last["ts"]) for g in gel.get(ds, []))
+                    by_gel_same["GEL written in the same run" if same_run_gel else "USD alone"][k] += 1
+                    by_room[rt][k] += 1
+                    if k == "+1" and len(ex) < 8:
+                        g1 = (b[1].get(ds) or {}).get("GEL")
+                        ex.append(f"{rt} {ds}: pushed {last['new']:g} ({str(last['ts'])[5:16]} {last.get('kind')}), picture {n1:g}, lari in the picture {g1}")
+                elif n0 is not None:
+                    k = bucket(n1 - n0)
+                    spont[("lari written meanwhile" if gel.get(ds) else "nothing written", k)] += 1
+    tot = sum(after.values())
+    print(f"   E1. NIGHTS WRITTEN IN USD, picture of the next day against the last number pushed: {tot} nights")
+    print("       overall: " + ", ".join(f"{k} {v} ({v / max(1, tot):.0%})" for k, v in sorted(after.items())))
+    for title, grp in (("by the day of the push", by_day), ("by kind of write", by_kind), ("lari written in the same run?", by_gel_same), ("by room", by_room)):
+        print(f"       {title}:")
+        for k in sorted(grp):
+            n = sum(grp[k].values())
+            print(f"          {str(k):32} n={n:4d}  " + ", ".join(f"{kk} {grp[k][kk]}" for kk in ('same', '+1', '-1', '+2 or more', '-2 or less') if grp[k][kk]))
+    print("       examples of +1:")
+    for x in ex:
+        print("          " + x)
+    print("   E2. NIGHTS WITH NO WRITE IN USD BETWEEN TWO PICTURES: did the EUR list change by itself?")
+    for src in ("nothing written", "lari written meanwhile"):
+        n = sum(v for (a_, b_), v in spont.items() if a_ == src)
+        print(f"       {src:24} n={n:5d}  " + ", ".join(f"{b_} {v}" for (a_, b_), v in sorted(spont.items()) if a_ == src and v))
+    # E3: is the EUR number a rounding of the lari number? (newest picture, nights from today on)
+    print("   E3. IS THE EUR NUMBER DERIVED FROM THE LARI NUMBER? newest picture: share of nights where USD equals the lari price / 2.65 rounded, rounded up, rounded down")
+    for rt in rooms:
+        last_pic = next((pics[(rt, d)] for d in reversed(days) if (rt, d) in pics), None)
+        if not last_pic:
+            continue
+        r = {"round": 0, "ceil": 0, "floor": 0}
+        n = 0
+        for ds, c in last_pic[1].items():
+            if ds < today.isoformat() or not c.get("GEL") or not c.get("USD"):
+                continue
+            n += 1
+            q = c["GEL"] / 2.65
+            r["round"] += abs(c["USD"] - round(q)) < 0.5
+            r["ceil"] += abs(c["USD"] - (int(q) + (0 if q == int(q) else 1))) < 0.5
+            r["floor"] += abs(c["USD"] - int(q)) < 0.5
+        print(f"       {rt:8} {n:3d} nights: USD = GEL/2.65 rounded {r['round'] / max(1, n):.0%}, up {r['ceil'] / max(1, n):.0%}, down {r['floor'] / max(1, n):.0%}")
 
 
 if __name__ == "__main__":
