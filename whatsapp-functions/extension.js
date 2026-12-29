@@ -48,14 +48,15 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const ONE_NIGHT_DISCOUNT = 0.15;
 // A night whose minimum stay is above this is a special period (New Year): no cash price.
 const SPECIAL_MIN_NIGHTS = 2;
+const ONE_NIGHT_OFFER_MAX_AGE_MINUTES = 24 * 60;
 const ONE_NIGHT_TAKEN = { en: 'Sorry, that night is already taken.', ka: 'სამწუხაროდ, ეს ღამე უკვე დაკავებულია.' };
-/** The reply when the one extra night is free (owner's wording, 19 Dec). */
+/** The reply when the one extra night is free in our data (owner's wording, 29 Dec): the data can be old, so it is never promised. */
 function oneNightReply(price, lang) {
-  if (lang === 'ka') return `დიახ, შესაძლებელია, ერთი ღამის ფასი იქნება ${price} ლარი. მხოლოდ ნაღდი ანგარიშსწორებით. თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.`;
-  return `Yes, that's possible. One night is ${price} GEL, cash only. You can leave the amount in the apartment on your checkout day.`;
+  if (lang === 'ka') return `სავარაუდოდ, თავისუფალია, უნდა გადავამოწმოთ. თუ დადასტურდა, ღირებულება იქნება ${price} ლარი, მხოლოდ ნაღდი ანგარიშსწორებით, თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.`;
+  return `It should be free, but we need to check. If it is, it will cost ${price} GEL, cash only, you can leave the amount in the apartment on checkout day.`;
 }
 /** The fixed part of that reply, in both languages: this message was a one-night cash offer. */
-const ONE_NIGHT_OFFER_RE = /One night is \d+ GEL, cash only\.|ერთი ღამის ფასი იქნება \d+ ლარი\. მხოლოდ ნაღდი/;
+const ONE_NIGHT_OFFER_RE = /it will cost \d+ GEL, cash only|ღირებულება იქნება \d+ ლარი, მხოლოდ ნაღდი/;
 /** The cash price of one extra night from its Booking.com regular price. */
 const oneNightPrice = (bookingHighGel) => Math.round(Number(bookingHighGel) * (1 - ONE_NIGHT_DISCOUNT));
 // The guest asks for exactly one more night ("next night", "one more night", "tomorrow too", "pay for the next night").
@@ -286,14 +287,17 @@ function oneNightResult({ stay, checkout, newCheckOut, night, code, unitLabel, g
   const t = raw.types.find((x) => x.code === code);
   if (!t) return { ...checkWithHost(`no price data for the ${unitLabel}`, what, what), staleMinutes: null };
   const age = dataAgeMinutes([t], nowMs);
-  if (age > STALE_AFTER_MINUTES) {
+  const nightMin = Number(data.rates?.[code]?.nights?.[night]?.minNights) || 0;
+  // The cash offer may use data up to 24 hours old: "should be free", and the owner confirms every
+  // extension (owner, 29 Dec). A refusal or a special period still needs data from the last 30 minutes.
+  const offer = t.available && nightMin <= SPECIAL_MIN_NIGHTS;
+  if (age > (offer ? ONE_NIGHT_OFFER_MAX_AGE_MINUTES : STALE_AFTER_MINUTES)) {
     const staleMinutes = Number.isFinite(age) ? Math.round(age) : -1;
     const why = `the price data is ${staleMinutes < 0 ? 'missing' : `${staleMinutes} minutes old`}`;
     return { ...checkWithHost(why, what, what), staleMinutes };
   }
   const note = 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it and no [ESCALATE] tag: the host is told in code.';
   const roomNote = t.available ? ownRoomNote(data.bookings, stay, { checkout, newCheckOut }) : '';
-  const nightMin = Number(data.rates?.[code]?.nights?.[night]?.minNights) || 0;
   if (nightMin > SPECIAL_MIN_NIGHTS) {
     if (!t.available && ['not_free', 'closed', 'closed_arrival', 'closed_departure'].includes(t.reason)) {
       return { result: { ok: true, available: false, replyEnglish: ONE_NIGHT_TAKEN.en, replyGeorgian: ONE_NIGHT_TAKEN.ka, note }, alert: null, summary: `one extra night ${night}: special period (minimum ${nightMin}), not free, guest told it is taken (no alert)`, staleMinutes: null };
@@ -325,7 +329,7 @@ function oneNightResult({ stay, checkout, newCheckOut, night, code, unitLabel, g
   const line = `${what}, ${price} GEL, cash left in the apartment, confirm with the guest.`;
   return withRoomNote({
     // For the automatic extension (stayExtension.js); the model never sees it.
-    offer: { checkout, newCheckout: newCheckOut, price },
+    offer: { checkout, newCheckout: newCheckOut, price, roomNote },
     result: { ok: true, available: true, replyEnglish: oneNightReply(price, 'en'), replyGeorgian: oneNightReply(price, 'ka'), note },
     alert: { ok: true, issue: line, pushBody: line },
     summary: `one extra night ${night} free: ${price} GEL in cash (Booking.com ${t.bookingHighGel} GEL minus 15%)`,
@@ -396,7 +400,7 @@ function extensionPush(alert, { guestName, roomCode, phone }) {
 
 const KA_LETTERS = /[Ⴀ-ჿ]/;
 // A paragraph of the model's own extension reply (or the late checkout wording, never right for extra nights).
-const EXTENSION_PARA = /get back to you|შევამოწმებთ? და მოგწერთ|one night is \d|leave the amount in the apartment|ერთი ღამის ფასი|თანხა შეგიძლიათ ბინაში|that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
+const EXTENSION_PARA = /get back to you|(?:should be|it is|is) free\b.*(?:GEL|cash)|it will cost \d+|სავარაუდოდ, თავისუფალი|ღირებულება იქნება|შევამოწმებთ? და მოგწერთ|one night is \d|leave the amount in the apartment|ერთი ღამის ფასი|თანხა შეგიძლიათ ბინაში|that night is available|that night is already taken|ეს ღამე თავისუფალია|ეს ღამე უკვე დაკავებულია|those nights are available|book the extra nights|ეს ღამეები თავისუფალია|დამატებითი ღამეების|check with the host|მასპინძელთან შევამოწმებ|next guest arrival|booking\.com\/hotel\//i;
 
 /**
  * Code guard: when check_extension gave a reply and the model's reply has its

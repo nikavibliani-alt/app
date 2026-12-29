@@ -290,7 +290,7 @@ module.exports = {
     },
     "rebooking": {
       "reply": {
-        "en": "Before check-in, you can rebook on the same platform you booked on. Or you can keep your current booking and pay for the change in cash when you arrive. Let me check availability and get back to you."
+        "en": "Before check-in, you can rebook on the same platform you booked on. Or you can keep your current booking and pay for the change in cash when you arrive. We'll check and get back to you."
       },
       "appliesTo": [
         "shartava"

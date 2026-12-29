@@ -44,7 +44,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply, onlyDatesQuestion } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
 const { COLLECTION: EXTENSIONS_COLLECTION, extendMode, isOfferText } = require('./stayExtension');
-const { recordOffer, handleAgreement, loadFacts } = require('./stayExtensionBot');
+const { recordOffer, handleAgreement, loadFacts, loadBooking } = require('./stayExtensionBot');
 const { createMiniHotel } = require('./minihotel');
 const { COLLECTION: CASH_COLLECTION, OPEN_STATUSES: OPEN_CASH, newRecord, cancelPatch, runCash } = require('./cashRecords');
 const { runExtensions, ACTIVE: ACTIVE_EXTENSIONS } = require('./stayExtensionRunner');
@@ -1672,7 +1672,13 @@ exports.whatsappBotWorker = onRequest(
       // owner gets WhatsApp + push with the nights. All free: the price and that
       // the guest was sent the link. Otherwise ("check with the host"): each
       // night's state and the reason, plus the escalation alert doc.
-      const extensionAlert = outcome === 'sent' && lastExtension && (extensionPlanned || sentExtensionReply(sent.text, lastExtension.result)) ? lastExtension.alert : null;
+      // Manual mode: the one-night offer itself is no alert, the owner gets one push when the guest agrees.
+      const offerBooking = guestMatch?.reservation || (lookup?.status === 'found' ? lookup : null);
+      // Saved before the owner's alert, so a clear "yes" can start the extension. Not saved: the owner gets the usual alert.
+      const offerSaved = extendMode(config) !== 'off' && outcome === 'sent' && !!lastExtension?.offer && isOfferText(sent.text)
+        && await recordOffer(db, { phone, lang: sent.text.includes(lastExtension.result.replyGeorgian) ? 'ka' : 'en', guestName, reservation: offerBooking, offer: lastExtension.offer, nowMs: Date.now() })
+          .catch((err) => { console.error('whatsappBotWorker: the one-night offer could not be saved:', err?.message || err); return false; });
+      const extensionAlert = outcome === 'sent' && lastExtension && !(offerSaved && extendMode(config) === 'manual') && (extensionPlanned || sentExtensionReply(sent.text, lastExtension.result)) ? lastExtension.alert : null;
       if (extensionAlert) {
         const issue = extensionAlert.ok ? extensionAlert.issue : `${extensionAlert.issue} Guest wrote: ${combinedGuestText}`;
         if (!extensionAlert.ok) {
@@ -1684,11 +1690,6 @@ exports.whatsappBotWorker = onRequest(
         ]);
         console.log(`whatsappBotWorker: stay extension alert sent to the owner (${extensionAlert.ok ? 'link sent' : 'check with the host'}) for`, phone);
       }
-      // The one-night cash offer reached the guest: remembered, so a clear "yes" can start the automatic extension.
-      if (extendMode(config) !== 'off' && outcome === 'sent' && lastExtension?.offer && isOfferText(sent.text)) {
-        await recordOffer(db, { phone, lang: sent.text.includes(lastExtension.result.replyGeorgian) ? 'ka' : 'en', guestName, reservation: guestMatch?.reservation, offer: lastExtension.offer, nowMs: Date.now() })
-          .catch((err) => console.error('whatsappBotWorker: the one-night offer could not be saved:', err?.message || err));
-      }
       await rec.record(decisionForDelivery(outcome, extensionAlert && !extensionAlert.ok ? { ...plan, escalate: true } : plan, sent));
       return res.sendStatus(200);
     } catch (err) {
@@ -1699,13 +1700,13 @@ exports.whatsappBotWorker = onRequest(
   }
 );
 
-/** WhatsApp and push to the owner about one automatic extension. { doc, issue, urgent }. */
-async function alertExtension({ doc, issue, urgent = false }) {
+/** WhatsApp and push to the owner about one extension; pushOnly: just the push. { doc, issue, urgent, pushOnly }. */
+async function alertExtension({ doc, issue, urgent = false, pushOnly = false, maxLength = 180 }) {
   const config = await getGlobalsConfig(getFirestore());
   const title = `${urgent ? 'URGENT: ' : ''}Stay extension: ${placeLabel(doc.roomCode)}`;
   await Promise.all([
-    config.ownerPhone ? notifyOwner(config.ownerPhone, { guest: ownerAlertGuest(doc.guestName, doc.roomCode), issue: `${urgent ? 'URGENT. ' : ''}${issue}` }) : null,
-    pushToAdminDevices({ title, body: cleanParam(`${cleanParam(doc.guestName, 40, 'Guest')}: ${issue}`, 180, issue), url: `/checkin-admin?ext=${encodeURIComponent(doc.id)}`, tag: `wa-autoextend-${doc.id}` }),
+    config.ownerPhone && !pushOnly ? notifyOwner(config.ownerPhone, { guest: ownerAlertGuest(doc.guestName, doc.roomCode), issue: `${urgent ? 'URGENT. ' : ''}${issue}` }) : null,
+    pushToAdminDevices({ title, body: cleanParam(`${cleanParam(doc.guestName, 40, 'Guest')}: ${issue}`, maxLength, issue), url: `/checkin-admin?ext=${encodeURIComponent(doc.id)}`, tag: `wa-autoextend-${doc.id}` }),
   ]);
 }
 
@@ -1749,6 +1750,7 @@ exports.stayExtensionRunner = onSchedule(
         tx.update(ref, { ...patch, updatedAt: FieldValue.serverTimestamp() });
         return true;
       }),
+      booking: (x) => loadBooking(db, x),
       facts: (x) => loadFacts(db, x, (phone) => findCurrentGuestForm(db, phone, Date.now())),
       minihotel: () => createMiniHotel({ hotel: process.env.MINIHOTEL_EXTEND_HOTEL, user: process.env.MINIHOTEL_EXTEND_USER, pass: process.env.MINIHOTEL_EXTEND_PASS }),
       sendGuest: async (x, body) => {

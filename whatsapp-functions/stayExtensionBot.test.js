@@ -148,3 +148,82 @@ test('loadFacts: the runner\'s own reading of the booking, the form and the chat
   db.data[msgs][4] = { role: 'owner', content: 'x', timestamp: new Date(NOW + MIN) };
   assert.equal((await loadFacts(db, x, async () => null)).ownerWrote, true);
 });
+
+// ---- 29 Dec 2026 (owner): the owner extends in MiniHotel by hand
+test('manual: the guest agrees: "We\'ll confirm the extension...", one push to the owner with everything needed', async () => {
+  for (const guestText of ['Yes', 'ok']) {
+    const s = setup({ mode: 'manual', guestText });
+    assert.equal(await s.run(), true);
+    assert.deepEqual(s.sent, ["We'll confirm the extension as soon as we check the system."]);
+    assert.equal(s.doc().status, 'waiting_owner');
+    assert.equal(s.doc().dueMs, undefined);
+    assert.equal(s.alerts.length, 1);
+    assert.equal(s.alerts[0].pushOnly, true);
+    assert.equal(s.alerts[0].urgent, undefined);
+    assert.equal(s.alerts[0].issue, 'Shartava 6-4, checkout 15 Dec to 16 Dec, 170 GEL cash. The guest agreed. Extend it in MiniHotel and run the sync, then the bot confirms to the guest.');
+  }
+  const ka = setup({ mode: 'manual', offer: { lang: 'ka' }, guestText: 'დიახ' });
+  await ka.run();
+  assert.deepEqual(ka.sent, [require('./stayExtension').AGREED_TEXT.ka]);
+});
+
+test('manual: the cases that stopped the automatic change do not matter, the owner decides; the own room is in the push', async () => {
+  for (const o of [{ match: { reservation: { ...RES, manualRoom: true } } }, { recent: chat({ role: 'owner', content: 'The price is the same', timestamp: new Date(NOW - 60 * MIN) }) }, { match: null }]) {
+    const s = setup({ mode: 'manual', ...o });
+    await s.run();
+    assert.equal(s.doc().status, 'waiting_owner');
+  }
+  const note = 'Own room 6-4 has another booking from 15 Dec: move that booking to a free Superior apartment (free: 6-1).';
+  const s = setup({ mode: 'manual', offer: { roomNote: note } });
+  await s.run();
+  assert.ok(s.alerts[0].issue.includes(`The guest agreed. ${note} Extend it in MiniHotel`));
+});
+
+test('manual: a booking the sync can not show (gone, changed, Airbnb): the guest gets the same reply, the owner confirms', async () => {
+  for (const bookings of [[], [{ ...RES, checkout: '2027-12-18' }], [{ ...RES, syncSource: 'airbnb_ical' }]]) {
+    const s = setup({ mode: 'manual', bookings });
+    await s.run();
+    assert.equal(s.doc().status, 'owner');
+    assert.equal(s.sent.length, 1);
+    assert.match(s.alerts[0].issue, /The bot can't confirm this one: please tell the guest yourself\./);
+  }
+});
+
+test('loadBooking: what the runner reads while it waits for the sync', async () => {
+  const { loadBooking } = require('./stayExtensionBot');
+  const db = fakeDb({ reservations: { a: { ...RES, checkout: '2027-12-16' } } });
+  db.data[`whatsapp_conversations/${PHONE}/messages`] = { 1: { role: 'owner', content: 'before', timestamp: new Date(NOW - MIN) }, 2: { role: 'owner', content: 'done, extended', timestamp: new Date(NOW + MIN) } };
+  assert.deepEqual(await loadBooking(db, { ...offerSeed(), agreedAtMs: NOW }), { checkout: '2027-12-16', ownerTexts: ['done, extended'] });
+  // The owner moved the guest to another room: still the same booking.
+  db.data.reservations.a.roomCode = '6-1';
+  assert.equal((await loadBooking(db, { ...offerSeed(), agreedAtMs: NOW })).checkout, '2027-12-16');
+  db.data.reservations.a.status = 'CANCELLED';
+  assert.equal((await loadBooking(db, { ...offerSeed(), agreedAtMs: NOW })).checkout, null);
+});
+
+test('manual: a booking found without a form has its room in small letters: still the same booking', async () => {
+  const s = setup({ mode: 'manual', offer: { roomCode: 'a-4' }, bookings: [{ ...RES, roomCode: 'A-4' }] });
+  await s.run();
+  assert.equal(s.doc().status, 'waiting_owner');
+});
+
+test('manual: the push shows the other booking in the own room before the 180 letter limit of a push', async () => {
+  const { cleanParam } = require('./ownerAlert');
+  const roomNote = 'Own room 6-4 has another booking from 15 Dec: move that booking to a free Superior apartment (free: 6-1).';
+  const s = setup({ mode: 'manual', offer: { roomNote } });
+  await s.run();
+  const push = cleanParam(`A Rather Long Guest Name: ${s.alerts[0].issue}`, s.alerts[0].maxLength, '');
+  assert.ok(push.includes(roomNote) && push.endsWith('then the bot confirms to the guest.'), push);
+});
+
+test('manual: "ok" to another message of the owner is not a yes to the offer; a clear yes to the owner still is', async () => {
+  const [guest, offered] = chat();
+  const owner = [guest, { role: 'owner', content: 'The cleaner comes at 11', timestamp: new Date(NOW - MIN) }, offered];
+  const ok = setup({ mode: 'manual', guestText: 'ok', recent: owner });
+  assert.equal(await ok.run(), false);
+  assert.equal(ok.sent.length, 0);
+  assert.equal(ok.doc().status, 'offered');
+  assert.match(ok.alerts[0].issue, /may have agreed/);
+  const yes = setup({ mode: 'manual', guestText: 'yes', recent: owner });
+  assert.equal(await yes.run(), true);
+});

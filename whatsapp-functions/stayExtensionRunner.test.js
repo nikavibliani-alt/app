@@ -10,9 +10,9 @@ const RES = { reservationNumber: '009000001', roomCode: '6-4', minihotelRoom: 'M
 const DOC = { id: 'x', status: 'agreed', phone: '995500000000', lang: 'en', guestName: 'Test Guest', reservationNumber: '009000001', roomCode: '6-4', minihotelRoom: 'M-6-4', checkin: '2027-12-12', checkout: '2027-12-15', newCheckout: '2027-12-16', price: 170, offeredAtMs: T0 - 20 * MIN, agreedAtMs: T0 - 15 * MIN, dueMs: T0 };
 
 /** One world: our data, a pretend MiniHotel, and everything that was sent. */
-function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null } = {}) {
+function world({ minihotelOn = true, doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null } = {}) {
   const w = {
-    now: T0, doc: { ...DOC, ...doc }, mode, health: { okAtMs: T0, checkedAtMs: T0 }, guest: [], cash: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
+    minihotelOn, now: T0, doc: { ...DOC, ...doc }, mode, health: { okAtMs: T0, checkedAtMs: T0 }, guest: [], cash: [], alerts: [], saves: [], rows, mhDown: false, signIns: 0,
     facts: { form: { aptId: '6-4' }, reservation: { ...RES }, sameNumber: [RES], bookings: [RES], ownerWrote: false, guestTexts: [], ...facts },
     mh: { departure: '2027-12-15', phone: '500', amount: 600 },
   };
@@ -27,8 +27,10 @@ function world({ doc = {}, mode = 'auto', facts = {}, rows = [], onSave = null }
     log: { log() {}, warn() {}, error() {} },
     config: async () => ({ autoExtendMode: w.mode }),
     alertLogin: async (a) => { w.loginAlerts = [...(w.loginAlerts || []), a]; },
-    active: async () => (['agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'].includes(w.doc.status) ? [{ ...w.doc }] : []),
+    active: async () => (['waiting_owner', 'agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'].includes(w.doc.status) ? [{ ...w.doc }] : []),
     update: async (id, from, patch) => { if (w.doc.status !== from) return false; Object.assign(w.doc, patch); return true; },
+    minihotelOn: w.minihotelOn,
+    booking: async () => ({ checkout: w.facts.reservation.checkout, ownerTexts: w.ownerTexts || [] }),
     facts: async () => w.facts,
     minihotel: () => {
       w.signIns += 1;
@@ -286,4 +288,104 @@ test('cash record: one for every extension that stands, closed again by an undo'
   const old = world({ doc: { status: 'attention', movedAtMs: T0 } });
   await old.run();
   assert.deepEqual(old.cash, [], 'the checkout is the old one: nothing to collect');
+});
+
+// ---- 29 Dec 2026 (owner): manual mode, the owner extends in MiniHotel and runs the sync
+const manual = (over = {}) => world({ minihotelOn: false, mode: 'manual', ...over, doc: { status: 'waiting_owner', agreedAtMs: T0, ...over.doc } });
+
+test('manual: nothing until the sync shows the new checkout, then the confirmation and the cash record, never MiniHotel', async () => {
+  const w = manual();
+  w.health = null;
+  assert.equal(await w.run(), 'waiting_owner');
+  assert.equal(await w.run(180), 'waiting_owner');
+  w.mh.departure = '2027-12-16';
+  w.synced();
+  assert.equal(await w.run(2), 'confirmed');
+  assert.deepEqual(w.guest, ['Your stay is extended until 16 December, checkout is at 12:00. Please leave 170 GEL in cash in the apartment on your checkout day.']);
+  assert.match(text(w), /New checkout 16 December\. 170 GEL cash to collect\. The guest was told\./);
+  await w.run(2);
+  assert.deepEqual(w.cash, [['create', 170]]);
+  assert.equal(w.guest.length, 1);
+  assert.equal(w.signIns, 0, 'no sign-in, no change and no daily login check');
+  assert.equal(w.health, null);
+});
+
+test('manual: the owner already told the guest: no second message, the cash record is made', async () => {
+  const w = manual();
+  w.mh.departure = '2027-12-16';
+  w.synced();
+  w.ownerTexts = ['Done, your stay is extended until 16 December'];
+  assert.equal(await w.run(), 'confirmed');
+  assert.equal(w.guest.length, 0);
+  await w.run(2);
+  assert.equal(w.cash.length, 1);
+  const other = manual();
+  other.mh.departure = '2027-12-16';
+  other.synced();
+  other.ownerTexts = ['The wifi is on the page'];
+  await other.run();
+  assert.equal(other.guest.length, 1, 'a message about something else changes nothing');
+});
+
+test('manual: extended by more nights: not confirmed with the wrong date, the owner is told', async () => {
+  const w = manual();
+  w.mh.departure = '2027-12-18';
+  w.synced();
+  assert.equal(await w.run(), 'attention');
+  assert.equal(w.guest.length, 0);
+  assert.match(text(w), /18 December.*tell the guest yourself/);
+});
+
+test('manual: not extended by 10:00 on the checkout day: one reminder; closed in the evening; declined: no message', async () => {
+  const w = manual();
+  const until = (iso) => (Date.parse(iso) - w.now) / MIN;
+  await w.run(until('2027-12-15T09:58:00+04:00'));
+  assert.equal(w.alerts.length, 0);
+  await w.run(until('2027-12-15T10:00:00+04:00'));
+  assert.equal(w.alerts.length, 1);
+  assert.equal(w.alerts[0].pushOnly, true);
+  assert.match(text(w), /checkout is today at 12:00.*not extended yet/);
+  await w.run(4);
+  assert.equal(w.alerts.length, 1);
+  assert.equal(await w.run(until('2027-12-15T19:59:00+04:00')), 'waiting_owner', 'a late sync still confirms');
+  assert.equal(await w.run(2), 'owner');
+  assert.equal(w.guest.length, 0);
+  const late = manual({ doc: { agreedAtMs: Date.parse('2027-12-15T11:00:00+04:00') } });
+  await late.run((Date.parse('2027-12-15T11:02:00+04:00') - T0) / MIN);
+  assert.equal(late.alerts.length, 0, 'agreed after 10:00: the first push is enough');
+  const no = manual({ doc: { ownerAction: 'decline' } });
+  assert.equal(await no.run(), 'stopped');
+  assert.equal(no.guest.length + no.alerts.length, 0);
+});
+
+test('MiniHotel off: an extension left over from the automatic mode goes to the owner; Undo does nothing', async () => {
+  const w = world({ minihotelOn: false, mode: 'manual' });
+  assert.equal(await w.run(), 'owner');
+  assert.equal(w.signIns, 0);
+  const undo = world({ minihotelOn: false, mode: 'manual', doc: { status: 'confirmed', ownerAction: 'undo', cashAtMs: T0, watchedAtMs: T0 } });
+  assert.equal(await undo.run(), 'confirmed');
+  assert.equal(undo.signIns, 0);
+});
+
+test('manual: only "it is extended" from the owner counts as told; a message about checking it does not, and a skipped confirmation is reported', async () => {
+  const run = async (t) => { const w = manual(); w.mh.departure = '2027-12-16'; w.synced(); w.ownerTexts = [t]; await w.run(); return w; };
+  for (const t of ['We are checking the dates', 'The price is 170 GEL', 'We will confirm once it is extended', 'It is not extended yet', 'Your checkout is at 12:00', 'ვამოწმებთ გაგრძელებას', 'Is it extended?']) {
+    assert.equal((await run(t)).guest.length, 1, t);
+  }
+  for (const t of ['Your stay is extended until 16 December', "Done, we've extended it", 'Extension confirmed', 'ჯავშანი გახანგრძლივდა']) {
+    const w = await run(t);
+    assert.equal(w.guest.length, 0, t);
+    assert.equal(w.alerts.length, 1);
+    assert.equal(w.alerts[0].pushOnly, true);
+    assert.match(text(w), /You already told the guest, so the bot did not write again/);
+  }
+});
+
+test('manual: extended by more nights: no cash record with the one-night price', async () => {
+  const w = manual();
+  w.mh.departure = '2027-12-18';
+  w.synced();
+  await w.run();
+  await w.run(4);
+  assert.equal(w.cash.length, 0);
 });
