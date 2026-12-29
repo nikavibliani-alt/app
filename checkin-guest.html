@@ -264,6 +264,9 @@ input[type="date"].form-input::-webkit-date-and-time-value{text-align:left;paddi
 .scan-status{margin-top:10px;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:500;line-height:1.5;}
 .scan-status.scanning{display:flex;align-items:center;gap:8px;background:rgba(0,0,0,0.04);color:#6e6b66;}
 .scan-status.scan-ok{display:flex;align-items:center;gap:8px;background:#f0fdf4;color:#166534;border:1px solid #86efac;}
+.scan-status.scan-err{display:flex;align-items:center;gap:8px;background:var(--red-bg);color:var(--red);border:1px solid var(--red-border);}
+.scan-status.scan-note{display:flex;align-items:center;gap:8px;background:var(--surface-2);color:var(--ink);border:1px solid var(--line);}
+.scan-status>span:first-child{flex:none;display:flex;}
 @keyframes scanSpin{to{transform:rotate(360deg);}}
 .scan-spinner{width:14px;height:14px;border:2px solid rgba(0,0,0,0.12);border-top-color:#3d6b5a;border-radius:50%;animation:scanSpin 0.8s linear infinite;flex-shrink:0;}
 
@@ -962,14 +965,14 @@ body{padding-bottom:0;}
     <p style="font-size:13px;color:var(--muted);margin:0 24px 16px;text-align:center;" id="t-passport-page-sub">Required for check-in verification</p>
     <div class="auth-section">
       <div class="passport-head"><span id="t-passport-title">Passport photo</span><span class="passport-required" id="t-passport-required">required</span></div>
-      <div class="auth-photo" id="passport-zone" onclick="document.getElementById('passport-input').click()">
+      <div class="auth-photo" id="passport-zone" onclick="passportTapped();document.getElementById('passport-input').click()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 6l1.5-2h5L16 6"/><circle cx="12" cy="13" r="3.5"/></svg>
         <div class="t" id="t-passport-hint">Tap to add passport photo</div>
         <div class="s">PHOTO OF ID PAGE · ANY ANGLE</div>
         <img id="passport-preview">
       </div>
-      <input type="file" id="passport-input" accept="image/*,application/pdf" style="display:none;" onchange="handlePassport(this)">
-      <div id="passport-scan-status" style="display:none;" class="scan-status"></div>
+      <input type="file" id="passport-input" accept="image/*,application/pdf" style="display:none;" onchange="handlePassport(this)" oncancel="passportNotChosen()">
+      <div id="passport-scan-status" style="display:none;" class="scan-status" role="status" aria-live="polite"></div>
     </div>
     <div class="auth-trust">
       <div class="auth-trust__row">
@@ -1018,7 +1021,7 @@ body{padding-bottom:0;}
         </button>
       </div>
     </div>
-    <input type="file" id="reupload-passport" accept="image/*,application/pdf" style="display:none;" onchange="window.reuploadPassport(this)">
+    <input type="file" id="reupload-passport" accept="image/*,application/pdf" style="display:none;" onchange="window.reuploadPassport(this)" oncancel="reuploadNotChosen()">
 
     <!-- GREETING -->
     <div class="greeting" style="padding:10px 22px 8px;">
@@ -1270,60 +1273,122 @@ function _safeUUID(){
   if(typeof crypto!=='undefined'&&crypto.randomUUID)return crypto.randomUUID();
   return Date.now().toString(36)+Math.random().toString(36).slice(2,14);
 }
-async function compressImage(file,maxWidth=1200,quality=0.85){
-  return new Promise((resolve)=>{
-    const img=new Image();
-    const url=URL.createObjectURL(file);
+// ── Passport / ID photo ── It is sent as soon as it is chosen, and the guest is always told what happened.
+const PASSPORT_MAX_BYTES=10*1024*1024;   // the server's own limit
+const PASSPORT_EDGE=2000;                // long side after shrinking: small to send, the print still readable
+// The page has no Hebrew, but a Hebrew phone hears about its photo in Hebrew until the guest picks a language.
+const PASSPORT_SAY={
+  en:{up:'Uploading...',sent:'Sent',done:'Sent. Now tap Continue below.',change:'Tap to change the photo',retry:'Tap to try again',
+    none:'No photo received. Tap again and choose Take Photo, or send a screenshot of the photo.',
+    read:'This photo could not be read. Choose Take Photo, or send a screenshot of it.',
+    big:'Photo too large - try Take Photo or a screenshot.',
+    net:'Not sent. Check your internet and try again.',
+    many:'Too many tries. Please wait, or message us on WhatsApp.',
+    off:'Photos cannot be sent right now. Please message us on WhatsApp.',
+    find:'Not sent. Please reload this page and find your booking again.'},
+  he:{up:'מעלה את התמונה...',sent:'נשלח',done:'נשלח. עכשיו הקישו על הכפתור למטה.',change:'הקישו להחלפת התמונה',retry:'הקישו כדי לנסות שוב',
+    none:'לא התקבלה תמונה. הקישו שוב ובחרו "צילום תמונה", או שלחו צילום מסך של התמונה.',
+    read:'לא הצלחנו לקרוא את התמונה. בחרו "צילום תמונה", או שלחו צילום מסך שלה.',
+    big:'התמונה גדולה מדי. נסו "צילום תמונה" או צילום מסך.',
+    net:'לא נשלח. בדקו את החיבור לאינטרנט ונסו שוב.',
+    many:'יותר מדי ניסיונות. המתינו, או שלחו לנו הודעה בוואטסאפ.',
+    off:'לא ניתן לשלוח תמונות כרגע. שלחו לנו הודעה בוואטסאפ.',
+    find:'לא נשלח. טענו את הדף מחדש ומצאו שוב את ההזמנה שלכם.'},
+  ru:{up:'Загрузка...',sent:'Отправлено',done:'Отправлено. Теперь нажмите кнопку ниже.',change:'Нажмите, чтобы заменить фото',retry:'Нажмите, чтобы повторить',
+    none:'Фото не получено. Нажмите ещё раз и выберите «Снять фото» или отправьте скриншот.',
+    read:'Не удалось прочитать фото. Выберите «Снять фото» или отправьте скриншот.',
+    big:'Фото слишком большое. Попробуйте «Снять фото» или скриншот.',
+    net:'Не отправлено. Проверьте интернет и попробуйте ещё раз.',
+    many:'Слишком много попыток. Подождите или напишите нам в WhatsApp.',
+    off:'Сейчас фото отправить нельзя. Напишите нам в WhatsApp.',
+    find:'Не отправлено. Обновите страницу и найдите бронь ещё раз.'},
+  ka:{up:'იტვირთება...',sent:'გაგზავნილია',done:'გაგზავნილია. ახლა შეეხეთ ქვემოთ მოცემულ ღილაკს.',change:'შეეხეთ ფოტოს შესაცვლელად',retry:'შეეხეთ ხელახლა საცდელად',
+    none:'ფოტო არ მიგვიღია. შეეხეთ ხელახლა და აირჩიეთ კამერით გადაღება, ან გამოგზავნეთ ეკრანის სურათი.',
+    read:'ფოტოს წაკითხვა ვერ მოხერხდა. გადაიღეთ კამერით, ან გამოგზავნეთ ეკრანის სურათი.',
+    big:'ფოტო ძალიან დიდია. სცადეთ კამერით გადაღება ან ეკრანის სურათი.',
+    net:'არ გაიგზავნა. შეამოწმეთ ინტერნეტი და სცადეთ თავიდან.',
+    many:'ძალიან ბევრი ცდა. მოიცადეთ, ან მოგვწერეთ WhatsApp-ში.',
+    off:'ფოტოს გაგზავნა ახლა ვერ ხერხდება. მოგვწერეთ WhatsApp-ში.',
+    find:'არ გაიგზავნა. განაახლეთ გვერდი და თავიდან მოძებნეთ ჯავშანი.'},
+  ar:{up:'جارٍ الرفع...',sent:'تم الإرسال',done:'تم الإرسال. الآن انقر الزر أدناه.',change:'انقر لتغيير الصورة',retry:'انقر للمحاولة مرة أخرى',
+    none:'لم تصل أي صورة. انقر مرة أخرى واختر التقاط صورة، أو أرسل لقطة شاشة للصورة.',
+    read:'تعذّرت قراءة الصورة. اختر التقاط صورة، أو أرسل لقطة شاشة لها.',
+    big:'الصورة كبيرة جدًا. جرّب التقاط صورة أو أرسل لقطة شاشة.',
+    net:'لم تُرسل. تحقق من الإنترنت وحاول مرة أخرى.',
+    many:'محاولات كثيرة. انتظر قليلاً أو راسلنا على واتساب.',
+    off:'لا يمكن إرسال الصور الآن. راسلنا على واتساب.',
+    find:'لم تُرسل. أعد تحميل الصفحة وابحث عن حجزك مرة أخرى.'},
+};
+const PASSPORT_WHY={'passport/too-large':'big',TOO_LARGE:'big','passport/unreadable':'read',BAD_TYPE:'read',BAD_REQUEST:'read',
+  RATE_LIMITED:'many',UNAVAILABLE:'off','functions/internal':'off',FORBIDDEN:'find'};   // anything else: the connection
+let _langPicked=false;   // set by the language buttons
+const passportSay=key=>(PASSPORT_SAY[!_langPicked&&/^(he|iw)\b/i.test(navigator.language||'')?'he':lang]||PASSPORT_SAY.en)[key];
+const passportWhy=e=>PASSPORT_WHY[e&&e.code]||'net';
+const passportFail=code=>Object.assign(new Error(code),{code});
+
+function somethingDrawn(canvas){
+  const c=document.createElement('canvas');c.width=c.height=32;
+  const x=c.getContext('2d');x.drawImage(canvas,0,0,32,32);
+  return x.getImageData(0,0,32,32).data.some((v,i)=>i%4===3&&v>0);
+}
+// A smaller JPEG of any picture this browser can open (iPhone browsers open HEIC too). null if it cannot, 'blank' if it
+// opens with nothing in it (a damaged HEIC does that, and the server would keep it as a green square).
+function shrinkImage(file){
+  return new Promise(resolve=>{
+    const img=new Image(),url=URL.createObjectURL(file),canvas=document.createElement('canvas');
+    // an iPhone keeps a canvas's memory until it is emptied
+    const done=blob=>{clearTimeout(giveUp);URL.revokeObjectURL(url);canvas.width=canvas.height=0;resolve(blob);};
+    const giveUp=setTimeout(()=>done(null),20000);
     img.onload=()=>{
-      URL.revokeObjectURL(url);
-      const scale=Math.min(1,maxWidth/img.width);
-      const canvas=document.createElement('canvas');
-      canvas.width=img.width*scale;
-      canvas.height=img.height*scale;
-      const ctx=canvas.getContext('2d');
-      ctx.drawImage(img,0,0,canvas.width,canvas.height);
-      canvas.toBlob(blob=>{
-        resolve(blob||file);
-      },file.type==='image/png'?'image/png':'image/jpeg',quality);
+      try{
+        const scale=Math.min(1,PASSPORT_EDGE/Math.max(img.naturalWidth,img.naturalHeight));
+        canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);
+        const ctx=canvas.getContext('2d');
+        ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        if(!somethingDrawn(canvas)){done('blank');return;}
+        ctx.globalCompositeOperation='destination-over';   // white goes behind, so a see-through screenshot is not black
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+        canvas.toBlob(blob=>done(blob&&blob.size?blob:null),'image/jpeg',0.85);
+      }catch(e){done(null);}
     };
-    img.onerror=()=>{URL.revokeObjectURL(url);resolve(file);};
+    img.onerror=()=>done(null);
     img.src=url;
   });
 }
-const PASSPORT_MAX_BYTES=10*1024*1024;
-const PASSPORT_TOO_LARGE_MSG='This photo is too large (over 10 MB). Please take the photo again, or choose a smaller picture.';
-// A photo over 10 MB is shrunk once more; if it is still too big the guest gets a clear message instead of a failed upload.
-async function fitPassportFile(file){
-  if(!file||file.size<=PASSPORT_MAX_BYTES)return file;
-  try{
-    const small=await compressImage(file,1400,0.75);
-    if(small&&small.size<=PASSPORT_MAX_BYTES&&small.size<file.size)return new File([small],'passport.jpg',{type:small.type||'image/jpeg'});
-  }catch(e){}
-  return null;
+// What is actually sent: a shrunk JPEG when the picture opens here, otherwise the file as it is (a PDF, or a HEIC on a
+// browser that cannot show it: the server opens those).
+async function preparePassport(file){
+  if(!file.size)throw passportFail('passport/unreadable');
+  const small=file.type!=='application/pdf'&&await shrinkImage(file);
+  if(small==='blank')throw passportFail('passport/unreadable');
+  const out=small||file;
+  if(out.size>PASSPORT_MAX_BYTES)throw passportFail('passport/too-large');
+  return out;
 }
-// The server's own wording for the refusals a guest can act on; anything else stays general.
-const uploadProblem=e=>e&&e.code==='passport/too-large'?PASSPORT_TOO_LARGE_MSG:e&&['UNAVAILABLE','BAD_TYPE','TOO_LARGE','RATE_LIMITED'].includes(e.code)?e.message:'Upload failed — please try again.';
-function showPhotoSent(){
-  const preview=document.getElementById('passport-preview');
-  if(preview){preview.removeAttribute('src');preview.style.display='none';}
-  const hint=document.getElementById('t-passport-hint');
-  if(hint)hint.textContent=t('photoSent');
-  toast(t('photoSent'));
+function within(ms,promise){
+  return new Promise((done,fail)=>{
+    const timer=setTimeout(()=>fail(passportFail('passport/slow')),ms);
+    promise.then(v=>{clearTimeout(timer);done(v);},e=>{clearTimeout(timer);fail(e);});
+  });
 }
-async function uploadToFirebaseStorage(file){
-  try{
-    const compressed=await compressImage(file);
-    if(compressed.size>PASSPORT_MAX_BYTES){const tl=new Error('passport too large');tl.code='passport/too-large';throw tl;}
-    // The server stores it privately, for a guest of a current booking only. No browser can read it back or replace it.
-    const data=await new Promise((done,fail)=>{const r=new FileReader();r.onload=()=>done(String(r.result).split(',')[1]||'');r.onerror=()=>fail(r.error);r.readAsDataURL(compressed);});
-    const{data:saved}=await _passportUploadFn({data,proof:_findProof,guestToken:guestId||''});
-    if(!saved||!saved.ok){const no=new Error((saved&&saved.message)||'Upload failed');no.code=(saved&&saved.errorCode)||'passport/refused';throw no;}
-    showPhotoSent();
-    return saved.path;
-  }catch(err){
-    console.log('Upload error:',err.code,err.message);
-    throw err;
-  }
+async function uploadToFirebaseStorage(file,stillWanted){
+  const proof=_findProof,guestToken=guestId||'';   // whose photo this is, as of the moment it was picked
+  const ready=await preparePassport(file);
+  if(stillWanted(ready)===false)return '';   // a newer photo or a new search: this one is not sent
+  const read=new Promise((done,fail)=>{const r=new FileReader();r.onload=()=>done(String(r.result).split(',')[1]||'');r.onerror=fail;r.readAsDataURL(ready);});
+  const data=await within(30000,read).catch(()=>{throw passportFail('passport/unreadable');});
+  // The server stores it privately, for a guest of a current booking only. No browser can read it back or replace it.
+  const{data:saved}=await within(60000,_passportUploadFn({data,proof,guestToken}));
+  if(!saved||!saved.ok)throw passportFail((saved&&saved.errorCode)||'passport/refused');
+  return saved.path;
+}
+// One status box: busy (spinner), ok (green), bad (red) or note (grey).
+function paintStatus(el,kind,key){
+  el.style.display='';
+  el.className='scan-status '+{busy:'scanning',ok:'scan-ok',bad:'scan-err',note:'scan-note'}[kind];
+  el.dir='auto';
+  el.innerHTML=`<span${kind==='busy'?' class="spin-icon"':''}>${fi(kind==='busy'?'loader':kind==='ok'?'check':'alert-triangle',16,2.2)}</span><span></span>`;
+  el.lastChild.textContent=passportSay(key);
 }
 
 const fb=initializeApp({
@@ -1381,7 +1446,6 @@ const APT_NAMES={
 
 let lang='en';
 let contactType='wa';
-let passportFile=null;
 let passportScanResult=null;
 let _uploadResetTimer=null;
 let _uploadAborted=false;
@@ -2432,6 +2496,9 @@ window.setLang=function(l){
   document.documentElement.dir=l==='ar'?'rtl':'ltr';
   document.querySelectorAll('.lang-btn').forEach(b=>b.classList.toggle('active',b.getAttribute('onclick').includes("'"+l+"'")));
   applyTranslations();
+  _langPicked=true;
+  if(_passportNote)passportStatus(..._passportNote);
+  paintReupload();
   if(document.getElementById('page-home').classList.contains('active'))renderTiles();
   const homePill=document.getElementById('lang-pill-label-home');
   if(homePill)homePill.textContent=l==='ka'?'ქარ':l==='ar'?'ع':l.toUpperCase();
@@ -2565,34 +2632,67 @@ window.setContact=function(type){
   _rc.setAttribute('autocapitalize','none');_rc.setAttribute('autocorrect','off');_rc.setAttribute('spellcheck','false');
 }
 
-window.handlePassport=async function(input){
-  let file=input.files[0];if(!file)return;
-  if(file.size>PASSPORT_MAX_BYTES){
-    file=await fitPassportFile(file);
-    if(!file){toast(PASSPORT_TOO_LARGE_MSG);input.value='';return;}
-  }
-  passportFile=file;
-  passportScanResult=null;
-  const reader=new FileReader();
-  reader.onload=e=>{
-    const p=document.getElementById('passport-preview');
-    const isPdf=file.type==='application/pdf';
-    p.src=isPdf?'':e.target.result;p.style.display=isPdf?'none':'block';
-    document.getElementById('passport-zone').classList.add('has-photo');
-    document.getElementById('t-passport-hint').textContent=isPdf?'PDF selected':'Photo selected';
-    const pcb=document.getElementById('passport-continue-btn');
-    if(pcb)pcb.disabled=false;
-    scanPassport();
-  };
-  reader.readAsDataURL(file);
+// What the passport page holds. The kind and key of the message are kept, so that a language switch re-says it.
+let _passportSeq=0,_passportBusy=false,_passportSaved='',_passportNote=null,_passportTimer=null;
+function passportStatus(kind,key){
+  _passportNote=kind?[kind,key]:null;
+  const el=document.getElementById('passport-scan-status');
+  if(el){if(kind)paintStatus(el,kind,key);else{el.style.display='none';el.textContent='';}}
+  const hint=document.getElementById('t-passport-hint');
+  // the box below says what happened; the line in the photo frame says what a tap will do
+  if(hint)hint.textContent=kind==='ok'?passportSay('change'):kind==='bad'?passportSay('retry'):t('ph');
 }
-
-function scanPassport(){   // no automatic check any more: the guest just sees that the photo was received (admin approves or rejects)
-  const statusEl=document.getElementById('passport-scan-status');
-  if(!statusEl)return;
-  statusEl.style.display='';
-  statusEl.className='scan-status scan-ok';
-  statusEl.innerHTML='<span>'+fi('check',16,2.2)+'</span><span>Document received</span>';
+// The small picture shown while it is being sent. Made from the shrunk copy, so a huge photo is not opened twice.
+function passportPreview(blob){
+  const p=document.getElementById('passport-preview');if(!p)return;
+  if(p.src.startsWith('blob:'))URL.revokeObjectURL(p.src);
+  p.removeAttribute('src');p.style.display='none';
+  if(blob&&blob.type!=='application/pdf'){p.onerror=()=>{p.style.display='none';};p.src=URL.createObjectURL(blob);p.style.display='block';}
+}
+function resetPassportPick(){
+  _passportSeq++;_passportBusy=false;_passportSaved='';clearTimeout(_passportTimer);
+  passportPreview(null);passportStatus(null);
+  document.getElementById('passport-zone')?.classList.remove('has-photo');
+  const input=document.getElementById('passport-input');if(input)input.value='';
+  const btn=document.getElementById('passport-continue-btn');if(btn)btn.disabled=true;
+  const skip=document.getElementById('passport-skip-link');if(skip)skip.style.display='none';
+}
+window.passportNotChosen=function(){
+  clearTimeout(_passportTimer);
+  if(!_passportBusy&&!_passportSaved)passportStatus('note','none');
+};
+// Some phones answer with nothing at all, not even "closed": after a while, say what to try.
+window.passportTapped=function(){
+  clearTimeout(_passportTimer);
+  _passportTimer=setTimeout(()=>{if(!_passportBusy&&!_passportSaved)passportStatus('note','none');},20000);
+};
+window.handlePassport=async function(input){
+  clearTimeout(_passportTimer);
+  const file=input.files&&input.files[0];
+  input.value='';   // so that the same photo can be chosen again
+  if(!file){passportNotChosen();return;}
+  const seq=++_passportSeq;
+  _passportBusy=true;_passportSaved='';
+  const btn=document.getElementById('passport-continue-btn');
+  const zone=document.getElementById('passport-zone');
+  const skip=document.getElementById('passport-skip-link');
+  btn.disabled=true;if(skip)skip.style.display='none';
+  zone.classList.remove('has-photo');passportPreview(null);
+  passportStatus('busy','up');
+  try{
+    const path=await uploadToFirebaseStorage(file,ready=>{if(seq!==_passportSeq)return false;passportPreview(ready);});
+    if(seq!==_passportSeq)return;   // a newer photo, or a new search
+    _passportSaved=path;_passportBusy=false;
+    passportPreview(null);zone.classList.add('has-photo');
+    passportStatus('ok','done');toast(passportSay('sent'));
+    btn.disabled=false;
+  }catch(e){
+    if(seq!==_passportSeq)return;
+    console.log('Upload error:',e.code,e.message);
+    _passportBusy=false;passportPreview(null);
+    passportStatus('bad',passportWhy(e));
+    if(skip&&passportWhy(e)!=='find')skip.style.display='';   // a guest whose upload fails can still check in without it (not with an expired search)
+  }
 }
 
 // ── Reservation matching helpers ──────────────────────────────────────────────
@@ -3019,13 +3119,8 @@ async function finishRegistration_(bestRes,formData,opts){
   let passportUrl='';
   if(_companionGuest||skipPassport){
     passportUrl='';
-  }else if(passportFile){
-    const uploadWithTimeout=new Promise(async(resolve,reject)=>{
-      const timer=setTimeout(()=>reject(new Error('Upload timed out after 60 seconds')),60000);
-      try{const url=await uploadToFirebaseStorage(passportFile);clearTimeout(timer);resolve(url);}
-      catch(e){clearTimeout(timer);reject(e);}
-    });
-    passportUrl=await uploadWithTimeout;
+  }else if(_passportSaved){
+    passportUrl=_passportSaved;   // sent when it was chosen
   }else{
     throw new Error('Passport required');
   }
@@ -3168,15 +3263,9 @@ window.searchReservation=async function(){
   aptId='';
   _uploadAborted=true; // abort any in-flight upload/scan callbacks
   clearTimeout(_uploadResetTimer);_uploadResetTimer=null;
-  passportFile=null;
   passportScanResult=null;
   // Reset passport page UI to its initial state
-  document.getElementById('passport-zone')?.classList.remove('has-photo');
-  const _pi=document.getElementById('passport-input');if(_pi)_pi.value='';
-  const _pp=document.getElementById('passport-preview');if(_pp){_pp.src='';_pp.style.display='none';}
-  const _ph=document.getElementById('t-passport-hint');if(_ph)_ph.textContent='Tap to upload passport / ID';
-  // passport-continue-btn starts disabled in HTML; restore that if a previous attempt left it enabled/spinning
-  const _pcb=document.getElementById('passport-continue-btn');if(_pcb)_pcb.disabled=true;
+  resetPassportPick();
   const _pst=document.getElementById('t-passport-submit-btn');if(_pst)_pst.textContent='Continue to your stay';
   // Reset search button in case a previous attempt left it in a bad state
   const _sb=document.getElementById('search-btn');if(_sb)_sb.disabled=false;
@@ -3431,7 +3520,7 @@ window.proceedFromRules=function(){
 
 window.submitPassport=async function(){
   _uploadAborted=false;
-  if(!passportFile){toast('Please upload your passport or ID photo');return;}
+  if(!_passportSaved){toast(passportSay('none'),6000);return;}
   const btn=document.getElementById('passport-continue-btn');
   const label=document.getElementById('t-passport-submit-btn');
   const skipLink=document.getElementById('passport-skip-link');
@@ -3440,7 +3529,7 @@ window.submitPassport=async function(){
   clearTimeout(_uploadResetTimer);_uploadResetTimer=null;
   if(skipLink)skipLink.style.display='none';
   btn.disabled=true;
-  label.textContent='Uploading...';
+  label.textContent='One moment...';
   // Matches the 60s upload timeout below with margin — must not fire while
   // a real upload is still in flight, or the button would re-enable itself
   // mid-upload and let the guest double-submit.
@@ -3457,7 +3546,7 @@ window.submitPassport=async function(){
     btn.disabled=false;
     label.textContent='Continue to your stay';
     if(!_uploadAborted){
-      toast(uploadProblem(e));
+      toast('Could not complete check-in — try again');
       if(skipLink)skipLink.style.display='';
     }
   }
@@ -3471,7 +3560,7 @@ window.skipPassportUpload=async function(){
   clearTimeout(_uploadResetTimer);_uploadResetTimer=null;
   if(skipLink)skipLink.style.display='none';
   if(btn)btn.disabled=true;
-  if(label)label.textContent='Uploading...';
+  if(label)label.textContent='One moment...';
   try{
     await finishRegistration_(_pendingMatches[0].res,_pendingReg,{skipPassport:true});
   }catch(e){
@@ -3488,46 +3577,54 @@ function renderPassportBanner(){
   document.getElementById('passport-warning-banner')?.remove();
   document.getElementById('pp-warn')?.remove();
   const sr=guestData?.passportScanResult;
-  if(sr?.overrideByAdmin!==false)return;
+  if(sr?.overrideByAdmin!==false){if(!_reuploadBusy)_reuploadNote=null;return;}
   const banner=document.createElement('div');
   banner.id='passport-warning-banner';
   banner.innerHTML=`<div style="margin:0 16px 16px;padding:16px 20px;background:#dc2626;color:#fff;border-radius:16px;font-size:15px;line-height:1.5;display:flex;gap:12px;align-items:flex-start;"><span style="flex:none;margin-top:2px;">${fi('alert-triangle',22,2)}</span><div><b>Your ID document wasn't verified.</b><br>Please upload a valid passport or national ID.<div style="margin-top:10px;"><button onclick="document.getElementById('reupload-passport').click()" style="background:#fff;color:#dc2626;border:none;padding:8px 20px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;">Upload again</button></div></div></div>`;
   const greeting=document.querySelector('#page-home .greeting');
   if(greeting)greeting.parentNode.insertBefore(banner,greeting.nextSibling);
+  paintReupload();
 }
 window.reuploadPassport=async function(input){
   await window.handlePassportReupload(input);
 };
 
-window.handleReupload = async function(input) {
-  let file = input.files[0];
-  if (!file) return;
-  file = await fitPassportFile(file);
-  if (!file) { toast(PASSPORT_TOO_LARGE_MSG); input.value = ''; return; }
-  try {
-    const url = await uploadToFirebaseStorage(file);
-    await setDoc(doc(db, 'checkin_guests', guestId), { passportUrl: url, passportScanResult: {} }, { merge: true });
-    toast('Document received');
-  } catch(e) { if(!_uploadAborted)toast(uploadProblem(e)); }
-};
+// The progress and any failure stay on the red banner itself, also when the banner is drawn again.
+let _reuploadNote=null,_reuploadBusy=false,_reuploadSeq=0;
+function paintReupload(){
+  const box=document.getElementById('passport-warning-banner');
+  if(!box||!_reuploadNote)return;
+  let el=box.querySelector('.scan-status');
+  if(!el){el=document.createElement('div');el.style.margin='-8px 16px 16px';el.setAttribute('role','status');box.appendChild(el);}
+  paintStatus(el,..._reuploadNote);
+}
+function reuploadStatus(kind,key){_reuploadNote=[kind,key];paintReupload();}
+window.reuploadNotChosen=function(){if(!_reuploadBusy)reuploadStatus('note','none');};
 
 window.handlePassportReupload=async function(input){
-  let file=input.files[0];
-  if(!file)return;
+  const file=input.files&&input.files[0];
   input.value='';
-  file=await fitPassportFile(file);
-  if(!file){toast(PASSPORT_TOO_LARGE_MSG);return;}
-  const el=document.getElementById('passport-warn-banner');
-  if(el)el.innerHTML=`<div class="passport-banner info"><div class="passport-banner__icon spin-icon">${fi('loader',22,2)}</div><div class="passport-banner__body"><div class="passport-banner__title">Uploading...</div></div></div>`;
-  let newUrl=guestData?.passportUrl||null;
-  try{newUrl=await uploadToFirebaseStorage(file);}catch(e){toast(uploadProblem(e));renderPassportBanner();return;}
-  if(guestId&&newUrl){
-    const update={passportUrl:newUrl,passportScanResult:{},passportUpdatedAt:serverTimestamp()};
-    try{await setDoc(doc(db,'checkin_guests',guestId),update,{merge:true});}catch(e){}
-    guestData={...guestData,...update};
+  if(!file){reuploadNotChosen();return;}
+  const seq=++_reuploadSeq;
+  _reuploadBusy=true;
+  reuploadStatus('busy','up');
+  try{
+    const path=await uploadToFirebaseStorage(file,()=>seq===_reuploadSeq);
+    if(seq!==_reuploadSeq)return;   // a newer photo counts
+    const update={passportUrl:path,passportScanResult:{},passportUpdatedAt:serverTimestamp()};
+    if(guestId){
+      await setDoc(doc(db,'checkin_guests',guestId),update,{merge:true});
+      guestData={...guestData,...update};
+    }
+  }catch(e){
+    if(seq!==_reuploadSeq)return;
+    console.log('Upload error:',e.code,e.message);
+    _reuploadBusy=false;
+    reuploadStatus('bad',passportWhy(e));
+    return;
   }
-  if(el)el.innerHTML=`<div class="passport-banner info"><div class="passport-banner__icon spin-icon">${fi('loader',22,2)}</div><div class="passport-banner__body"><div class="passport-banner__title">Document received</div></div></div>`;
-  renderPassportBanner();
+  _reuploadBusy=false;_reuploadNote=null;
+  renderPassportBanner();toast(passportSay('sent'));
 };
 
 function _saveSession(){
@@ -4835,7 +4932,7 @@ window.logout=function(){
   localStorage.removeItem('maxela_all_res');
   if(aptId)localStorage.removeItem('maxela_g_'+aptId);
   guestId=null;guestData=null;aptData=null;activeReservation=null;allMatchedReservations=[];
-  passportFile=null;passportScanResult=null;
+  passportScanResult=null;
   stopUnlockPoller();_hkTodayData=null;_hkYesterdayData=null;_hkDataRoom='';
   aptId=params.get('apt')||'';
   document.getElementById('reg-verify-error')?.remove();
@@ -4844,13 +4941,7 @@ window.logout=function(){
   const _cts=document.getElementById('r-checkin-time');if(_cts)_cts.value='';
   window.refreshCheckinTimePicker?.();
   // Reset passport upload zone
-  const preview=document.getElementById('passport-preview');
-  if(preview){preview.src='';preview.style.display='none';}
-  document.getElementById('passport-zone')?.classList.remove('has-photo');
-  const hint=document.getElementById('t-passport-hint');
-  if(hint)hint.textContent='Tap to upload passport / ID';
-  const scanStatus=document.getElementById('passport-scan-status');
-  if(scanStatus){scanStatus.style.display='none';scanStatus.className='scan-status';}
+  resetPassportPick();_reuploadSeq++;_reuploadBusy=false;_reuploadNote=null;
   // Reset house-rules checkboxes
   Object.keys(_rules).forEach(k=>_rules[k]=false);
   Object.keys(_rules).forEach(r=>document.getElementById('rule-'+r)?.classList.remove('checked'));
@@ -4858,13 +4949,11 @@ window.logout=function(){
   const _rsd=document.getElementById('rules-sign-display');if(_rsd){_rsd.style.display='none';_rsd.textContent='';}
   const _rcb=document.getElementById('rules-continue-btn');if(_rcb)_rcb.disabled=true;
   // Reset passport page button
-  const _pcb=document.getElementById('passport-continue-btn');if(_pcb)_pcb.disabled=true;
   const _pt=document.getElementById('t-passport-submit-btn');if(_pt)_pt.textContent='Continue to your stay';
   clearTimeout(_uploadResetTimer);_uploadResetTimer=null;
   const _lsb=document.getElementById('search-btn');if(_lsb)_lsb.disabled=false;
   // Clear any passport banner from home page
   document.getElementById('passport-warning-banner')?.remove();
-  document.getElementById('passport-warn-banner')?.remove();
   _pendingReg=null;_pendingMatches=[];
   if(window.location.hash)history.replaceState(null,'',window.location.pathname+window.location.search);
   _showPage('page-register');

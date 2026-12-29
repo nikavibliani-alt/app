@@ -23,12 +23,13 @@ const SEED = () => ({
 const PHOTO_KEY = require('crypto').randomBytes(32);
 const SECRET_STRINGS = ['4321', 'MaxelaWifi', 'secretwifi', '482913', 'DEV123', '2468', '5555', '135790', 'Maria', 'ahmed@example.com', '555 111'];
 // a tiny valid JPEG
-const TINY_JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
+// a real 8x8 picture: it must have pixels, a picture that draws nothing is refused by the page
+const TINY_JPG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKAA/9k=', 'base64');
 
 function tbilisi(iso) { const tb = new Date(new Date(iso).getTime() + 4 * 3600e3); return { today: tb.toISOString().slice(0, 10), hour: tb.getUTCHours(), minute: tb.getUTCMinutes() }; }
 
-async function open(browser, { apiOn, startIso, viewport }) {
-  const ctx = await browser.newContext({ viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+async function open(browser, { apiOn, startIso, viewport, locale }) {
+  const ctx = await browser.newContext({ viewport: viewport || { width: 390, height: 844 }, hasTouch: true, isMobile: true, ...(locale ? { locale } : {}) });
   const page = await ctx.newPage();
   const logs = [], calls = [], blocked = [];
   const state = { counters: {}, failures: [], clock: tbilisi(startIso) };
@@ -136,7 +137,9 @@ async function open(browser, { apiOn, startIso, viewport }) {
       else if (name === 'guestStay') out = await api.runGuestStay(ctxFor(docs), data, meta);
       else if (name === 'guestData') out = await gate.runGuestData(dataCtx(docs), data, meta);
       else if (name === 'staffData') out = await staff.runStaffData(staffCtx(docs), data, meta);
-      else if (name === 'passportUpload') {
+      else if (name === 'passportUpload' && state.uploadReply && (out = await state.uploadReply(data)) !== undefined) {
+        // the test answered for the server
+      } else if (name === 'passportUpload') {
         out = await passport.runPassportUpload({
           ...dataCtx(docs), verifyProof: t => proof.verify(SECRET, t),
           today: () => state.clock.today, now: () => Date.now(), photoKey: () => PHOTO_KEY, clean: async (buf, type) => ({ data: buf, type }),
@@ -176,7 +179,8 @@ async function fillSearch(page, { name, arrival, contact = '+995555111222' }) {
 const norm = t => t.replace(/\d\d:\d\d:\d\d/g, 'hh:mm:ss').replace(/\s+/g, ' ').trim();
 const SIGNED = 'Ahmed Ali';
 
-async function register(env, { apiOn }) {
+// find the booking and accept the rules: the passport page is showing
+async function toPassportPage(env, { apiOn }) {
   const { page } = env;
   await page.goto('http://test.local/checkin-guest.html?api=' + (apiOn ? 1 : 0));
   await page.waitForSelector('#search-btn', { state: 'visible', timeout: 15000 });
@@ -188,12 +192,16 @@ async function register(env, { apiOn }) {
   await page.evaluate(() => window.onRulesSignInput && window.onRulesSignInput());
   await page.waitForFunction(() => !document.getElementById('rules-continue-btn').disabled, null, { timeout: 5000 });
   await page.click('#rules-continue-btn');
-  await page.waitForFunction(() => document.getElementById('page-passport')?.classList.contains('active') || document.getElementById('passport-input'), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById('page-passport')?.classList.contains('active'), null, { timeout: 10000 });
+}
+
+async function register(env, { apiOn }) {
+  const { page } = env;
+  await toPassportPage(env, { apiOn });
   await page.setInputFiles('#passport-input', { name: 'passport.jpg', mimeType: 'image/jpeg', buffer: TINY_JPG });
-  await page.waitForFunction(() => /Document received/.test(document.getElementById('passport-scan-status')?.textContent || '') || !document.getElementById('passport-continue-btn').disabled, null, { timeout: 10000 });
   await page.waitForFunction(() => !document.getElementById('passport-continue-btn').disabled, null, { timeout: 10000 });
   await page.click('#passport-continue-btn');
   await page.waitForFunction(() => document.getElementById('page-home')?.classList.contains('active'), null, { timeout: 20000 });
   await page.waitForTimeout(1500);
 }
-module.exports = { open, register, visible, fillSearch, norm, SECRET_STRINGS, SEED, TINY_JPG, tbilisi };
+module.exports = { open, register, toPassportPage, visible, fillSearch, norm, SECRET_STRINGS, SEED, TINY_JPG, tbilisi };

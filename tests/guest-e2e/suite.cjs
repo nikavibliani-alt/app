@@ -100,11 +100,10 @@ const home = (page) => page.evaluate(() => ({ door: document.getElementById('her
   // ---------- C. passport size ----------
   {
     const env = await h.open(browser, { apiOn: true, startIso: T10 });
-    await env.page.goto('http://test.local/checkin-guest.html?api=1');
-    await env.page.waitForSelector('#search-btn', { state: 'visible' });
+    await h.toPassportPage(env, { apiOn: true });   // a photo is sent the moment it is chosen, so the booking must be found first
     // a 12 MB file the browser cannot read as a picture: cannot be shrunk, so a friendly message
     await env.page.setInputFiles('#passport-input', { name: 'huge.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(12 * 1024 * 1024, 7) });
-    await env.page.waitForFunction(() => /too large/.test(document.getElementById('toast')?.textContent || ''), null, { timeout: 15000 });
+    await env.page.waitForFunction(() => /too large/.test(document.getElementById('passport-scan-status')?.textContent || ''), null, { timeout: 15000 });
     assert.equal(await env.page.evaluate(() => document.getElementById('passport-continue-btn').disabled), true);
     ok('a 12 MB file that cannot be shrunk is refused with a clear message');
     // a real, big photo: shrunk to under 10 MB and accepted
