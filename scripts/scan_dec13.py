@@ -633,10 +633,67 @@ def sec_currency2(c):
             print(f"      {rt:8} {len(L):2d} stays ({ab} Airbnb): average as now {avg(now_):6.0f}   Airbnb counted as lari {avg(fixed):6.0f}   difference {avg(now_) / avg(fixed) - 1:+.0%}")
 
 
+def sec_orbe2(c):
+    print("ORBE_2: seasonal, or did the lower-minimum test hurt? Reservations (counted statuses and cancelled) for the room, by booking week, plus the empty nights now.")
+    rows = []
+    for doc in c.db.collection("reservations").where("checkin", ">=", "2026-09-01").stream():
+        r = doc.to_dict() or {}
+        if ps.ROOM_CODE_TO_RT.get(r.get("roomCode", "")) != "ORBE_2":
+            continue
+        ci, co, cr = str(r.get("checkin"))[:10], str(r.get("checkout"))[:10], str(r.get("creationDate"))[:10]
+        n = (d_(co) - d_(ci)).days
+        if n <= 0:
+            continue
+        rows.append({"ci": ci, "co": co, "cr": cr, "n": n, "status": str(r.get("status", "")).upper(), "src": str(r.get("source") or "").lower()[:10]})
+    live = [r for r in rows if r["status"] in ps.COUNTED_STATUSES]
+    canc = [r for r in rows if r["status"] == "CANCELLED"]
+    print(f"   stays since 1 Sep: {len(live)} counted, {len(canc)} cancelled")
+    print("   BOOKINGS MADE PER WEEK (week starting Monday): bookings / nights booked / cancelled stays (by their booking week) / average length")
+    wk = collections.defaultdict(lambda: [0, 0, 0])
+    for r in rows:
+        w = (d_(r["cr"]) - timedelta(days=d_(r["cr"]).weekday())).isoformat()
+        if r["status"] in ps.COUNTED_STATUSES:
+            wk[w][0] += 1
+            wk[w][1] += r["n"]
+        elif r["status"] == "CANCELLED":
+            wk[w][2] += 1
+    for w in sorted(wk):
+        if w >= "2026-10-05":
+            b, nn, cc = wk[w]
+            print(f"      {w}: {b} bookings, {nn} nights, {cc} cancelled, average length {nn / b:.1f}" if b else f"      {w}: 0 bookings, {cc} cancelled")
+    print("   NIGHTS SOLD (staying) PER WEEK, counted stays, Monday weeks:")
+    sold = collections.Counter()
+    for r in live:
+        for ds in days(r["ci"], (d_(r["co"]) - timedelta(days=1)).isoformat()):
+            sold[(d_(ds) - timedelta(days=d_(ds).weekday())).isoformat()] += 1
+    print("      " + "  ".join(f"{w[5:]}:{sold[w]}" for w in sorted(sold) if "2026-10-05" <= w <= "2027-03-01"))
+    lead = [(d_(r["ci"]) - d_(r["cr"])).days for r in live if r["cr"] >= "2026-11-01"]
+    print(f"   LEAD TIME of bookings made since 1 Nov (days between booking and arrival): median {med(lead)}, share 30+ days ahead {sum(1 for x in lead if x >= 30) / max(1, len(lead)):.0%}, share booked within 7 days of arrival {sum(1 for x in lead if x <= 7) / max(1, len(lead)):.0%}")
+    print("\n   RULE CHANGES TOUCHING ORBE_2 (pricing_changes):")
+    for d in sorted((x.to_dict() or {} for x in c.db.collection("pricing_changes").order_by("ts", direction="DESCENDING").limit(300).stream()), key=lambda d: str(d.get("ts"))):
+        f = {k: v for k, v in (d.get("fields") or {}).items() if "ORBE_2" in k}
+        if f:
+            print(f"      {str(d.get('ts'))[:16]} {d.get('type')}: " + "; ".join(f"{k}: {str(v)[:60]}" for k, v in list(f.items())[:5]))
+    print("   MINIMUMS NOW (USD min/start/max):", {s_: (v.get('min'), v.get('start'), v.get('max')) for s_, v in sorted((((c.cfg.get('rules') or {}).get('ORBE_2') or {}).get('USD') or {}).items())})
+    e1 = latest_snap_day(c, "ORBE_2")
+    nn_, u = snap_nights(c, "ORBE_2", e1)
+    print(f"\n   THE NEXT 21 NIGHTS (picture of {e1}): date | free | price | season min/start | engine status and target")
+    for ds in days(c.today, (d_(c.today) + timedelta(days=20)).isoformat()):
+        x = nn_.get(ds)
+        if not x:
+            continue
+        lim = c.limits("ORBE_2", "USD", ds)
+        rec = c.daily("ORBE_2", c.today).get(f"{ds}|USD") or c.daily("ORBE_2", (d_(c.today) - timedelta(days=1)).isoformat()).get(f"{ds}|USD") or {}
+        print(f"      {ds} {'free ' if x.get('free') else 'SOLD '} ${x.get('USD')}  {c.season(ds)} min {lim.get('min')} start {lim.get('start')} | {rec.get('status')} target {rec.get('target')} | {' / '.join(str(w) for w in (rec.get('why') or [])[-1:])[:90]}")
+    jan = [ds for ds in days("2027-01-08", "2027-01-31") if ds in nn_]
+    print(f"   8-31 Jan: {sum(1 for ds in jan if not nn_[ds].get('free'))} of {len(jan)} nights already sold; 1-28 Feb: {sum(1 for ds in days('2027-02-01', '2027-02-28') if ds in nn_ and not nn_[ds].get('free'))} of 28 sold")
+
+
 SECTIONS = {"hands": ("1. HAND EDITS", sec_hands), "fixes": ("2. DID THE 13 DEC FIXES WORK", sec_fixes), "results": ("3. RESULTS PER ROOM", sec_results),
             "health": ("4. HEALTH", sec_health), "status": ("5. JANUARY-FEBRUARY STATUS", sec_status), "currency": ("6. CURRENCY CHECK", sec_currency),
             "fixes2": ("7a. PAUSES AND CANCELLATIONS", sec_fixes2), "after": ("7b. QUIET DATES AFTER NEW YEAR", sec_after), "weekly": ("7c. WEEKLY REPORTS", sec_weekly),
-            "currency2": ("6b. CURRENCY, ABSOLUTE NUMBERS", sec_currency2)}
+            "currency2": ("6b. CURRENCY, ABSOLUTE NUMBERS", sec_currency2),
+            "orbe2": ("8. ORBE_2", sec_orbe2)}
 
 
 def main():
