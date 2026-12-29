@@ -12,12 +12,14 @@ function isRoomReadyDateToday(date, nowMs = Date.now()) {
 }
 
 /**
- * Never from 15:00 Tbilisi time on (owner, 30 Dec 2026): check-in is open by then and the guest may be
- * inside already. whatsapp_checkin_ready.py applies the same hour.
+ * Only from 09:00 to 15:00 Tbilisi time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may be
+ * inside already. whatsapp_checkin_ready.py applies the same hours.
  */
+const ROOM_READY_FROM_HOUR = 9;
 const ROOM_READY_UNTIL_HOUR = 15;
-function isBeforeRoomReadyCutoff(nowMs = Date.now()) {
-  return new Date(nowMs + 4 * 3600 * 1000).getUTCHours() < ROOM_READY_UNTIL_HOUR;
+function isRoomReadyHour(nowMs = Date.now()) {
+  const hour = new Date(nowMs + 4 * 3600 * 1000).getUTCHours();
+  return hour >= ROOM_READY_FROM_HOUR && hour < ROOM_READY_UNTIL_HOUR;
 }
 
 /**
@@ -31,4 +33,4 @@ function isRoomReadyExcluded(roomCode) {
   return NO_ROOM_READY_PREFIXES.some((p) => code.startsWith(p));
 }
 
-module.exports = { tbilisiToday, isRoomReadyDateToday, isRoomReadyExcluded, isBeforeRoomReadyCutoff, NO_ROOM_READY_PREFIXES };
+module.exports = { tbilisiToday, isRoomReadyDateToday, isRoomReadyExcluded, isRoomReadyHour, ROOM_READY_FROM_HOUR, NO_ROOM_READY_PREFIXES };

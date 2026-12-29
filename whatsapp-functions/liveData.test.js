@@ -128,3 +128,30 @@ test('a "fake fake" block is not a next arrival: the owner note says the room is
   assert.equal(ownerStayNote({ roomCode: '6-2', reservation: RES, next: nextArrivalIn([block], at) }), 'Stay 17 Oct to 20 Oct, 3 nights; next arrival in 6-2: none in the next 30 days; blocked by you 2026-10-20 to 2026-10-22');
   assert.equal(nextArrivalIn([guest, { ...block, checkin: '2026-10-28', checkout: '2026-10-29' }], at).blocked, undefined, 'a block after the next arrival is not mentioned');
 });
+
+// Owner, 30 Dec 2026: "is our unit ready?" from 15:00 on is answered from the real cleaning mark.
+test('loadLiveStay: from 15:00 on the arrival day the cleaning mark of that day is given', async () => {
+  const ready = async (nowMs, hk, over = {}) => (await loadLiveStay(fakeDb({ hk_status: hk.hk || hk, reservations: hk.reservations || { a: RES } }), { roomCode: '6-2', form: FORM, reservation: RES, stay: RES, nowMs, log: { warn: () => {} }, ...over })).unitReady;
+  const done = { '6-2_2026-10-17': { done: true } };
+  assert.equal(await ready(at('2026-10-17', 15), done), true);
+  assert.equal(await ready(at('2026-10-17', 23), done), true);
+  assert.equal(await ready(at('2026-10-17', 16), { '6-2_2026-10-17': { done: false } }), false, 'undone');
+  assert.equal(await ready(at('2026-10-17', 16), {}), false, 'no mark: not known to be ready');
+  assert.equal(await ready(at('2026-10-17', 16), { '6-2_2026-10-16': { done: true } }), false, 'yesterday was cleaned for another guest');
+  const before = { ...RES, reservationNumber: '007000002', checkin: '2026-10-14', checkout: '2026-10-17', guest: 'Other Guest' };
+  const old = { '6-2_2026-10-17': { done: true, arrivalMirror: true, updatedAt: { toMillis: () => at('2026-10-12', 13) } } };
+  assert.equal(await ready(at('2026-10-17', 16), { hk: old, reservations: { a: RES, b: before } }), false, 'an older mark, and somebody slept there last night');
+  const pressed = { '6-2_2026-10-17': { done: true, arrivalMirror: false, updatedAt: { toMillis: () => at('2026-10-17', 14) } } };
+  assert.equal(await ready(at('2026-10-17', 16), { hk: pressed, reservations: { a: RES, b: before } }), true, 'cleaned today after they left');
+  assert.equal(await ready(at('2026-10-18', 1), done), true, 'arrives after midnight: the mark of the arrival day');
+  assert.equal(await ready(at('2026-10-17', 14), done), undefined, 'before 15:00 nothing changes');
+  assert.equal(await ready(at('2026-10-18', 9), done), undefined, 'the next morning they are inside');
+  assert.equal(await ready(at('2026-10-17', 16), done, { stay: { checkin: '2026-10-14', checkout: '2026-10-20' } }), undefined, 'a back-to-back booking is not an arrival');
+});
+
+test('liveContextLines: the cleaning line only when it is known to matter', () => {
+  const line = (unitReady) => liveContextLines({ page: null, airportTransfer: null, unitReady });
+  assert.deepEqual(line(true), ['Unit cleaned and ready (read live from the cleaning list): yes']);
+  assert.deepEqual(line(false), ['Unit cleaned and ready (read live from the cleaning list): no. So when the guest asks whether it is ready, or whether they can check in or go in now, never answer yes: send the holding reply of that scenario with [ESCALATE]']);
+  assert.deepEqual(line(undefined), []);
+});

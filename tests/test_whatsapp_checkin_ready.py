@@ -44,7 +44,7 @@ class RoomReadyExclusionTest(unittest.TestCase):
 
 
 class RoomReadyCutoffTest(unittest.TestCase):
-    """Owner, 30 Dec 2026: never after 15:00 Tbilisi time (GitHub often starts this job hours late)."""
+    """Owner, 30 Dec 2026: only 09:00-15:00 Tbilisi time (GitHub often starts this job hours late, even after midnight)."""
 
     def run_at(self, hour, minute=0):
         now = datetime.datetime(2027, 2, 10, hour, minute)
@@ -57,12 +57,12 @@ class RoomReadyCutoffTest(unittest.TestCase):
         self.assertFalse(send.called)
         return init.called
 
-    def test_from_15_nothing_is_read_or_sent(self):
-        for hour, minute in ((15, 0), (19, 30), (22, 30), (23, 59)):
+    def test_outside_9_to_15_nothing_is_read_or_sent(self):
+        for hour, minute in ((15, 0), (19, 30), (22, 30), (23, 59), (0, 0), (1, 21), (8, 59)):
             self.assertFalse(self.run_at(hour, minute), (hour, minute))
 
-    def test_before_15_runs_as_before(self):
-        for hour, minute in ((0, 0), (9, 0), (14, 59)):
+    def test_from_9_to_15_runs_as_before(self):
+        for hour, minute in ((9, 0), (12, 0), (14, 59)):
             self.assertTrue(self.run_at(hour, minute), (hour, minute))
 
 

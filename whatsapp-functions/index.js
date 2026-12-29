@@ -1,6 +1,7 @@
 const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
-const { isRoomReadyDateToday, isRoomReadyExcluded, isBeforeRoomReadyCutoff } = require('./roomReadyDate');
+const { isRoomReadyDateToday, isRoomReadyExcluded, isRoomReadyHour } = require('./roomReadyDate');
+const { sendRoomReady, runRoomReadyMorning } = require('./roomReadySender');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
@@ -89,19 +90,6 @@ const SYSTEM_PROMPT = renderSystemPrompt(KB_SEED);
 /** Strip spaces/dashes/parens/+ so Meta and form phones compare as digits-only. */
 function normalizePhone(phone) {
   return String(phone || '').replace(/[\s\-().]/g, '').replace(/^\+/, '').replace(/\D/g, '');
-}
-
-/** matchedReservationId may be "999000001_001" — base reservation number is before first _. */
-function baseReservationNumber(matchedReservationId) {
-  const raw = String(matchedReservationId || '').trim();
-  if (!raw) return '';
-  return raw.split('_')[0];
-}
-
-function guestFirstName(fullName) {
-  const name = String(fullName || '').trim();
-  if (!name) return 'Guest';
-  return name.split(/\s+/)[0];
 }
 
 async function alreadySentRoomReady(db, reservationNumber) {
@@ -1725,6 +1713,15 @@ exports.stayExtensionRunner = onSchedule(
   },
   async () => {
     const db = getFirestore();
+    // Units marked ready before 09:00: the guests' "room ready" goes out at 09:00 (roomReadySender.js).
+    await runRoomReadyMorning({
+      now: () => Date.now(),
+      log: console,
+      arrivals: async (date) => (await db.collection('reservations').where('checkin', '==', date).get()).docs.map((d) => d.data()),
+      mark: async (roomCode, date) => (await db.collection('hk_status').doc(`${roomCode}_${date}`).get()).data() || null,
+      room: (roomCode) => roomReservations(db, roomCode),
+      send: (x) => sendRoomReady(x, roomReadyDeps(db)),
+    }).catch((err) => console.error('room ready, 09:00:', err?.message || err)); // the extensions below still run
     const col = db.collection(EXTENSIONS_COLLECTION);
     const cash = db.collection(CASH_COLLECTION);
     await runExtensions({
@@ -1799,6 +1796,35 @@ exports.stayExtensionRunner = onSchedule(
   }
 );
 
+/** What sendRoomReady (roomReadySender.js) needs: the guest's form, the once-only checks, the Meta template and the record. */
+function roomReadyDeps(db) {
+  return {
+    log: console,
+    findForm: async (roomCode, date) => {
+      const snap = await db.collection('checkin_guests')
+        .where('aptId', '==', roomCode)
+        .where('arrivalDate', '==', date)
+        .where('contactType', '==', 'wa')
+        .limit(1)
+        .get();
+      return snap.empty ? null : snap.docs[0].data();
+    },
+    alreadySent: (reservationNumber) => alreadySentRoomReady(db, reservationNumber),
+    claim: (key) => claimOncePerStay(db, key),
+    send: ({ to, firstName }) => sendWhatsAppMessage({
+      messaging_product: 'whatsapp',
+      to,
+      type: 'template',
+      template: {
+        name: 'room_ready',
+        language: { code: 'en' },
+        components: [{ type: 'body', parameters: [{ type: 'text', text: firstName }] }],
+      },
+    }),
+    record: (r) => writeRoomReadyRecord(db, r),
+  };
+}
+
 exports.roomReadyNotification = onDocumentWritten(
   {
     document: 'hk_status/{docId}',
@@ -1830,85 +1856,13 @@ exports.roomReadyNotification = onDocumentWritten(
       return;
     }
 
-    // Never from 15:00 on (owner, 30 Dec 2026): the guest may be inside already.
-    if (!isBeforeRoomReadyCutoff()) {
-      console.log(`roomReadyNotification: skipped: after 15:00 (${roomCode} / ${date})`);
+    // Only 09:00-15:00 (owner, 30 Dec 2026). A Done from before 09:00 is sent at 09:00 (runRoomReadyMorning).
+    if (!isRoomReadyHour()) {
+      console.log(`roomReadyNotification: skipped: outside 09:00-15:00 (${roomCode} / ${date})`);
       return;
     }
 
-    const db = getFirestore();
-
-    const snap = await db.collection('checkin_guests')
-      .where('aptId', '==', roomCode)
-      .where('arrivalDate', '==', date)
-      .where('contactType', '==', 'wa')
-      .limit(1)
-      .get();
-
-    if (snap.empty) {
-      console.log(`roomReadyNotification: no WA guest for ${roomCode} / ${date}`);
-      return;
-    }
-
-    const guest = snap.docs[0].data();
-    const phone = normalizePhone(guest.contact);
-    const name  = guest.name || 'Guest';
-    const firstName = guestFirstName(name);
-    const reservationNumber = baseReservationNumber(guest.matchedReservationId);
-
-    if (!phone) {
-      console.log(`roomReadyNotification: guest found but no phone for ${roomCode} / ${date}`);
-      return;
-    }
-
-    if (reservationNumber && await alreadySentRoomReady(db, reservationNumber)) {
-      console.log(`roomReadyNotification: already sent for reservation ${reservationNumber}`);
-      return;
-    }
-
-    try {
-      const data = await sendWhatsAppMessage({
-        messaging_product: 'whatsapp',
-        to: phone,
-        type: 'template',
-        template: {
-          name: 'room_ready',
-          language: { code: 'en' },
-          components: [{
-            type: 'body',
-            parameters: [{ type: 'text', text: firstName }],
-          }],
-        },
-      });
-
-      if (data.messages) {
-        const metaMessageId = data.messages[0]?.id || '';
-        await writeRoomReadyRecord(db, {
-          reservationNumber,
-          guestName: name,
-          phone,
-          status: 'sent',
-          metaMessageId,
-        });
-        console.log(`roomReadyNotification: sent for ${roomCode} / ${date} to ${phone} — id=${metaMessageId}`);
-      } else {
-        await writeRoomReadyRecord(db, {
-          reservationNumber,
-          guestName: name,
-          phone,
-          status: 'failed',
-        });
-        console.error(`roomReadyNotification: Meta error for ${phone} —`, JSON.stringify(data));
-      }
-    } catch (err) {
-      await writeRoomReadyRecord(db, {
-        reservationNumber,
-        guestName: name,
-        phone,
-        status: 'failed',
-      }).catch(() => {});
-      console.error(`roomReadyNotification: fetch failed for ${phone}`, err);
-    }
+    await sendRoomReady({ roomCode, date }, roomReadyDeps(getFirestore()));
   }
 );
 

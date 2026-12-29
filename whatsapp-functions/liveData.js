@@ -3,6 +3,7 @@
 // Live system data the bot may use to answer more accurately (read-only):
 // - the guest's check-in page state (same rules as the guest page: check-in
 //   hour, cleaned today/yesterday, manual unlock, admin lock, stay ended)
+// - from 15:00 on the arrival day: whether the unit is marked cleaned
 // - the next arrival in the same unit (for the owner's alert on a late
 //   checkout or other escalation; never shown to the guest or the model)
 // - service prices from the admin settings (airport transfer)
@@ -14,7 +15,8 @@
 const console = require('./logSafe'); // masks phones
 const { computeGuestUnlock, parseCheckInHour } = require('./guestUnlock');
 const { stayLabel } = require('./stayRules');
-const { isRoomBlock } = require('./guestLookup');
+const { isRoomBlock, roomReservations } = require('./guestLookup');
+const { unitMarkedReady } = require('./roomReadySender');
 
 const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,9 +67,23 @@ const PAGE_REASON_TEXT = {
   no_arrival: 'locked: no arrival date known',
 };
 
+const READY_FROM_HOUR = 15;
+const LATE_ARRIVAL_UNTIL_HOUR = 6; // a guest who arrives after midnight
+
+/**
+ * Whether "is our unit ready?" is answered from the cleaning mark: only from 15:00 on the arrival day until
+ * 06:00 the next morning (owner, 30 Dec 2026). Before that the early check-in rules apply.
+ */
+function readyQuestionOpen(arrival, nowMs) {
+  const { today, hour } = tbilisiParts(nowMs);
+  if (!arrival) return false;
+  return (today === arrival && hour >= READY_FROM_HOUR) || (today === addDays(arrival, 1) && hour < LATE_ARRIVAL_UNTIL_HOUR);
+}
+
 /** Guest-context lines for the live data (empty when nothing is known). */
-function liveContextLines({ page, airportTransfer }) {
+function liveContextLines({ page, airportTransfer, unitReady }) {
   const lines = [];
+  if (typeof unitReady === 'boolean') lines.push(`Unit cleaned and ready (read live from the cleaning list): ${unitReady ? 'yes' : 'no. So when the guest asks whether it is ready, or whether they can check in or go in now, never answer yes: send the holding reply of that scenario with [ESCALATE]'}`);
   if (page) {
     lines.push(`Check-in page unlocked right now (door code and instructions visible to the guest): ${page.unlocked ? 'yes' : 'no'} (${PAGE_REASON_TEXT[page.reason] || page.label})`);
   }
@@ -122,7 +138,8 @@ function ownerStayNote({ roomCode, reservation, stay, next }) {
 
 /**
  * Reads the live data for one guest (read-only). Every part is optional: a
- * failed read just leaves that part out. Returns { page, airportTransfer, ownerNote }.
+ * failed read just leaves that part out. Returns { page, airportTransfer, ownerNote },
+ * and unitReady when it matters (readyQuestionOpen).
  */
 async function loadLiveStay(db, { roomCode, form, reservation, stay, nowMs = Date.now(), log = console }) {
   const out = { page: null, airportTransfer: null, ownerNote: '' };
@@ -139,14 +156,23 @@ async function loadLiveStay(db, { roomCode, form, reservation, stay, nowMs = Dat
         db.collection('hk_status').doc(`${aptId}_${today}`).get(),
         db.collection('hk_status').doc(`${aptId}_${yesterday}`).get(),
       ]);
+      const hkDoneToday = hkToday.exists && hkToday.get('done') === true;
+      const hkDoneYesterday = hkYesterday.exists && hkYesterday.get('done') === true;
       out.page = checkinPageState({
         form,
         reservation,
         checkInTime: apt.empty ? undefined : apt.docs[0].get('checkInTime'),
-        hkDoneToday: hkToday.exists && hkToday.get('done') === true,
-        hkDoneYesterday: hkYesterday.exists && hkYesterday.get('done') === true,
+        hkDoneToday,
+        hkDoneYesterday,
         nowMs,
       });
+      // The whole stay's first day: a back-to-back booking is not an arrival.
+      const arrival = dateOnly(stay?.checkin) || dateOnly(reservation?.checkin) || dateOnly(form.arrivalDate);
+      if (readyQuestionOpen(arrival, nowMs)) {
+        out.unitReady = false; // not known to be ready until shown
+        const mark = (arrival === today ? hkToday : hkYesterday).data();
+        if (mark?.done === true) out.unitReady = unitMarkedReady({ mark, room: await roomReservations(db, aptId), date: arrival });
+      }
     })().catch((err) => log.warn(`liveData: check-in page state unavailable (${err?.message || err})`)));
   }
   tasks.push((async () => {
