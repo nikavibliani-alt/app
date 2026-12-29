@@ -1,7 +1,7 @@
 const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
 const { isRoomReadyDateToday, isRoomReadyExcluded, isRoomReadyHour } = require('./roomReadyDate');
-const { sendRoomReady, runRoomReadyMorning } = require('./roomReadySender');
+const { sendRoomReady, runRoomReadyCheck, claimKey } = require('./roomReadySender');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
@@ -1713,15 +1713,18 @@ exports.stayExtensionRunner = onSchedule(
   },
   async () => {
     const db = getFirestore();
-    // Units marked ready before 09:00: the guests' "room ready" goes out at 09:00 (roomReadySender.js).
-    await runRoomReadyMorning({
+    // "Room ready" for units marked before 11:00 and for forms filled in after the Done (roomReadySender.js).
+    const ready = roomReadyDeps(db);
+    await runRoomReadyCheck({
       now: () => Date.now(),
       log: console,
       arrivals: async (date) => (await db.collection('reservations').where('checkin', '==', date).get()).docs.map((d) => d.data()),
       mark: async (roomCode, date) => (await db.collection('hk_status').doc(`${roomCode}_${date}`).get()).data() || null,
+      handled: async (roomCode, date) => (await db.collection('whatsapp_alert_throttle').doc(claimKey(roomCode, date)).get()).exists,
+      form: ready.findForm,
       room: (roomCode) => roomReservations(db, roomCode),
-      send: (x) => sendRoomReady(x, roomReadyDeps(db)),
-    }).catch((err) => console.error('room ready, 09:00:', err?.message || err)); // the extensions below still run
+      send: (x) => sendRoomReady(x, ready),
+    }).catch((err) => console.error('room ready check:', err?.message || err)); // the extensions below still run
     const col = db.collection(EXTENSIONS_COLLECTION);
     const cash = db.collection(CASH_COLLECTION);
     await runExtensions({
@@ -1856,9 +1859,9 @@ exports.roomReadyNotification = onDocumentWritten(
       return;
     }
 
-    // Only 09:00-15:00 (owner, 30 Dec 2026). A Done from before 09:00 is sent at 09:00 (runRoomReadyMorning).
+    // Only 11:00-15:00 (owner, 30 Dec 2026). A Done from before 11:00 is sent at 11:00 (runRoomReadyCheck).
     if (!isRoomReadyHour()) {
-      console.log(`roomReadyNotification: skipped: outside 09:00-15:00 (${roomCode} / ${date})`);
+      console.log(`roomReadyNotification: skipped: outside 11:00-15:00 (${roomCode} / ${date})`);
       return;
     }
 

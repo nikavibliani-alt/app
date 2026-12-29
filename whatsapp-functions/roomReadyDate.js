@@ -12,10 +12,11 @@ function isRoomReadyDateToday(date, nowMs = Date.now()) {
 }
 
 /**
- * Only from 09:00 to 15:00 Tbilisi time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may be
+ * Only from 11:00 (a cleaned unit's door code shows from then, HK_EARLY_HOUR in guestUnlock.js) to 15:00 Tbilisi
+ * time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may be
  * inside already. whatsapp_checkin_ready.py applies the same hours.
  */
-const ROOM_READY_FROM_HOUR = 9;
+const ROOM_READY_FROM_HOUR = 11;
 const ROOM_READY_UNTIL_HOUR = 15;
 function isRoomReadyHour(nowMs = Date.now()) {
   const hour = new Date(nowMs + 4 * 3600 * 1000).getUTCHours();

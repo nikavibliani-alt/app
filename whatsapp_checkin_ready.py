@@ -8,7 +8,7 @@ For every reservation checking in today (Tbilisi time):
   - Check if hk_status/{roomCode}_{today} has done=True
   - If yes and not already notified, send "room ready" message to the guest's WhatsApp
 
-Only from 09:00 to 15:00 Tbilisi time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may
+Only from 11:00 to 15:00 Tbilisi time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may
 be inside already. GitHub often starts this job hours late. Same hours as whatsapp-functions/roomReadyDate.js.
 
 Requires env vars:
@@ -26,7 +26,7 @@ META_ACCESS_TOKEN    = os.environ.get('META_ACCESS_TOKEN', '')
 META_PHONE_NUMBER_ID = os.environ.get('META_PHONE_NUMBER_ID', '')
 META_SEND_URL        = 'https://graph.facebook.com/v19.0/{phone_number_id}/messages'
 TZ_OFFSET_HOURS      = 4  # UTC+4 (Tbilisi)
-ROOM_READY_FROM_HOUR  = 9   # Tbilisi time
+ROOM_READY_FROM_HOUR  = 11  # Tbilisi time
 ROOM_READY_UNTIL_HOUR = 15  # Tbilisi time
 
 ROOM_READY_MESSAGE   = (

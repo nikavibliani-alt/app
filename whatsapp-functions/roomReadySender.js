@@ -1,12 +1,12 @@
 'use strict';
 /**
- * The "room ready" WhatsApp (owner, 30 Dec 2026): only on the arrival day, 09:00 to 15:00 Tbilisi time.
+ * The "room ready" WhatsApp (owner, 30 Dec 2026): only on the arrival day, 11:00 to 15:00 Tbilisi time.
  *   A Done pressed in those hours: sent at once (roomReadyNotification).
- *   A Done from before (the day before, at night, early morning): sent at 09:00 by the 2-minute
- *   stayExtensionRunner (runRoomReadyMorning).
+ *   A Done from before, or a form filled in after the Done: the 2-minute stayExtensionRunner sends it
+ *   (runRoomReadyCheck), at 11:00 or when the form comes in.
  * Both go through sendRoomReady, which sends once per room and day.
  */
-const { tbilisiToday, isRoomReadyExcluded, ROOM_READY_FROM_HOUR } = require('./roomReadyDate');
+const { tbilisiToday, isRoomReadyExcluded, isRoomReadyHour } = require('./roomReadyDate');
 const { isRoomBlock } = require('./guestLookup');
 
 const TBILISI_OFFSET_MS = 4 * 3600 * 1000;
@@ -26,6 +26,9 @@ function unitMarkedReady({ mark, room, date }) {
   return mark.arrivalMirror !== true && pressedAt >= Date.parse(`${date}T00:00:00Z`) - TBILISI_OFFSET_MS;
 }
 
+/** The once-per-room-and-day claim of sendRoomReady. */
+const claimKey = (roomCode, date) => `room_ready_${roomCode}_${date}`;
+
 /** Sends the message for one room, once per room and day. Never throws on a failed send; a failed one is recorded, not repeated. */
 async function sendRoomReady({ roomCode, date }, { log, findForm, alreadySent, claim, send, record }) {
   const form = await findForm(roomCode, date);
@@ -35,8 +38,8 @@ async function sendRoomReady({ roomCode, date }, { log, findForm, alreadySent, c
   const name = form.name || 'Guest';
   // matchedReservationId may be "999000001_001": the reservation number is before the first _.
   const reservationNumber = String(form.matchedReservationId || '').trim().split('_')[0];
+  if (!(await claim(claimKey(roomCode, date)))) return log.log(`roomReadyNotification: already handled for ${roomCode} / ${date}`);
   if (reservationNumber && await alreadySent(reservationNumber)) return log.log(`roomReadyNotification: already sent for ${roomCode} / ${date}`);
-  if (!(await claim(`room_ready_${roomCode}_${date}`))) return log.log(`roomReadyNotification: already handled for ${roomCode} / ${date}`);
   const base = { reservationNumber, guestName: name, phone };
   let data;
   try {
@@ -52,21 +55,24 @@ async function sendRoomReady({ roomCode, date }, { log, findForm, alreadySent, c
   return record({ ...base, status: 'failed' });
 }
 
-/** From 09:00 to 09:59: today's arrivals whose unit was marked ready before 09:00. Reads nothing at any other hour. */
-async function runRoomReadyMorning({ now, log, arrivals, mark, room, send }) {
+/**
+ * Every 2 minutes from 11:00 to 14:59: today's arrivals whose unit is marked ready and whose form is in, not told
+ * yet. Reads nothing at any other hour.
+ */
+async function runRoomReadyCheck({ now, log, arrivals, mark, handled, form, room, send }) {
   const nowMs = now();
-  if (new Date(nowMs + TBILISI_OFFSET_MS).getUTCHours() !== ROOM_READY_FROM_HOUR) return;
+  if (!isRoomReadyHour(nowMs)) return;
   const date = tbilisiToday(nowMs);
   const rooms = new Set((await arrivals(date)).filter((r) => isLive(r) && r.roomCode && !isRoomReadyExcluded(r.roomCode)).map((r) => r.roomCode));
   for (const roomCode of rooms) {
     try {
       const m = await mark(roomCode, date);
-      if (m?.done !== true) continue;
+      if (m?.done !== true || await handled(roomCode, date) || !(await form(roomCode, date))) continue;
       if (unitMarkedReady({ mark: m, room: await room(roomCode), date })) await send({ roomCode, date });
     } catch (err) {
-      log.error(`room ready, 09:00: ${roomCode} failed:`, err?.message || err);
+      log.error(`room ready check: ${roomCode} failed:`, err?.message || err);
     }
   }
 }
 
-module.exports = { sendRoomReady, runRoomReadyMorning, unitMarkedReady };
+module.exports = { sendRoomReady, runRoomReadyCheck, unitMarkedReady, claimKey };
