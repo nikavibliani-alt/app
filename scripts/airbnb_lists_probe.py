@@ -1,0 +1,100 @@
+"""READ-ONLY check of what the engine pushed to MiniHotel's Airbnb price lists (EUR and *ALL) in the last runs. Writes NOTHING.
+Prints rooms, dates and prices only. MiniHotel itself cannot be read from GitHub any more, so the *ALL list is never seen here:
+this shows (A) what each recent run wrote per room, (B) whether any night was written twice in one run with different numbers (the one way a single
+payload could give EUR and *ALL different numbers), (C) where the EUR list, as saved after the run, no longer holds the number the engine pushed."""
+import collections
+import os
+import sys
+from datetime import date, datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pricing_shadow as ps  # noqa: E402
+
+DAYS_BACK = 5
+
+
+def main():
+    db = ps.init_db()
+    now = datetime.now(ps.TBILISI).replace(tzinfo=None)
+    today = now.date()
+    days = [(today - timedelta(days=k)).isoformat() for k in range(DAYS_BACK, -1, -1)]
+    print(f"READ-ONLY: nothing is written. Now {now:%Y-%m-%d %H:%M} Tbilisi. Events of {days[0]} to {days[-1]}.\n")
+    ev = []
+    for d in days:
+        ev += [x.to_dict() or {} for x in db.collection("pmslog_price_events").where("day", "==", d).stream()]
+    wr = [e for e in ev if e.get("written") and e.get("old") is not None and e.get("new") is not None]
+    runs = sorted({str(e.get("ts")) for e in wr})[-12:]
+    print("A. THE LAST 12 RUNS THAT WROTE PRICES: per run, written night-prices per price list (GEL = Booking/Expedia; USD = the Airbnb lists EUR and *ALL, written together)")
+    for ts in runs:
+        L = [e for e in wr if str(e.get("ts")) == ts]
+        gel, usd = [e for e in L if e["currency"] == "GEL"], [e for e in L if e["currency"] == "USD"]
+        rooms = collections.Counter(e["rt"] for e in usd)
+        print(f"   {ts[:16]}  main={any(e.get('main_run') for e in L)}  GEL {len(gel):3d}  USD {len(usd):3d}  kinds {dict(collections.Counter(e.get('kind') for e in usd))}  Airbnb rooms {dict(sorted(rooms.items()))}")
+    print("\n   Per Airbnb room, all runs above together: USD night-prices written / GEL night-prices written / nights written in USD but not GEL / in GEL but not USD")
+    for rt in sorted({e["rt"] for e in wr}):
+        u = {e["date"] for e in wr if e["rt"] == rt and e["currency"] == "USD" and str(e["ts"]) in runs}
+        g = {e["date"] for e in wr if e["rt"] == rt and e["currency"] == "GEL" and str(e["ts"]) in runs}
+        nu = sum(1 for e in wr if e["rt"] == rt and e["currency"] == "USD" and str(e["ts"]) in runs)
+        ng = sum(1 for e in wr if e["rt"] == rt and e["currency"] == "GEL" and str(e["ts"]) in runs)
+        print(f"      {rt:8} USD {nu:4d} | GEL {ng:4d} | only USD {len(u - g):3d} nights | only GEL {len(g - u):3d} nights")
+
+    print("\nB. SAME NIGHT AND PRICE LIST WRITTEN MORE THAN ONCE IN ONE RUN (a payload with two numbers for one night could leave EUR and *ALL different)")
+    seen = collections.defaultdict(list)
+    for e in wr:
+        seen[(str(e["ts"]), e["rt"], e["date"], e["currency"])].append(e["new"])
+    dup = {k: v for k, v in seen.items() if len(v) > 1}
+    diff = {k: v for k, v in dup.items() if len(set(v)) > 1}
+    print(f"   {len(dup)} cases of the same night written twice in one run; {len(diff)} of them with two different numbers")
+    for k, v in list(diff.items())[:10]:
+        print(f"      {k[0][:16]} {k[1]} {k[2]} {k[3]}: {v}")
+
+    print("\nC. DOES THE EUR LIST STILL HOLD WHAT THE ENGINE LAST PUSHED? (newest saved picture against the engine's latest USD write per night, nights from today on)")
+    last = {}
+    for e in sorted(wr, key=lambda e: str(e["ts"])):
+        if e["currency"] == "USD" and e["date"] >= today.isoformat():
+            last[(e["rt"], e["date"])] = e
+    rooms = sorted({k[0] for k in last})
+    for rt in rooms:
+        snap = None
+        for back in range(0, 3):
+            s = db.collection("pmslog_snapshots").document(f"{(today - timedelta(days=back)).isoformat()}_{rt}").get()
+            if s.exists:
+                snap = (s.to_dict() or {}).get("nights") or {}
+                snap_day = (today - timedelta(days=back)).isoformat()
+                break
+        if snap is None:
+            print(f"   {rt:8} no saved picture")
+            continue
+        daily = {}
+        for back in range(0, 2):
+            d = (today - timedelta(days=back)).isoformat()
+            x = db.collection("pricing_calm_daily").document(f"{d}_{rt}").get()
+            if x.exists:
+                daily = (x.to_dict() or {}).get("dates") or {}
+                break
+        ok = hand = other = 0
+        ex = []
+        for (r_, ds), e in last.items():
+            if r_ != rt:
+                continue
+            have = (snap.get(ds) or {}).get("USD")
+            if have is None:
+                continue
+            if abs(have - e["new"]) < 0.5:
+                ok += 1
+            else:
+                kind = (daily.get(f"{ds}|USD") or {}).get("kind")
+                if kind == "manual":
+                    hand += 1
+                else:
+                    other += 1
+                    if len(ex) < 3:
+                        ex.append(f"{ds}: pushed {e['new']:g} ({str(e['ts'])[5:16]}, {e.get('kind')}) now {have:g}")
+        print(f"   {rt:8} {ok + hand + other:3d} nights checked (picture of {snap_day}): same as pushed {ok}; different and 'set by you' {hand}; different and not hand-set {other}" + (f"  e.g. {'; '.join(ex)}" if ex else ""))
+    print("\nNote: the *ALL list is not in the saved pictures (they keep only GEL and the EUR list), so a difference between EUR and *ALL cannot be seen from here.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
