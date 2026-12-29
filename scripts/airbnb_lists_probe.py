@@ -101,9 +101,13 @@ def main():
     for r in with_check[-4:]:
         a = r["airbnb_lists"]
         rooms = a.get("rooms") or {}
-        print(f"   {str(r.get('ts'))[:16]} main={r.get('main_run')} urgent={r.get('urgent')} | differ {sum(x.get('differ', 0) for x in rooms.values())}, set equal {a.get('mirrored')}, hand-set left {sum(x.get('hand_set', 0) for x in rooms.values())}, 28 Dec-7 Jan left {sum(x.get('new_year', 0) for x in rooms.values())}, capped {a.get('capped')} | note: {a.get('note')}")
+        tot = lambda k: sum(x.get(k, 0) for x in rooms.values())   # noqa: E731
+        print(f"   {str(r.get('ts'))[:16]} main={r.get('main_run')} urgent={r.get('urgent')} | differ {tot('differ')}: your USD price copied into EUR and the night set by you {tot('adopted_all')}, your EUR price copied into *ALL {tot('copied_eur')}, "
+              f"changed in both and different (left as they are) {tot('both_changed')}, no last push known {tot('no_last_push')}, 28 Dec-7 Jan left {tot('new_year')} | capped {a.get('capped')} / hand prices capped {a.get('adopt_capped')} | note: {a.get('note')}")
         for rt, x in sorted(rooms.items()):
-            print(f"        {rt:8} checked {x.get('checked')} differ {x.get('differ')} set equal {x.get('mirrored')} (engine wrote {x.get('with_engine_write')}, missing value {x.get('no_value')})")
+            print(f"        {rt:8} checked {x.get('checked')} differ {x.get('differ')} USD-to-EUR {x.get('adopted_all')} EUR-to-*ALL {x.get('copied_eur')} both-changed {x.get('both_changed')} (engine wrote {x.get('with_engine_write')}, missing value {x.get('no_value')})")
+        for x in (a.get("both_changed") or [])[:10]:
+            print(f"        BOTH CHANGED, LEFT AS THEY ARE: {x}")
         af = a.get("after") or {}
         print(f"      READ BACK AFTER THE PUSH: {af.get('checked')} night(s) checked, {af.get('differ')} still differ {af.get('note') or ''}")
         for rt, x in sorted((af.get('examples') or {}).items()):
