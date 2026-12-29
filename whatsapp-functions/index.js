@@ -41,7 +41,7 @@ const { languageHintLines } = require('./languageHint');
 const { loadLiveStay, liveContextLines, checkinOpenWithLiveData } = require('./liveData');
 const { CONFIG_DEFAULTS, tbilisiHour, resolveEffectiveMode, buildModeContext, timingSettings, replyDelaySeconds } = require('./botModes');
 const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCachedSystem, formatUsage } = require('./claudeClient');
-const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply } = require('./availability');
+const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply, onlyDatesQuestion } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
 const { COLLECTION: EXTENSIONS_COLLECTION, extendMode, isOfferText } = require('./stayExtension');
 const { recordOffer, handleAgreement, loadFacts } = require('./stayExtensionBot');
@@ -1336,7 +1336,12 @@ exports.whatsappBotWorker = onRequest(
         }
         if (name !== CHECK_AVAILABILITY_TOOL.name) return { ok: false, error: `unknown tool ${name}` };
         const guestTexts = history.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join(' ')));
-        const { query, result, summary, staleMinutes: age } = await runAvailabilityTool(input, { load: () => loadAvailabilityData(db), guestTexts });
+        const { query, result, summary, staleMinutes: age } = await runAvailabilityTool(input, {
+          load: () => loadAvailabilityData(db),
+          guestTexts,
+          // What the bot already asked or offered in the last 3 days: never twice.
+          assistantTexts: recentNewestFirst.filter((m) => m.role === 'assistant' && Date.now() - (toJsDate(m.timestamp)?.getTime() || 0) < 3 * 24 * 3600 * 1000).map((m) => m.content),
+        });
         console.log(`whatsappBotWorker: check_availability ${query.checkIn} to ${query.checkOut}, ${query.adults} adult(s), ${query.children} child(ren), kitchen ${query.kitchen}: ${summary} — for`, phone);
         toolLog.push({ name, input: query, summary });
         if (result?.replyEnglish) lastQuote = result;
@@ -1417,7 +1422,9 @@ exports.whatsappBotWorker = onRequest(
       const toPlan = (raw) => {
         const p = capMediaResend(parseAiReply(raw), recentNewestFirst.filter((m) => m.role === 'assistant').map((m) => m.content));
         if (!p.text) return p;
-        const text = dropVoiceReplyWhenTextSent(enforceQuoteReply(enforceExtensionReply(p.text, lastExtension?.result), lastQuote), prepared.unanswered);
+        // No availability check yet, so no dates: the question is about the dates only.
+        const own = toolLog.length ? p.text : onlyDatesQuestion(p.text, recentNewestFirst.filter((m) => m.role === 'user').map((m) => m.content));
+        const text = dropVoiceReplyWhenTextSent(enforceQuoteReply(enforceExtensionReply(own, lastExtension?.result), lastQuote), prepared.unanswered);
         // The extension reply's owner alert is sent in code below (with the
         // nights), so an [ESCALATE] the model added is not a second alert.
         // `extension`: the owner alert goes out after the send, also when a guard changed the wording (night).
