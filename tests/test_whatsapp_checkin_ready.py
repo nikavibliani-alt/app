@@ -3,10 +3,12 @@
 Run: python3 -m unittest tests/test_whatsapp_checkin_ready.py
 """
 
+import datetime
 import os
 import sys
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -38,6 +40,30 @@ class RoomReadyExclusionTest(unittest.TestCase):
     def test_empty(self):
         self.assertFalse(wcr.room_ready_excluded(''))
         self.assertFalse(wcr.room_ready_excluded(None))
+
+
+
+class RoomReadyCutoffTest(unittest.TestCase):
+    """Owner, 30 Dec 2026: never after 15:00 Tbilisi time (GitHub often starts this job hours late)."""
+
+    def run_at(self, hour, minute=0):
+        now = datetime.datetime(2027, 2, 10, hour, minute)
+        db = mock.MagicMock()
+        db.collection.return_value.where.return_value.stream.return_value = []
+        with mock.patch.object(wcr, 'tbilisi_now', return_value=now), \
+                mock.patch.object(wcr, 'init_firestore', return_value=db) as init, \
+                mock.patch.object(wcr, 'send_whatsapp_text') as send:
+            wcr.main()
+        self.assertFalse(send.called)
+        return init.called
+
+    def test_from_15_nothing_is_read_or_sent(self):
+        for hour, minute in ((15, 0), (19, 30), (22, 30), (23, 59)):
+            self.assertFalse(self.run_at(hour, minute), (hour, minute))
+
+    def test_before_15_runs_as_before(self):
+        for hour, minute in ((0, 0), (9, 0), (14, 59)):
+            self.assertTrue(self.run_at(hour, minute), (hour, minute))
 
 
 if __name__ == '__main__':

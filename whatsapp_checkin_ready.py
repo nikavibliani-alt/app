@@ -8,6 +8,9 @@ For every reservation checking in today (Tbilisi time):
   - Check if hk_status/{roomCode}_{today} has done=True
   - If yes and not already notified, send "room ready" message to the guest's WhatsApp
 
+Never from 15:00 Tbilisi time on (owner, 30 Dec 2026): the guest may be inside already, and GitHub
+often starts this job hours late. Same hour as whatsapp-functions/roomReadyDate.js.
+
 Requires env vars:
   FIREBASE_SERVICE_ACCOUNT  — base64-encoded service account JSON
   META_ACCESS_TOKEN         — Meta Graph API access token
@@ -23,6 +26,7 @@ META_ACCESS_TOKEN    = os.environ.get('META_ACCESS_TOKEN', '')
 META_PHONE_NUMBER_ID = os.environ.get('META_PHONE_NUMBER_ID', '')
 META_SEND_URL        = 'https://graph.facebook.com/v19.0/{phone_number_id}/messages'
 TZ_OFFSET_HOURS      = 4  # UTC+4 (Tbilisi)
+ROOM_READY_UNTIL_HOUR = 15  # Tbilisi time
 
 ROOM_READY_MESSAGE   = (
     'Your unit is ready and you can check in early. '
@@ -120,6 +124,10 @@ def main():
         f'utc={datetime.datetime.utcnow().isoformat()}  '
         f'tbilisi_date={today}'
     )
+
+    if tbilisi_now().hour >= ROOM_READY_UNTIL_HOUR:
+        print(f'After {ROOM_READY_UNTIL_HOUR}:00 in Tbilisi: no room-ready messages are sent.')
+        return
 
     db = init_firestore()
 

@@ -212,6 +212,10 @@ XCV (`xcv-`) rooms (`isRoomReadyExcluded` in `roomReadyDate.js`); the daily
 fallback `whatsapp_checkin_ready.py` skips the same rooms. Shartava and Freedom
 Square rooms still get it.
 
+It is sent only for a Done pressed before 15:00 Tbilisi time on the arrival day
+(owner, 30 Dec 2026; `isBeforeRoomReadyCutoff`). From 15:00 nothing is sent, by
+the function or by the daily fallback, which GitHub often starts hours late.
+
 ## Urgent issues (lockout, flooding, security)
 
 Two scenarios page the owner **immediately**, regardless of bot mode or time

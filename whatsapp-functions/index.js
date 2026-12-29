@@ -1,6 +1,6 @@
 const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
-const { isRoomReadyDateToday, isRoomReadyExcluded } = require('./roomReadyDate');
+const { isRoomReadyDateToday, isRoomReadyExcluded, isBeforeRoomReadyCutoff } = require('./roomReadyDate');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
@@ -1827,6 +1827,12 @@ exports.roomReadyNotification = onDocumentWritten(
     // day done, which messaged a guest arriving 6 days later.
     if (!isRoomReadyDateToday(date)) {
       console.log(`roomReadyNotification: skipped: future date (${roomCode} / ${date}, not today)`);
+      return;
+    }
+
+    // Never from 15:00 on (owner, 30 Dec 2026): the guest may be inside already.
+    if (!isBeforeRoomReadyCutoff()) {
+      console.log(`roomReadyNotification: skipped: after 15:00 (${roomCode} / ${date})`);
       return;
     }
 

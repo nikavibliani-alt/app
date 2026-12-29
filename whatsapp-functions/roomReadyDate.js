@@ -12,6 +12,15 @@ function isRoomReadyDateToday(date, nowMs = Date.now()) {
 }
 
 /**
+ * Never from 15:00 Tbilisi time on (owner, 30 Dec 2026): check-in is open by then and the guest may be
+ * inside already. whatsapp_checkin_ready.py applies the same hour.
+ */
+const ROOM_READY_UNTIL_HOUR = 15;
+function isBeforeRoomReadyCutoff(nowMs = Date.now()) {
+  return new Date(nowMs + 4 * 3600 * 1000).getUTCHours() < ROOM_READY_UNTIL_HOUR;
+}
+
+/**
  * No "room ready" message for Orbeliani (orb-*), VGL (vgl-*) and XCV (xcv-*) rooms.
  * Shartava and Freedom Square (tab-*) keep getting it. whatsapp_checkin_ready.py
  * (the daily fallback) applies the same list.
@@ -22,4 +31,4 @@ function isRoomReadyExcluded(roomCode) {
   return NO_ROOM_READY_PREFIXES.some((p) => code.startsWith(p));
 }
 
-module.exports = { tbilisiToday, isRoomReadyDateToday, isRoomReadyExcluded, NO_ROOM_READY_PREFIXES };
+module.exports = { tbilisiToday, isRoomReadyDateToday, isRoomReadyExcluded, isBeforeRoomReadyCutoff, NO_ROOM_READY_PREFIXES };
