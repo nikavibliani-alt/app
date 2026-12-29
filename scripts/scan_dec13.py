@@ -490,8 +490,108 @@ def sec_currency(c):
             print(f"   {name}: reads 'reservations' collection: {'reservations' in t}; reads debit: {'debit' in t}; reads firestore at all: {'firestore' in t.lower()}")
 
 
+# ======================================================================================================================
+# 7. follow-ups: pauses in the XCV drops, hand price restore, the quiet dates after New Year, the weekly reports
+# ======================================================================================================================
+
+def sec_fixes2(c):
+    print("--- WHY DID THE DROPS PAUSE? Every decision (written or held back) for three XCV nights, 16-29 Dec ---")
+    for rt, cur, ds in (("XCV_2", "GEL", "2027-01-27"), ("XCV_2", "USD", "2027-01-23"), ("XCV_1", "USD", "2027-01-12")):
+        evs = sorted([e for e in c.ev_by_date(ds) if e.get("rt") == rt and e.get("currency") == cur and "2026-12-16" <= str(e.get("ts"))[:10] <= c.today], key=lambda e: str(e["ts"]))
+        print(f"\n   {rt} {cur} {ds}: {len(evs)} decisions")
+        last_day = None
+        for e in evs:
+            day = str(e["ts"])[:10]
+            print(f"      {str(e['ts'])[5:16]} {'WRITTEN' if e.get('written') else 'held   '} {e.get('old')}->{e.get('new')} {str(e.get('kind')):8} d-{e.get('days_out')} main={e.get('main_run')} | blocked: {str((e.get('blocked') or [''])[0])[:90]} | {str(e.get('reason'))[:100]}")
+    print("\n   DAILY RECORD 'why' for XCV_2 GEL 2027-01-27, one line per day:")
+    for dd in days("2026-12-16", c.today):
+        r = c.daily("XCV_2", dd).get("2027-01-27|GEL") or {}
+        if r:
+            print(f"      {dd[5:]} kind={r.get('kind')} new={r.get('new')} target={r.get('target')} status={r.get('status')} | {' / '.join(str(w) for w in (r.get('why') or [])[-2:])[:200]}")
+
+    print("\n--- CANCELLATIONS OF SINGLE-UNIT ROOMS SINCE 13 DEC AND WHAT PRICE THE NIGHTS HAD ---")
+    be = [x.to_dict() or {} for dd in days(CUT, c.today) for x in c.db.collection("pmslog_booking_events").where("day", "==", dd).stream()]
+    for e in sorted([e for e in be if e.get("event") == "cancellation" and (c.live_rts.get(e.get("rt")) or {}).get("units") == 1], key=lambda e: str(e.get("day"))):
+        rt, a, b = e["rt"], e.get("checkin"), e.get("checkout")
+        print(f"\n   {rt} stay {a} -> {b} ({e.get('nights')} nights), booked on {e.get('booked_on')}, cancellation seen {e.get('day')}, channel {e.get('channel')}, price per night {e.get('price_per_night')} {e.get('currency')}")
+        for ds in days(a, (d_(b) - timedelta(days=1)).isoformat())[:3]:
+            for cur in c.live_rts[rt].get("currencies", []):
+                seq = []
+                for dd in days((d_(e.get("booked_on") or a) - timedelta(days=1)).isoformat(), min(c.today, (d_(e["day"]) + timedelta(days=2)).isoformat())):
+                    r = c.daily(rt, dd).get(f"{ds}|{cur}")
+                    if r:
+                        seq.append(f"{dd[5:]}:{r.get('kind')}/{r.get('mh') if r.get('mh') is not None else r.get('new')}")
+                print(f"      night {ds} {cur}: " + " ".join(seq[:14]))
+        st = c.db.collection("pricing_engine_state").document(f"live_{rt}").get().to_dict() or {}
+        data = (st.get("data") or {})
+        for ds in days(a, (d_(b) - timedelta(days=1)).isoformat())[:2]:
+            for cur, s_ in ((data.get(ds) or {}).items()):
+                if isinstance(s_, dict):
+                    print(f"      state now {ds} {cur}: manual_until={'yes' if s_.get('manual_until') else 'no'} hand_price={s_.get('hand_price')} manual_price={s_.get('manual_price')}")
+
+
+def sec_after(c):
+    print("THE QUIET DATES AFTER NEW YEAR: nights from 8 Jan to 28 Feb 2027, per room, from the newest saved picture; plus hand edits and bookings that touch them")
+    stays = c.stays()
+    hand = [r for r in sd.hand_edits(c) if not r["typed_on_page"] and r["edit_day"] >= CUT and r["date"] >= "2027-01-08"]
+    for rt in ["XCV_1", "XCV_2"] + [x for x in sorted(c.live_rts) if x not in ("XCV_1", "XCV_2")]:
+        e1 = latest_snap_day(c, rt)
+        u = c.live_rts[rt]["units"]
+        nn = snap_nights(c, rt, e1)[0] if e1 else {}
+        for label, a, b in (("8-31 Jan", "2027-01-08", "2027-01-31"), ("1-28 Feb", "2027-02-01", "2027-02-28")):
+            win = [ds for ds in days(a, b) if ds in nn]
+            if not win:
+                continue
+            free = sum((nn[ds] or {}).get("free") or 0 for ds in win)
+            full = sum(1 for ds in win if (nn[ds] or {}).get("free") == u)
+            cur = c.live_rts[rt]["currencies"][0]
+            P = [nn[ds][cur] for ds in win if nn[ds].get(cur)]
+            mins = [c.limits(rt, cur, ds).get("min") for ds in win if nn[ds].get(cur)]
+            atmin = sum(1 for p, m in zip(P, mins) if m and p <= m * 1.03)
+            bk = [s for s in stays if s["rt"] == rt and s.get("created") and s["created"] >= CUT and s["checkin"] <= b and s["checkout"] > a]
+            nights_bk = sum(len([ds for ds in win if s["checkin"] <= ds < s["checkout"]]) for s in bk)
+            h = [r for r in hand if r["rt"] == rt and a <= r["date"] <= b]
+            print(f"   {rt:8} {label:8} {len(win):2d} nights, {free} of {u * len(win)} unit-nights free ({free / (u * len(win)):.0%}), fully empty nights {full}; {cur} median {med(P):g}, at/near minimum {atmin}; bookings made since 13 Dec touching them: {len(bk)} ({nights_bk} nights); hand edits since 13 Dec: {len(h)}"
+                  + (f" (average {ptxt(avg([(r['user'] - r['engine']) / r['engine'] for r in h if r['engine']]))})" if h else ""))
+    print("\n   HAND EDITS ON NIGHTS FROM 8 JAN (since 13 Dec):")
+    for r in sorted(hand, key=lambda r: (r["rt"], r["date"], r["cur"])):
+        print(f"      {r['rt']:7} {r['date']} {r['cur']} edited {r['edit_day'][5:]} (d-{r['days_before']}): engine {money(r['engine'], r['cur'])} -> you {money(r['user'], r['cur'])} ({fp((r['user'] - r['engine']) / r['engine'] if r['engine'] else None)}) | {c.season(r['date'])} min {money(r['min'], r['cur'])} | {'BOOKED ' + r['booked'][5:] if r['booked'] else 'not booked yet'}")
+
+
+def sec_weekly(c):
+    for wk in ("2026-W51", "2026-W52"):
+        snap = c.db.collection("pricing_weekly").document(wk).get()
+        d = snap.to_dict() or {}
+        rep = d.get("report") or {}
+        print(f"\n=== {wk}: {d.get('from')} to {d.get('to')}, saved {str(d.get('ts'))[:19]}; ai calls {d.get('ai_calls')}; whatsapp {str(d.get('whatsapp'))[:160]}")
+        print(f"   report keys: {sorted(rep)}")
+        for k in ("headline", "headline_by", "headline_note", "check_headline", "checked"):
+            if k in rep:
+                print(f"   {k}: {str(rep[k])[:600]}")
+        for k in ("worked", "didnt", "upgrades", "edited", "removed", "draft_items"):
+            v = rep.get(k)
+            if isinstance(v, list):
+                print(f"   {k}: {len(v)} item(s)")
+                for it in v[:14]:
+                    print(f"      - {str(it)[:520]}")
+            elif v is not None:
+                print(f"   {k}: {str(v)[:300]}")
+        nums = d.get("numbers") or {}
+        print(f"   numbers keys: {sorted(nums)[:30]}")
+        allr = nums.get("all") or {}
+        print(f"   numbers.all: " + ", ".join(f"{k}={v}" for k, v in list(allr.items())[:40] if not isinstance(v, (dict, list))))
+        rooms = nums.get("rooms") or {}
+        a, b = d.get("from"), d.get("to")
+        again = wn.build(sd.load_period(c, a, b), a, b)
+        print(f"   RECOMPUTED NOW vs STORED (bookings made / nights sold / avg sold price per room):")
+        for rt in sorted(c.live_rts):
+            st_, re_ = rooms.get(rt, {}), again["rooms"].get(rt, {})
+            print(f"      {rt:8} stored {st_.get('bookings_made')}/{st_.get('nights_sold')}/{st_.get('avg_sold_price_gel')}   recomputed {re_.get('bookings_made')}/{re_.get('nights_sold')}/{re_.get('avg_sold_price_gel')}")
+
+
 SECTIONS = {"hands": ("1. HAND EDITS", sec_hands), "fixes": ("2. DID THE 13 DEC FIXES WORK", sec_fixes), "results": ("3. RESULTS PER ROOM", sec_results),
-            "health": ("4. HEALTH", sec_health), "status": ("5. JANUARY-FEBRUARY STATUS", sec_status), "currency": ("6. CURRENCY CHECK", sec_currency)}
+            "health": ("4. HEALTH", sec_health), "status": ("5. JANUARY-FEBRUARY STATUS", sec_status), "currency": ("6. CURRENCY CHECK", sec_currency),
+            "fixes2": ("7a. PAUSES AND CANCELLATIONS", sec_fixes2), "after": ("7b. QUIET DATES AFTER NEW YEAR", sec_after), "weekly": ("7c. WEEKLY REPORTS", sec_weekly)}
 
 
 def main():
