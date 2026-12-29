@@ -128,6 +128,12 @@ def main(task, dry):
     if task == "scan_dec2":
         import scan_dec2 as m
         return m.main()
+    if task == "quiet_dates_change":
+        import quiet_dates_change as m
+        return m.main(flag)
+    if task == "quiet_dates_undo":
+        import quiet_dates_change as m
+        return m.main(flag + ["--undo"])
     if task == "scan_dec13":
         import scan_dec13 as m
         return m.main()
