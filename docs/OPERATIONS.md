@@ -110,3 +110,19 @@ must not deploy at all.
 
 - Guest: https://app.maxelaapartments.com/checkin-guest.html
 - Admin: https://app.maxelaapartments.com/checkin-admin.html
+
+## Family elevator page (`/family?k=KEY`)
+
+A page for family that shows only the elevator code and QR. Kept apart from everything else on purpose.
+
+- Page: `family.html` (one file, loads nothing else; its hosting headers wall it off). Function: `familypage-functions/`
+  (codebase `familypage`). Admin card: Elevator tab, "Family link" / "New family link".
+- The function runs as `familypage@sleepy-5c962.iam.gserviceaccount.com`. Its only role is `roles/datastore.user` with a
+  condition limiting it to the `familypage` Firestore database (the link's key and when it was last opened). It reads the
+  code from the open `/elevator_code`, so it needs no other permission. Do not give this account anything else, and do
+  not put anything else in that database.
+- Deploy: `firebase deploy --only functions:familypage --project sleepy-5c962`. Its database rules:
+  `firebase deploy --config firebase.familypage.json --only firestore --project sleepy-5c962`. It has its own settings
+  file on purpose: listing a second database in `firebase.json` changes how the main rules are tested and deployed.
+- Link seen by the wrong people: press "New family link"; the old one stops at once.
+- Tests: `node --test` in `familypage-functions/`; `tests/family-page/`.

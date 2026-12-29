@@ -286,6 +286,11 @@ html.standalone-hk.hk-authed #hk-pin-screen{display:none!important;}
 .elev-msg{font-size:13px;margin-top:10px;min-height:20px;}
 .elev-msg.ok{color:var(--green);}
 .elev-msg.err{color:var(--red);}
+.fam-title{font-size:15px;font-weight:600;margin-bottom:4px;}
+.fam-text,.fam-state{font-size:13px;line-height:1.5;color:var(--muted);}
+.fam-state{margin:10px 0;color:var(--ink);}
+.fam-url{width:100%;height:44px;padding:0 12px;margin-bottom:10px;border:1.5px solid var(--line);border-radius:var(--rs);font-size:16px;background:var(--surface);color:var(--ink);}
+.fam-row{display:flex;gap:8px;}
 #detail,#apt-editor-overlay,#req-detail,#gp-editor-overlay{position:fixed;inset:0;background:var(--bg);z-index:200;display:none;flex-direction:column;max-width:480px;margin:0 auto;overflow-y:auto;}
 #apt-editor-overlay{z-index:210;}
 #hr-editor-overlay{position:fixed;inset:0;background:var(--bg);z-index:215;display:none;flex-direction:column;max-width:480px;margin:0 auto;overflow-y:auto;}
@@ -836,7 +841,7 @@ html.inbox-typing #main-nav{display:none}
         <div class="app-header__titles">
           <div class="app-header__row" style="margin:0;padding:0;border:none">
             <div class="app-title" id="header-title">Stay</div>
-            <span class="app-badge" id="app-version-badge">Build 1022 · Live</span>
+            <span class="app-badge" id="app-version-badge">Build 1023 · Live</span>
           </div>
           <div class="app-sub" id="header-sub">Schedule &amp; guests</div>
         </div>
@@ -876,6 +881,16 @@ html.inbox-typing #main-nav{display:none}
       <div class="field"><label>QR value</label><input id="elev-qr-input" inputmode="numeric" placeholder="Paste decoded QR numbers" autocomplete="off"></div>
       <button class="btn btn-primary" style="width:100%" id="elev-save" onclick="updateElevator()">Update code</button>
       <div class="elev-msg" id="elev-msg"></div>
+    </div>
+    <div class="card" id="family-card">
+      <div class="fam-title">Family link</div>
+      <div class="fam-text">A page that shows only the elevator code. Anyone who has the link can open it.</div>
+      <div class="fam-state" id="fam-state">Loading</div>
+      <input class="fam-url" id="fam-url" readonly hidden aria-label="Family link">
+      <div class="fam-row">
+        <button type="button" class="btn btn-primary" id="fam-copy" onclick="familyCopy()" disabled>Copy link</button>
+        <button type="button" class="btn" id="fam-new" onclick="familyNew()" disabled>New family link</button>
+      </div>
     </div>
   </div>
 
@@ -5112,7 +5127,7 @@ window.switchTab=function(tab){
   if(tab!=='inbox')document.documentElement.classList.remove('inbox-typing');
   if(tab==='inbox')showInboxTab();
   if(tab==='stay')renderStay();
-  if(tab==='elevator')renderElevator();
+  if(tab==='elevator'){renderElevator();openFamilyLink();}
   if(tab==='requests')loadAndRenderRequests();
   if(tab==='apts'||tab==='guestsettings'){_aptsGuestLast=tab;renderAptsGuestSwitch();}
   if(tab==='apts')renderAptsList();
@@ -7749,6 +7764,55 @@ function renderElevator(){
   if(qinp&&document.activeElement!==qinp)qinp.value=qr||'';
   document.getElementById('nav-elev')?.classList.toggle('has-alert',fr.cls==='old');
 }
+
+/* ---------- the family's link to the elevator page. It has its own small database ("familypage") with nothing else in
+   it, because the page's function may read that one and nothing else. Owner only (familypage.rules). ---------- */
+const FAMILY_URL='https://app.maxelaapartments.com/family?k=';
+let _familyDb=null,_familyLink,_familyOpened=null,_familyFailed=false,_familyStop=null,_familyBusy=false;
+function openFamilyLink(){
+  if(_familyStop)return;
+  _familyDb=_familyDb||getFirestore(fb,'familypage');
+  _familyFailed=false;
+  const fail=()=>{_familyFailed=true;_familyStop?.();_familyStop=null;renderFamilyLink();};
+  const a=onSnapshot(doc(_familyDb,'family','link'),{includeMetadataChanges:true},s=>{
+    if(!s.exists()&&s.metadata.fromCache)return;   // offline: not in this phone's memory does not mean there is no link
+    _familyLink=s.exists()?s.data():null;renderFamilyLink();
+  },fail);
+  const b=onSnapshot(doc(_familyDb,'family','log'),s=>{_familyOpened=s.exists()?s.data().lastOpenedAt:null;renderFamilyLink();},()=>{});
+  _familyStop=()=>{a();b();};
+  renderFamilyLink();
+}
+function renderFamilyLink(){
+  const state=document.getElementById('fam-state');
+  if(!state)return;
+  const date=t=>t?.toDate?t.toDate():t||null;
+  const when=t=>new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tbilisi'});
+  const key=_familyLink?.key;
+  const made=date(_familyLink?.createdAt),opened=date(_familyOpened);
+  if(_familyFailed)state.textContent='Could not load the family link. Open this tab again to retry.';
+  else if(_familyLink===undefined)state.textContent='Loading';
+  else if(!key)state.textContent='No link yet. Make one, then send it to your family.';
+  else state.textContent='Link is ready'+(made?', made '+when(made):'')+'. '+(opened&&made&&opened>=made?'Last opened '+when(opened)+'.':'Not opened yet.');
+  document.getElementById('fam-copy').disabled=!key||_familyBusy||_familyFailed;
+  document.getElementById('fam-new').disabled=_familyLink===undefined||_familyBusy||_familyFailed;
+  const url=document.getElementById('fam-url');
+  if(!key)url.hidden=true;else if(!url.hidden)url.value=FAMILY_URL+key;
+}
+window.familyCopy=async function(){
+  const key=_familyLink?.key;
+  if(!key)return;
+  const url=document.getElementById('fam-url');
+  try{await navigator.clipboard.writeText(FAMILY_URL+key);url.hidden=true;toast('Link copied');}
+  catch(e){url.value=FAMILY_URL+key;url.hidden=false;url.focus();url.select();toast('Press and hold the link to copy it');}
+};
+window.familyNew=async function(){
+  if(_familyLink?.key&&!confirm('Make a new link? The old one stops working at once.'))return;
+  const key=btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  _familyBusy=true;renderFamilyLink();
+  try{await setDoc(doc(_familyDb,'family','link'),{key,createdAt:serverTimestamp()});toast('New link ready. Copy it and send it.');}
+  catch(e){toast('Not saved. Check your internet.');}
+  _familyBusy=false;renderFamilyLink();
+};
 
 async function loadElevatorOnce(){
   let rtdbData=null;
