@@ -162,7 +162,7 @@ def test_runner_saves_one_report_per_week_and_sends_one_whatsapp(monkeypatch):
     assert len(sent) == 1                                                            # same week: no second message
     d = wr.main(["--dry"], **kw)
     assert "numbers" in d
-    wr.main(["--no-send"], db=DB(), now=now, send=lambda *a: sent.append("x"), env={})
+    wr.main(["--no-send"], db=DB(), now=now, send=lambda *a: sent.append("x"), env={"ANTHROPIC_API_KEY": "k"}, analyst_client=Fake(draft()), checker_client=Fake({"headline": {"verdict": "yes"}, "items": []}))
     assert len(sent) == 1
 
 
@@ -257,7 +257,7 @@ def test_a_rerun_by_hand_without_sending_keeps_the_record_of_the_message_already
     orig = weekly_numbers.load
     weekly_numbers.load = lambda db_, now_: data
     try:
-        wr.main(["--no-send"], db=db, now=datetime(2026, 10, 12, 22, 0), analyst_client=None, env={})
+        wr.main(["--no-send"], db=db, now=datetime(2026, 10, 12, 22, 0), analyst_client=Fake(draft()), checker_client=Fake({"headline": {"verdict": "yes"}, "items": []}), env={"ANTHROPIC_API_KEY": "k"})
     finally:
         weekly_numbers.load = orig
     assert db.store["pricing_weekly"]["2026-W42"]["whatsapp"] == "2026-10-12T21:00:00"
@@ -438,3 +438,69 @@ def test_a_structured_reply_cut_off_at_the_limit_is_tried_again_longer():
             return type("M", (), {"content": [B()], "stop_reason": "max_tokens" if self.calls == 1 else "tool_use"})()
     c = Cut()
     assert ai.checker(n, {"headline": "x"}, "k", c) == full and c.calls == 2
+
+
+# ---- Airbnb amounts: MiniHotel stores them in lari (the host payout) although the reservation says USD ----
+
+def airbnb_stay(price, created="2026-10-12", ci="2026-10-13", co="2026-10-14", cur="USD"):
+    return {"rt": "M", "checkin": ci, "checkout": co, "created": created, "per_night": price, "currency": cur, "source": "airbnb"}
+
+
+def test_an_airbnb_amount_is_lari_even_when_the_reservation_says_usd():
+    assert wn._gel(100.0, "USD", {"USD": 2.5}, "airbnb") == 100.0
+    assert wn._gel(100.0, "USD", {"USD": 2.5}, "airbnb.com") == 100.0
+    assert wn._gel(40.0, "USD", {"USD": 2.5}, "booking") == 100.0                 # other channels: dollars, converted as before
+    assert wn._gel(40.0, "USD", {"USD": 2.5}) == 100.0                              # no channel given: as before
+    assert wn._gel(None, "USD", {"USD": 2.5}, "airbnb") is None
+
+
+def test_the_average_sold_price_does_not_convert_airbnb_stays_a_second_time():
+    d = sample()
+    d["fx"] = {"USD": 2.5}
+    d["stays"] = [airbnb_stay(80.0),                                                                                                                      # 80 lari
+                  {"rt": "M", "checkin": "2026-10-13", "checkout": "2026-10-14", "created": "2026-10-12", "per_night": 40.0, "currency": "USD", "source": "booking"}]   # 40 dollars = 100 lari
+    m = wn.build(d, FROM, TO)["rooms"]["M"]
+    assert m["avg_sold_price_gel"] == 90
+    n = wn.build(d, FROM, TO)
+    assert "Airbnb" in n["all"]["fx_note"] and "lari" in n["all"]["fx_note"]
+    assert "Airbnb" in wn.GUIDE["avg_sold_price_gel"]
+
+
+def test_the_owner_test_averages_use_the_same_rule():
+    d = sample()
+    d["fx"] = {"USD": 2.5}
+    d["owner_tests"] = [{"name": "t", "room": "M", "from": "2026-10-05", "to": "2026-10-12", "change": "x"}]
+    d["stays"] = [airbnb_stay(80.0, created="2026-10-07"), airbnb_stay(120.0, created="2026-10-01")]
+    t = wn.build(d, FROM, TO)["all"]["owner_tests"][0]
+    assert t["since_start"]["avg_price_gel"] == 80 and t["before"]["avg_price_gel"] == 120
+
+
+def test_an_airbnb_stay_is_judged_against_the_airbnb_dollar_list_not_the_lari_list():
+    d = sample()
+    d["limits_usd"] = lambda rt, n: (120, 90, 200)          # the Airbnb list in lari: minimum 90
+    d["stays"] = [airbnb_stay(75.0),     # payout 75 lari: the floor is 90 x 0.80 = 72, so fine (and it is under the LARI list minimum 100, which does not apply)
+                  airbnb_stay(50.0)]     # well under 72
+    m = wn.build(d, FROM, TO)["rooms"]["M"]
+    assert m["sold_below_floor_after_deals"] == 1
+    assert m["avg_floor_after_deals_gel"] == 72
+
+
+def test_an_airbnb_stay_without_a_dollar_list_is_counted_but_not_judged():
+    d = sample()
+    d["stays"] = [airbnb_stay(10.0)]
+    m = wn.build(d, FROM, TO)["rooms"]["M"]
+    assert m["bookings_made"] == 1 and m["avg_sold_price_gel"] == 10
+    assert m["sold_below_list_min"] == 0 and m["sold_below_floor_after_deals"] == 0
+
+
+def test_without_an_ai_key_no_report_is_saved_and_the_week_stays_open(monkeypatch):
+    """The Mac has no Claude key. It used to save a 'could not be made' report, which counted as done and kept the real one from being made."""
+    db = DB()
+    monkeypatch.setattr(wn, "load", lambda db, now: (sample(), FROM, TO))
+    sent = []
+    with __import__("pytest").raises(SystemExit) as e:
+        wr.main([], db=db, now=datetime(2026, 10, 12, 21, 0), send=lambda to, m: sent.append(m), env={})
+    assert "no AI key" in str(e.value)
+    assert not db.store.get("pricing_weekly") and sent == []
+    d = wr.main(["--dry"], db=db, now=datetime(2026, 10, 12, 21, 0), env={})            # the numbers-only look still works without a key
+    assert "numbers" in d

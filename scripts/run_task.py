@@ -128,6 +128,10 @@ def main(task, dry):
     if task == "scan_dec2":
         import scan_dec2 as m
         return m.main()
+    if task == "weekly_job":
+        import weekly_job as m
+        os.environ["DRY"] = "true" if flag else "false"
+        return m.main()
     if task == "quiet_dates_change":
         import quiet_dates_change as m
         return m.main(flag)

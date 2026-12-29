@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 
 PROPERTY_ID = "maxela"
 LOG_START = "2026-10-12"        # the day the price-event history log went live
+AIRBNB_PAYOUT_FLOOR = 0.80          # an Airbnb payout (lari) is judged against 80% of the Airbnb list minimum: measured payout / list on the stays since 1 Oct was 0.84 on average, the lower quarter 0.79 (to confirm on an Airbnb folio)
 DEEP = 0.02                      # a price within 2% of min / max counts as "at" it
 
 
@@ -24,10 +25,18 @@ def _days(a: str, b: str):
 FX_DEFAULT = {"USD": 2.65, "EUR": 2.95}        # lari per dollar / euro: the engine's own rates (calm_pricing.config DEFAULTS["fx"])
 
 
-def _gel(price, currency, fx):
-    """A price per night in lari. Stays paid in dollars or euros are converted at the engine's rate; an unknown currency gives None."""
+def _is_airbnb(source) -> bool:
+    return "airbnb" in str(source or "").lower()
+
+
+def _gel(price, currency, fx, source=None):
+    """A price per night in lari. Stays paid in dollars or euros are converted at the engine's rate; an unknown currency gives None.
+    Airbnb stays are the exception: MiniHotel stores their amount in lari (the host payout) although the reservation says USD
+    (checked on the stays since 1 Oct: about 2.2 times the dollar list, 0.84 of it once read as lari), so they are never converted."""
     if not isinstance(price, (int, float)) or not price:
         return None
+    if _is_airbnb(source):
+        return price
     cur = str(currency or "").upper()
     if cur == "GEL":
         return price
@@ -44,7 +53,7 @@ def _avg(xs):
 GUIDE = {
     "bookings_made": "Bookings made this week (by booking date).",
     "nights_sold": "Nights in those bookings.",
-    "avg_sold_price_gel": "Average price per night of those bookings, in lari. Bookings paid in dollars are converted at the rate in all.fx_note.",
+    "avg_sold_price_gel": "Average price per night of those bookings, in lari. Bookings paid in dollars are converted at the rate in all.fx_note. Airbnb bookings are the host payout, which MiniHotel stores in lari, so they are not converted (they are below the guest price because of Airbnb's fee and discounts).",
     "new_listing": "One entry per room that has (or had) a 'New listing: aim for minimum' rule: those dates were priced at the room's minimum on purpose to get bookings and reviews. Bookings and nights on the boosted dates (bookings made since the rule started, and this week) against the room's bookings in the 3 weeks BEFORE the rule started. Say how many days the rule has run; never claim it caused the result.",
     "owner_tests": "Tests the owner started on purpose (for example a lowered minimum). Each has the room, the dates, and bookings, nights and average price in lari for the 3 weeks BEFORE the start against the days since the start (by booking date), and per week so they can be compared fairly. Always say how many days of the test have passed: a short test proves little.",
     "totals": "The same numbers added up over all rooms (the whole property). Use these for property-wide statements.",
@@ -150,7 +159,7 @@ def _owner_tests(tests: list, stays: list, week_to: str, fx: dict) -> list:
             days = (date.fromisoformat(b) - date.fromisoformat(a)).days + 1
             ss = [s for s in stays if s["rt"] == room and s.get("created") and a <= s["created"] <= b]
             nights = sum((date.fromisoformat(s["checkout"]) - date.fromisoformat(s["checkin"])).days for s in ss)
-            prices = [p for p in (_gel(s.get("per_night"), s.get("currency"), fx) for s in ss) if p]
+            prices = [p for p in (_gel(s.get("per_night"), s.get("currency"), fx, s.get("source")) for s in ss) if p]
             return {"from": a, "to": b, "days": days, "bookings": len(ss), "nights": nights, "avg_price_gel": _avg(prices),
                     "bookings_per_week": round(len(ss) / days * 7, 1) if days > 0 else None}
         out.append({"name": t.get("name"), "room": room, "change": t.get("change"), "started": start, "planned_end": t.get("to"),
@@ -175,6 +184,7 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
     be = [e for e in data.get("booking_events", []) if week_from <= e.get("day", "") <= week_to and e.get("day", "") > data.get("since", LOG_START)]
     stays = data.get("stays", [])
     limits = data.get("limits") or (lambda rt, night: None)
+    limits_usd = data.get("limits_usd") or (lambda rt, night: None)           # the Airbnb (dollar) list, in lari: what an Airbnb stay is judged against
 
     def sold_after(rt, night, since):
         return any(s["rt"] == rt and s.get("created") and s["created"] >= since and s["checkin"] <= night < s["checkout"] for s in stays)
@@ -192,6 +202,8 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
         """The biggest discount that could apply to this stay: Genius and mobile on Booking.com / Expedia stays (or a stay of unknown channel),
         last-minute only when it was booked within the last-minute window of its check-in. Airbnb and direct stays: no discount (the factor is 1)."""
         src = str(stay.get("source") or "")
+        if _is_airbnb(src):
+            return AIRBNB_PAYOUT_FLOOR                      # the payout is below the list price: Airbnb's fee and its own discounts
         if src and not any(x in src for x in ("booking", "expedia")):
             return 1.0
         f = (1 - pct("genius_pct")) * (1 - pct("mobile_pct"))
@@ -219,8 +231,8 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
         for s in new_stays:
             for night in _days(s["checkin"], (date.fromisoformat(s["checkout"]) - timedelta(days=1)).isoformat()):
                 n_nights += 1
-                lim = limits(rt, night)
-                p = _gel(s.get("per_night"), s.get("currency"), fx)
+                lim = (limits_usd if _is_airbnb(s.get("source")) else limits)(rt, night)
+                p = _gel(s.get("per_night"), s.get("currency"), fx, s.get("source"))
                 if p:
                     sold_prices.append(p)
                     all_prices.append(p)
@@ -291,7 +303,7 @@ def build(data: dict, week_from: str, week_to: str) -> dict:
     all_["owner_tests"] = _owner_tests(data.get("owner_tests") or [], stays, week_to, fx)
     all_["new_listing"] = _new_listing(data.get("new_listing_rules") or [], stays, week_from, week_to)
     usd = (fx or {}).get("USD")
-    all_["fx_note"] = f"Stays paid in dollars are converted to lari at 1 dollar = {usd:g} lari (the engine's rate)." if usd else ""
+    all_["fx_note"] = (f"Stays paid in dollars are converted to lari at 1 dollar = {usd:g} lari (the engine's rate). Airbnb stays are not converted: MiniHotel stores the Airbnb payout in lari." if usd else "")
     um = data.get("season_unmarked") or []
     if um:
         from calm_pricing import seasons as _sn
@@ -458,6 +470,13 @@ def load(db, now: datetime) -> dict:
         cell = (((cfg.get("rules") or {}).get(rt) or {}).get("GEL") or {}).get(season_of(night, cfg))
         return (cell["start"], cell["min"], cell["max"]) if isinstance(cell, dict) and all(k in cell for k in ("start", "min", "max")) else None
 
+    usd_rate = dict(cfg.get("fx") or FX_DEFAULT).get("USD") or FX_DEFAULT["USD"]
+
+    def limits_usd(rt, night):
+        """The Airbnb (dollar) list in lari: start, minimum, maximum. Airbnb stays are judged against this, not against the lari list."""
+        cell = (((cfg.get("rules") or {}).get(rt) or {}).get("USD") or {}).get(season_of(night, cfg))
+        return tuple(cell[k] * usd_rate for k in ("start", "min", "max")) if isinstance(cell, dict) and all(k in cell for k in ("start", "min", "max")) else None
+
     wd, wd_why = {}, {}
     for d in days:
         snap = db.collection("pricing_watchdog_days").document(d).get()
@@ -510,7 +529,7 @@ def load(db, now: datetime) -> dict:
     cancel_class = changed_cancellations(db, by_day("pmslog_booking_events"))
     return {"price_events": by_day("pmslog_price_events"), "booking_events": by_day("pmslog_booking_events"),
             "runs": by_day("pricing_calm_runs"), "watchdog_days": wd, "watchdog_why": wd_why, "owner_tests": owner_tests, "new_listing_rules": nl_rules, "stays": sc.priced_stays(db, today, back_days=120), "fx": dict(cfg.get("fx") or FX_DEFAULT), "deals": deals,
-            "limits": limits, "cancel_class": cancel_class, "season_changes": season_changes, "season_unmarked": season_unmarked, "scorecard": ssum.to_dict() if ssum.exists else {},
+            "limits": limits, "limits_usd": limits_usd, "cancel_class": cancel_class, "season_changes": season_changes, "season_unmarked": season_unmarked, "scorecard": ssum.to_dict() if ssum.exists else {},
             "twin_results": [d.to_dict() or {} for d in db.collection("pricing_twin_results").stream()],
             "events": [dict(d.to_dict() or {}, date=(d.to_dict() or {}).get("date") or d.id.replace("event_", "")) for d in db.collection("pricing_events").stream()],
             "room_ids": sorted((ps.ROOM_TYPES or {}).keys()), "since": first_log_day(db)}, week_from, week_to

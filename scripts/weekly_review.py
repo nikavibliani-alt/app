@@ -52,6 +52,7 @@ def main(argv=None, db=None, now=None, send=None, analyst_client=None, checker_c
     if args.dry:
         print("Totals:", numbers.get("totals"))
         print("Average sold price per room (lari):", {k: v.get("avg_sold_price_gel") for k, v in sorted(numbers["rooms"].items())})
+        print("Sold below the list minimum / below the floor after discounts, per room:", {k: (v.get("sold_below_list_min"), v.get("sold_below_floor_after_deals")) for k, v in sorted(numbers["rooms"].items())})
         print("Same-day drops per room (drops / nights / booked same day):", {k: (v.get("same_day_price_drops"), v.get("same_day_nights_lowered"), v.get("same_day_nights_lowered_then_booked")) for k, v in sorted(numbers["rooms"].items())})
         print("Watchdog red days and why:", numbers["all"].get("watchdog_red_day_reasons"))
         print("Owner tests:", numbers["all"].get("owner_tests"))
@@ -61,8 +62,8 @@ def main(argv=None, db=None, now=None, send=None, analyst_client=None, checker_c
     if api or analyst_client:
         report = weekly_ai.review(numbers, api, analyst_client, checker_client)
     else:
-        report = {"headline": "The written report could not be made (no AI key); the numbers are below.", "removed": [], "edited": 0, "checked": False,
-                  **{n: [] for n in weekly_ai.LISTS}}
+        # No Claude key here (the Mac has none): save nothing and set no marker, so a job that has the key can still make this week.
+        raise SystemExit("no AI key here: the weekly report is not made and nothing is saved; it is made by the GitHub weekly job")
     doc = {"property_id": wn.PROPERTY_ID, "stream": "weekly", "week_key": key, "from": week_from, "to": week_to, "ts": now.isoformat(),
            "numbers": numbers, "report": report, "ai_calls": 0 if not (api or analyst_client) else (2 if report.get("checked") else 1), "whatsapp": None}
     ref = db.collection("pricing_weekly").document(key)
