@@ -92,6 +92,24 @@ def main():
                     if len(ex) < 3:
                         ex.append(f"{ds}: pushed {e['new']:g} ({str(e['ts'])[5:16]}, {e.get('kind')}) now {have:g}")
         print(f"   {rt:8} {ok + hand + other:3d} nights checked (picture of {snap_day}): same as pushed {ok}; different and 'set by you' {hand}; different and not hand-set {other}" + (f"  e.g. {'; '.join(ex)}" if ex else ""))
+    print("\nD. THE NEWEST RUNS' OWN CHECK OF THE TWO AIRBNB LISTS (saved by the runner since 29 Dec: per room counts, and after the push one real EUR / *ALL pair per room)")
+    st = db.collection("mac_runner").document("status").get().to_dict() or {}
+    print(f"   Mac helper code version: {st.get('codeVersion')}; last price run {str((st.get('lastPrices') or {}).get('at'))[:19]} (UTC)")
+    runs = sorted((x.to_dict() or {} for x in db.collection("pricing_calm_runs").where("day", ">=", (today - timedelta(days=2)).isoformat()).stream()), key=lambda r: str(r.get("ts")))
+    with_check = [r for r in runs if r.get("airbnb_lists")]
+    print(f"   runs in the last 3 days: {len(runs)}; with the new check: {len(with_check)}")
+    for r in with_check[-4:]:
+        a = r["airbnb_lists"]
+        rooms = a.get("rooms") or {}
+        print(f"   {str(r.get('ts'))[:16]} main={r.get('main_run')} urgent={r.get('urgent')} | differ {sum(x.get('differ', 0) for x in rooms.values())}, set equal {a.get('mirrored')}, hand-set left {sum(x.get('hand_set', 0) for x in rooms.values())}, 28 Dec-7 Jan left {sum(x.get('new_year', 0) for x in rooms.values())}, capped {a.get('capped')} | note: {a.get('note')}")
+        for rt, x in sorted(rooms.items()):
+            print(f"        {rt:8} checked {x.get('checked')} differ {x.get('differ')} set equal {x.get('mirrored')} (engine wrote {x.get('with_engine_write')}, missing value {x.get('no_value')})")
+        af = a.get("after") or {}
+        print(f"      READ BACK AFTER THE PUSH: {af.get('checked')} night(s) checked, {af.get('differ')} still differ {af.get('note') or ''}")
+        for rt, x in sorted((af.get('examples') or {}).items()):
+            print(f"        {rt:8} {x.get('date')}: EUR {x.get('eur')}  *ALL {x.get('all')}")
+        for x in (af.get('differ_nights') or [])[:5]:
+            print(f"        STILL DIFFERENT {x}")
     print("\nNote: the *ALL list is not in the saved pictures (they keep only GEL and the EUR list), so a difference between EUR and *ALL cannot be seen from here.")
     return 0
 
