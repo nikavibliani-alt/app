@@ -640,6 +640,18 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         own = {k: v for k, v in own_all.items() if k.split("|")[0] in live_rts and (not only or (k.split("|")[0] in only["rooms"] and k.split("|")[1] in only["dates"]))}
         usd_rts = [rt for rt, v in live_rts.items() if "USD" in v.get("currencies", [])]
         refs = usd_refs(state, usd_rts)                      # what was last pushed / held, BEFORE this run changes the marks
+        lists_before, lists_note = None, None
+        if usd_rts:
+            try:
+                lists_before = retry_read(lambda: read_airbnb_lists(cookie, today, days, usd_rts, get=get))
+                for x in airbnb_mirror(lists_before, [], refs, live_rts, today, only)[0]:
+                    if x["kind"] == "hand_adopt":            # you changed the USD (*ALL) field: show the engine your number, so it sees a night set by you and writes nothing to it
+                        cell = inventory.get(x["rt"], {}).get(x["date"])
+                        if cell is not None and isinstance(cell.get("prices"), dict):
+                            cell["prices"]["USD"] = x["price"]
+            except Exception as e:  # noqa: BLE001
+                lists_before = None
+                lists_note = f"The Airbnb lists (*ALL and EUR) could not be read ({type(e).__name__}): this run writes its prices as usual and does not compare the two lists."
         result = run({"now": now, "inventory": inventory, "reservations": reservations, "shadow": False, "release_manual": sorted(release), "own_prices": own,
                       **({"reset": sorted(reset_rts)} if reset_rts else {}),
                       # a cancellation run never uses up the day's one lowering run, and only looks at its nights
@@ -647,14 +659,9 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
 
         writes = result["writes"]
         assert all(w["rt"] in live_rts for w in writes), "write for a room type that is not live"
-        lists_note, mirror, mirror_rep = None, [], {}
-        if usd_rts:
-            try:
-                lists_before = retry_read(lambda: read_airbnb_lists(cookie, today, days, usd_rts, get=get))
-                mirror, mirror_rep = airbnb_mirror(lists_before, writes, refs, live_rts, today, only)
-
-            except Exception as e:  # noqa: BLE001
-                lists_note = f"The Airbnb lists (*ALL and EUR) could not be read ({type(e).__name__}): this run writes its prices as usual and does not compare the two lists."
+        mirror, mirror_rep = [], {}
+        if lists_before is not None:
+            mirror, mirror_rep = airbnb_mirror(lists_before, writes, refs, live_rts, today, only)
         all_writes = writes + mirror
         payload = build_payload(all_writes)
         print(f"Calm engine LIVE {now:%Y-%m-%d %H:%M} Tbilisi | room types {sorted(live_rts)} | ok={result['ok']} | "

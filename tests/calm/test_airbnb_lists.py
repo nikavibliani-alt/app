@@ -315,7 +315,7 @@ def test_a_dry_run_shows_what_would_be_set_and_writes_nothing(http, settings_fil
     assert not [h for h in http if h[0] == "POST"]
     assert any(x.get("kind") == "hand_adopt" for x in res["mirror"])
     assert json.dumps({k: v for k, v in db.store.items() if k != "pricing_engine_state"}, sort_keys=True, default=str) == before     # nothing saved (the fake hands out its stored state object itself, so that one is judged on the night's marks)
-    assert "manual_until" not in db.store["pricing_engine_state"]["live_XCV_1"]["data"][quiet[2]]["USD"] and json.loads(marks_before) == {"USD": {"last_engine": 42.0}}
+    assert json.loads(marks_before) == {"USD": {"last_engine": 42.0}}          # (in a dry run the engine marks the night in memory only; nothing is saved)
 
 
 def test_paused_sets_nothing(http, settings_file):
@@ -335,3 +335,20 @@ def test_when_the_second_read_fails_the_run_still_writes_prices_and_says_so(http
     assert res["sent"] and [b for m, u, b in http if m == "POST" and u.endswith("/api/ScreenA")]
     run = next(iter(db.store["pricing_calm_runs"].values()))
     assert "could not be read" in run["airbnb_lists"]["note"]
+
+
+def test_a_usd_hand_price_also_wins_on_a_night_the_engine_would_have_written_this_run(http, settings_file):
+    """EUR 60 is above the maximum, so the engine writes every night. You set *ALL to 47 on one night: that night keeps your 47 in both lists, the engine's number does not win."""
+    settings_file(LIVE)
+    db = xcv_db()
+    night = (TODAY + timedelta(days=20)).isoformat()
+    seed_last_push(db, [night], price=60.0)
+    res = live.main([], db=db, get=stateful_minihotel(http, price_gel=200, price_eur=60, all_diff={night: 47}), cookie_fn=lambda: "c", now=NOW)
+    posts = [b for m, u, b in http if m == "POST" and u.endswith("/api/ScreenA")]
+    cell = night_cell(posts, night)
+    assert cell.get("EUR") == 47 and cell.get("*ALL") == 47                              # your number, in both lists
+    other = night_cell(posts, (TODAY + timedelta(days=21)).isoformat())
+    assert other.get("EUR") == other.get("*ALL") and other.get("EUR") != 47               # the other nights follow the engine, in both lists
+    st = db.store["pricing_engine_state"]["live_XCV_1"]["data"][night]["USD"]
+    assert st["manual_until"] and st["manual_price"] == 47
+    assert res["sent"]
