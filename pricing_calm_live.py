@@ -35,7 +35,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 import requests
@@ -213,18 +213,119 @@ def portals_to_push(writes: list, live_rts: dict) -> list:
 
 
 def build_payload(writes: list) -> list:
-    """Same shape as the current engine: GEL list for Booking/Expedia; EUR list (+ *ALL, as today) for Airbnb."""
+    """Same shape as the current engine: GEL list for Booking/Expedia; the Airbnb dollar number goes to MiniHotel's "EUR" list AND its "*ALL" list, always the SAME number
+    (one value, written twice, no conversion). When one night is written twice in a run (one price list), the last number wins, so a payload can never hold two numbers for one night."""
     by_rt = {}
     for w in writes:
-        rates = by_rt.setdefault(w["rt"], {}).setdefault(w["date"], [])
-        if w["currency"] == "GEL":
-            rates.append({"PriceList": "GEL", "Price": w["price"]})
-        else:
-            pl = ps.PRICE_LIST.get(w["currency"], w["currency"])
-            rates.append({"PriceList": pl, "Price": w["price"]})
-            rates.append({"PriceList": "*ALL", "Price": w["price"]})
-    return [{"roomTypeCode": rt, "Dates": [{"Date": d, "Rates": r} for d, r in sorted(dates.items())]}
-            for rt, dates in sorted(by_rt.items())]
+        by_rt.setdefault(w["rt"], {}).setdefault(w["date"], {})[w["currency"]] = w["price"]
+    out = []
+    for rt, dates in sorted(by_rt.items()):
+        items = []
+        for d, cell in sorted(dates.items()):
+            rates = []
+            if "GEL" in cell:
+                rates.append({"PriceList": "GEL", "Price": cell["GEL"]})
+            for cur, price in cell.items():
+                if cur == "GEL":
+                    continue
+                rates.append({"PriceList": ps.PRICE_LIST.get(cur, cur), "Price": price})
+                rates.append({"PriceList": "*ALL", "Price": price})
+            items.append({"Date": d, "Rates": rates})
+        out.append({"roomTypeCode": rt, "Dates": items})
+    return out
+
+
+# ---- the two Airbnb lists: read both, keep them equal ------------------------------------------------------------------------
+
+MAX_MIRROR = 300            # most nights one run sets equal; a bigger difference is reported, not "fixed" in one go
+
+
+def _new_year(ds: str) -> bool:
+    md = str(ds)[5:10]
+    return md >= "12-28" or md <= "01-07"      # 28 Dec - 7 Jan, every year: never touched here
+
+
+def read_airbnb_lists(cookie, today, days: int, room_types, get=requests.get) -> dict:
+    """{room type: {date: {"EUR": price or None, "ALL": price or None}}}: MiniHotel's "EUR" list and its "*ALL" list as they are now.
+    The engine itself reads only GEL and EUR, so it could never see these two drift apart."""
+    wanted = list(room_types)
+    params = {"rooms": ",".join(wanted), "dateFrom": today.strftime("%Y%m%d"), "dateTo": (today + timedelta(days=days)).strftime("%Y%m%d")}
+    resp = get(ps.DATA_ENDPOINT, params=params, headers=headers(cookie), timeout=30)
+    resp.raise_for_status()
+    out = {}
+    for entry in resp.json():
+        rt = entry.get("RoomTypeCode")
+        if rt not in wanted:
+            continue
+        out[rt] = {}
+        for d in entry.get("Dates", []):
+            vals = {}
+            for r in d.get("Rates") or []:
+                key = {"EUR": "EUR", "*ALL": "ALL"}.get(r.get("PriceList"))
+                if key and r.get("Price"):
+                    vals[key] = float(r["Price"])
+            out[rt][str(d["Date"]).split("T")[0]] = {"EUR": vals.get("EUR"), "ALL": vals.get("ALL")}
+    return out
+
+
+def airbnb_mirror(lists: dict, writes: list, state: dict, live_rts: dict, today, only=None):
+    """Writes that set "*ALL" equal to "EUR" on nights where they differ and the engine writes nothing itself. Returns (writes, report per room).
+    Left alone: nights from the past, 28 Dec - 7 Jan, nights set by you (the engine's own "set by you" mark), a night with a missing value.
+    A night the engine writes in this run needs nothing: its write already puts one number in both lists."""
+    iso = today.isoformat() if hasattr(today, "isoformat") else str(today)
+    engine_usd = {(w["rt"], w["date"]) for w in writes if w["currency"] == "USD"}
+    out, report = [], {}
+    for rt in sorted(lists):
+        if "USD" not in (live_rts.get(rt) or {}).get("currencies", []):
+            continue
+        rep = report.setdefault(rt, {"checked": 0, "differ": 0, "mirrored": 0, "with_engine_write": 0, "hand_set": 0, "new_year": 0, "no_value": 0})
+        for ds, cell in sorted(lists[rt].items()):
+            if ds < iso or (only and ds not in only.get("dates", [])):
+                continue
+            if (rt, ds) in engine_usd:
+                rep["with_engine_write"] += 1
+                continue
+            eur, allp = cell.get("EUR"), cell.get("ALL")
+            if eur is None or allp is None:
+                rep["no_value"] += 1
+                continue
+            rep["checked"] += 1
+            if abs(eur - allp) < 0.5:
+                continue
+            rep["differ"] += 1
+            if _new_year(ds):
+                rep["new_year"] += 1
+            elif (((state.get(rt) or {}).get(ds) or {}).get("USD") or {}).get("manual_until"):
+                rep["hand_set"] += 1
+            elif len(out) >= MAX_MIRROR:
+                report["_capped"] = True
+            else:
+                out.append({"rt": rt, "date": ds, "currency": "USD", "price": eur, "kind": "mirror"})
+                rep["mirrored"] += 1
+    return out, report
+
+
+def verify_airbnb_lists(cookie, today, days: int, room_types, written: set, get=requests.get) -> dict:
+    """After the push: read both lists again for the nights this run wrote and count where they still differ. One real example per room (the two numbers)."""
+    try:
+        lists = read_airbnb_lists(cookie, today, days, room_types, get=get)
+    except Exception as e:  # noqa: BLE001
+        return {"note": f"The lists could not be read back ({type(e).__name__})."}
+    res = {"checked": 0, "differ": 0, "missing": 0, "differ_nights": [], "examples": {}}
+    for rt, ds in sorted(written):
+        cell = (lists.get(rt) or {}).get(ds) or {}
+        eur, allp = cell.get("EUR"), cell.get("ALL")
+        if eur is None or allp is None:
+            res["missing"] += 1
+            continue
+        res["checked"] += 1
+        if abs(eur - allp) >= 0.5:
+            res["differ"] += 1
+            if len(res["differ_nights"]) < 10:
+                res["differ_nights"].append({"rt": rt, "date": ds, "eur": eur, "all": allp})
+        res["examples"].setdefault(rt, {"date": ds, "eur": eur, "all": allp})
+    res["example"] = next(iter(res["examples"].values()), None)
+    return res
 
 
 def headers(cookie: str) -> dict:
@@ -496,7 +597,16 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
 
         writes = result["writes"]
         assert all(w["rt"] in live_rts for w in writes), "write for a room type that is not live"
-        payload = build_payload(writes)
+        usd_rts = [rt for rt, v in live_rts.items() if "USD" in v.get("currencies", [])]
+        lists_note, mirror, mirror_rep = None, [], {}
+        if usd_rts:
+            try:
+                lists_before = retry_read(lambda: read_airbnb_lists(cookie, today, days, usd_rts, get=get))
+                mirror, mirror_rep = airbnb_mirror(lists_before, writes, result["state"], live_rts, today, only)
+            except Exception as e:  # noqa: BLE001
+                lists_note = f"The Airbnb lists (*ALL and EUR) could not be read ({type(e).__name__}): this run writes its prices as usual and does not compare the two lists."
+        all_writes = writes + mirror
+        payload = build_payload(all_writes)
         print(f"Calm engine LIVE {now:%Y-%m-%d %H:%M} Tbilisi | room types {sorted(live_rts)} | ok={result['ok']} | "
               f"stopped={result.get('stopped_room_types') or 'none'} | main run={result['main_run']} | "
               f"{len(writes)} price changes | {result['corrections']} min/max corrections"
@@ -520,8 +630,16 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         for d in [d for d in result["decisions"] if d["kind"] in ("move", "correction", "fill", "reset", "far_reset", "tonight", "own", "arrival", "newlisting")][:20]:
             print(f"  {d['rt']:6} {d['date']} {d['currency']}: {d['current']:.0f} -> {d['proposed']:.0f}  ({d['why'][-1]})")
 
+        if lists_note:
+            print("  " + lists_note)
+        elif usd_rts:
+            rooms = {rt: r for rt, r in mirror_rep.items() if rt != "_capped"}
+            print(f"  Airbnb lists (*ALL and EUR): {sum(r['differ'] for r in rooms.values())} night(s) differ, {len(mirror)} set equal in this run"
+                  f" | left alone: {sum(r['hand_set'] for r in rooms.values())} set by you, {sum(r['new_year'] for r in rooms.values())} on 28 Dec - 7 Jan"
+                  + (" | CAPPED: more nights differ than one run sets" if mirror_rep.get("_capped") else "")
+                  + (f" | per room set equal: {', '.join(f'{rt} {r['mirrored']}' for rt, r in sorted(rooms.items()) if r['mirrored'])}" if mirror else ""))
         report = reset_report(result, reset_rts, today) if reset_rts else None
-        portals = portals_to_push(writes, live_rts)
+        portals = portals_to_push(all_writes, live_rts)
         in_use = {p for rt_, v in live_rts.items() for p in portals_for(v, rt_)}
         pending = {p: v for p, v in read_pending(db).items() if p in in_use}
         all_portals = sorted(set(portals) | set(pending), key=VALID_PORTALS.index)
@@ -531,25 +649,34 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
             print("  Channels from an earlier failed push, sent again now: " + ", ".join(sorted(pending)) + ("  (not sent)" if args.dry else ""))
         if args.dry:
             print("Dry run: nothing written to MiniHotel, nothing saved.")
-            return {**result, "sent": False, "payload": payload, "portals": portals, "report": report}
+            return {**result, "sent": False, "payload": payload, "portals": portals, "report": report, "mirror": mirror}
         if report is not None and not report["all_ok"]:
             print("RESET STOPPED: a safety check failed; nothing written, nothing saved.")
             raise SystemExit(1)
         extra = {"hour": now.hour, "paused": paused, **({"urgent": True, "urgent_rooms": only["rooms"], "urgent_dates": only["dates"]} if only else {}), **({"reset": sorted(reset_rts)} if reset_rts else {}), "room_types": sorted(live_rts), "writes": len(writes),
-                 "far_reset": far}
+                 "far_reset": far,
+                 "airbnb_lists": {"rooms": {rt: r for rt, r in mirror_rep.items() if rt != "_capped"}, "mirrored": len(mirror), "capped": bool(mirror_rep.get("_capped")), **({"note": lists_note} if lists_note else {})}}
         if paused:
             ps.save(db, now, {}, {**result, "decisions": []}, {**extra, "note": "PAUSED: nothing written"},
                     prefix=STATE_PREFIX, daily_coll="pricing_calm_daily", runs_coll="pricing_calm_runs")
             print(f"PAUSED: {len(writes)} price changes not written.")
-            return {**result, "sent": False, "payload": payload, "portals": portals}
+            return {**result, "sent": False, "payload": payload, "portals": portals, "mirror": mirror}
 
         failed_portals = []
         if payload:
             send_prices(payload, cookie, post=post)              # raises on error: memory is then NOT saved
+            if usd_rts and not lists_note:
+                after = verify_airbnb_lists(cookie, today, days, usd_rts, {(w["rt"], w["date"]) for w in all_writes if w["currency"] == "USD"}, get=get)
+                extra["airbnb_lists"]["after"] = after
+                if "note" in after:
+                    print("  " + after["note"])
+                else:
+                    print(f"  Airbnb lists read back: {after['checked']} night(s) checked, {after['differ']} still differ"
+                          + ("".join(f" | {rt} {x['date']}: EUR {x['eur']:g}, *ALL {x['all']:g}" for rt, x in sorted(after['examples'].items())) if after["examples"] else ""))
         if all_portals and (payload or pending):
             failed_portals = push_channels(all_portals, cookie, post=post)
         resent = [p for p in all_portals if p in pending and p not in failed_portals]
-        new_pending = update_pending(pending, all_portals, failed_portals, writes, live_rts, now)
+        new_pending = update_pending(pending, all_portals, failed_portals, all_writes, live_rts, now)
         extra["failed_portals"] = failed_portals
         extra["resent_portals"] = resent
         extra["pending_portals"] = sorted(new_pending)
@@ -567,7 +694,7 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         log_price_events(db, result, now, {rt: portals_for(v, rt) for rt, v in live_rts.items()}, cfg, bool(payload))
         print(f"Written: {len(writes)} prices for {sorted({w['rt'] for w in writes})}."
               + (f" Channel push failed for {failed_portals}." if failed_portals else ""))
-        return {**result, "sent": bool(payload), "payload": payload, "portals": portals, "failed_portals": failed_portals, "report": report}
+        return {**result, "sent": bool(payload), "payload": payload, "portals": portals, "failed_portals": failed_portals, "report": report, "mirror": mirror}
 
 
 RETRY_WAITS = (30, 90)      # seconds between the three tries of a MiniHotel read

@@ -242,7 +242,7 @@ def test_how_far_ahead_is_set_per_room_type(http, settings_file):
                                   "XCV_2": {"engine": "live", "window_days": 5000}}})
     get, asked = xcv_minihotel_days()
     res = live.main(["--dry"], db=xcv_db(), get=get, cookie_fn=lambda: "c", now=NOW)
-    assert asked == [365]
+    assert set(asked) == {365}                                   # every read (prices, and the two Airbnb lists) asks for the same, widest, window
     last = {rt: max(d["days_out"] for d in res["decisions"] if d["rt"] == rt) for rt in ("XCV_1", "XCV_2")}
     assert last["XCV_1"] == 365 and last["XCV_2"] == 90          # 5000 is not allowed: 90 used
     assert res["ok"], res["alerts"]
