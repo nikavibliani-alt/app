@@ -8,7 +8,7 @@ const x = (status, over = {}) => ({ status, newCheckout: '2027-12-16', checkout:
 
 test('what each extension shows, and which buttons it has', async () => {
   const { extensionView } = await load();
-  const v = (...a) => extensionView(x(...a), T);
+  const v = (s, o) => extensionView(x(s, o), T, { automatic: true });
   assert.deepEqual(v('offered'), { label: 'Offered', tone: '', text: 'Waiting for the guest\'s answer.', actions: [] });
   assert.equal(v('agreed').text, 'The guest agreed. Next step at 14:05, unless you write in the chat.');
   assert.deepEqual(v('waiting_approval').actions, ['approve', 'decline']);
@@ -23,8 +23,8 @@ test('what each extension shows, and which buttons it has', async () => {
 
 test('a tapped button is shown as on its way, without buttons', async () => {
   const { extensionView } = await load();
-  assert.deepEqual(extensionView(x('waiting_approval', { ownerAction: 'approve' }), T).actions, []);
-  assert.match(extensionView(x('confirmed', { ownerAction: 'undo' }), T).text, /up to 2 minutes/);
+  assert.deepEqual(extensionView(x('waiting_approval', { ownerAction: 'approve' }), T, { automatic: true }).actions, []);
+  assert.match(extensionView(x('confirmed', { ownerAction: 'undo' }), T, { automatic: true }).text, /up to 2 minutes/);
   assert.deepEqual(extensionView(x('undone', { ownerAction: 'undo' }), T).label, 'Undone');
 });
 
@@ -43,4 +43,17 @@ test('an attention that never changed MiniHotel has no undo; an offer nobody ans
   assert.equal(isShown(x('offered', { offeredAtMs: T - 25 * 3600000 }), T), false);
   assert.equal(isShown(x('offered', { offeredAtMs: T - 3600000 }), T), true);
   assert.equal(isShown(x('done', { offeredAtMs: T - 9 * 86400000 }), T), true);
+});
+
+test('manual mode: what the owner has to do, no Undo while the bot can not change MiniHotel; Automatic is not available', async () => {
+  const { extensionView, EXTENSION_MODES, AUTOMATIC_AVAILABLE, modeInForce } = await load();
+  const v = extensionView(x('waiting_owner'), T);
+  assert.equal(v.label, 'Extend it');
+  assert.match(v.text, /Extend the stay in MiniHotel to 16 Dec, then run the sync/);
+  assert.deepEqual(v.actions, ['decline']);
+  assert.deepEqual(extensionView(x('confirmed'), T).actions, []);
+  assert.match(extensionView(x('owner', { reason: 'not_extended' }), T).text, /not extended/);
+  assert.equal(AUTOMATIC_AVAILABLE, require('../../whatsapp-functions/stayExtension').MINIHOTEL_ON, 'the page and the bot agree');
+  assert.deepEqual(EXTENSION_MODES.filter(m => m.available).map(m => m.id), ['off', 'manual']);
+  assert.deepEqual(['off', 'manual', 'approve', 'auto', undefined].map(modeInForce), ['off', 'manual', 'manual', 'manual', 'off']);
 });

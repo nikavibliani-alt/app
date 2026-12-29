@@ -388,6 +388,12 @@ const DECISION_CHANGES_2026_12_15 = [
 // 16 Dec 2026 (owner, from two real chats): "we" and never "the host" before the handover, "virtual assistant" only when asked, no keys at Shartava, towels, a deal the host made.
 // 29 Dec 2026 (owner): the availability conversation: only the dates first, then the tool decides whether a question is needed and gives the exact reply.
 const DECISION_CHANGES_2026_12_29 = [
+  ["Reply: We'll check and get back to you. [ESCALATE] (Georgian: შევამოწმებთ და მოგწერთ. [ESCALATE])\nThis is a normal request, not something to apologize for",
+   "Reply: I'll check on that and let you know. [ESCALATE]\nThis is a normal request, not something to apologize for"],
+  ["In Georgian too: no ბოდიშს გიხდით, no other preamble.\n",
+   "Only when replying in Georgian, use exactly: შევამოწმებ და გაგაგებინებთ. — no ბოდიშს გიხდით, no other preamble.\n"],
+  ["pay for the change in cash when you arrive. We'll check and get back to you. [ESCALATE] (In Georgian, end with: შევამოწმებთ და მოგწერთ.)",
+   "pay for the change in cash when you arrive. Let me check availability and get back to you. [ESCALATE]"],
   ["Reply: We'll check and get back to you. [ESCALATE] (Georgian: შევამოწმებთ და მოგწერთ. [ESCALATE])\nAlways use exactly this reply: never refuse on your own, never say it is not possible, and never combine \"we can't\" with \"we'll check\". The owner decides.",
    "Reply: Let me check availability based on the next guest arrival and I will get back to you. [ESCALATE]\nAlways use exactly this reply: never refuse on your own, never say it is not possible, and never combine \"we can't\" with \"I'll check\". The owner decides."],
   ["and never answer a request for extra nights with only the late checkout reply.",

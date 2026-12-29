@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { agreementIn, ownerHandles, confirmationText, eligibility, isOfferText, extendMode, onlyThanks } = require('./stayExtension');
+const { AGREED_TEXT, agreementIn, ownerHandles, confirmationText, eligibility, isOfferText, extendMode, onlyThanks } = require('./stayExtension');
 const { oneNightReply } = require('./extension');
 
 test('agreementIn: a clear yes and nothing else', () => {
@@ -55,8 +55,8 @@ test('eligibility: every case the owner wants to handle', () => {
 
 test('extendMode: off unless the owner switched it on', () => {
   assert.equal(extendMode({}), 'off');
-  assert.equal(extendMode({ autoExtendMode: 'approve' }), 'approve');
-  assert.equal(extendMode({ autoExtendMode: 'auto' }), 'auto');
+  assert.equal(extendMode({ autoExtendMode: 'approve' }, true), 'approve');
+  assert.equal(extendMode({ autoExtendMode: 'auto' }, true), 'auto');
   assert.equal(extendMode({ autoExtendMode: 'yes' }), 'off');
   assert.equal(extendMode(null), 'off');
 });
@@ -71,4 +71,20 @@ test('ownerHandles: the last 2 hours, or the extension, the price or the dates a
     '170gel', '170₾', 'It is fine for the night', 'ფასი იქნება 170', '5 მარტამდე', 'კიდევ ერთი ღამე შეგიძლიათ', '16 დეკემბრამდე', 'რა თარიღში გნებავთ', 'ნაღდი ფულით', 'Цена 170', 'продлить можно', 'ещё одна ночь', '[audio]']) assert.equal(said(t, 30), true, t);
   assert.equal(ownerHandles([], NOW), false);
   assert.equal(ownerHandles([{ role: 'assistant', content: 'One night is 170 GEL', timestamp: new Date(NOW) }], NOW), false, 'the bot itself is not the owner');
+});
+
+// 29 Dec 2026 (owner): MiniHotel's sign-in check blocks the bot, so the owner extends by hand.
+test('manual mode: the modes that change MiniHotel are not available for now', () => {
+  assert.equal(extendMode({ autoExtendMode: 'manual' }), 'manual');
+  assert.equal(extendMode({ autoExtendMode: 'auto' }), 'manual');
+  assert.equal(extendMode({ autoExtendMode: 'approve' }), 'manual');
+  assert.equal(extendMode({ autoExtendMode: 'off' }), 'off');
+  assert.equal(AGREED_TEXT.en, "We'll confirm the extension as soon as we check the system.");
+  assert.equal(AGREED_TEXT.ka, 'გახანგრძლივებას დაგიდასტურებთ, როგორც კი სისტემაში გადავამოწმებთ.');
+});
+
+test('agreementIn, manual mode: a plain "ok" counts, a question or a condition does not', () => {
+  for (const t of ['ok', 'Okay thanks', '👍', 'კარგი', 'yes', 'დიახ']) assert.equal(agreementIn(t, { weakIsYes: true }), 'yes', t);
+  for (const t of ['ok, can I pay by card?', 'yes but for 2 nights', 'ok?']) assert.equal(agreementIn(t, { weakIsYes: true }), 'unsure', t);
+  for (const t of ['thank you', 'no', 'ok no', "we'll think about it"]) assert.notEqual(agreementIn(t, { weakIsYes: true }), 'yes', t);
 });

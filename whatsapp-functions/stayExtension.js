@@ -5,8 +5,17 @@
 // agrees; 15 minutes later, unless the owner wrote in the chat, the runner
 // (stayExtensionRunner.js) moves the checkout one day later in MiniHotel.
 //
-// Off by default: globals/config autoExtendMode = 'off' | 'approve' (the owner
-// taps once for each extension) | 'auto'.
+// globals/config autoExtendMode:
+//   'off'      the bot only offers the night
+//   'manual'   the owner extends the booking in MiniHotel and runs the sync; when
+//              our data has the new checkout, the bot confirms to the guest
+//   'approve'  the bot changes MiniHotel after the owner's tap
+//   'auto'     the bot changes MiniHotel by itself
+//
+// MINIHOTEL_ON = false (owner, 29 Dec): MiniHotel's Cloudflare sign-in refuses the
+// bot, so it never signs in, changes nothing there, and skips the daily login
+// check; 'approve' and 'auto' count as 'manual'. To turn them back on: true here
+// and AUTOMATIC_AVAILABLE in shared/stay-extensions.js.
 
 const { ONE_NIGHT_OFFER_RE } = require('./extension');
 
@@ -15,7 +24,16 @@ const WAIT_MINUTES = 15;
 const OFFER_VALID_MS = 24 * 60 * 60 * 1000;
 const TBILISI_OFFSET_MS = 4 * 60 * 60 * 1000;
 
-const extendMode = (config) => (['approve', 'auto'].includes(config?.autoExtendMode) ? config.autoExtendMode : 'off');
+const MINIHOTEL_ON = false;
+/** The mode in force. */
+function extendMode(config, minihotelOn = MINIHOTEL_ON) {
+  const mode = config?.autoExtendMode;
+  if (mode === 'manual') return 'manual';
+  if (!['approve', 'auto'].includes(mode)) return 'off';
+  return minihotelOn ? mode : 'manual';
+}
+/** Manual mode: what the guest hears after agreeing (owner's wording, 29 Dec). */
+const AGREED_TEXT = { en: "We'll confirm the extension as soon as we check the system.", ka: 'გახანგრძლივებას დაგიდასტურებთ, როგორც კი სისტემაში გადავამოწმებთ.' };
 const isOfferText = (text) => ONE_NIGHT_OFFER_RE.test(String(text || ''));
 
 // ---- What the guest answered ----------------------------------------------
@@ -47,13 +65,16 @@ function readAnswer(text) {
   return { kinds, rest };
 }
 
-/** 'yes' (a clear yes and nothing else), 'unsure' (perhaps: the owner decides), or null (not an answer to the offer). */
-function agreementIn(text) {
+/**
+ * 'yes' (a clear yes and nothing else), 'unsure' (perhaps: the owner decides), or null (not an answer to the offer).
+ * weakIsYes: a plain "ok" counts too (manual mode, where the owner makes the change).
+ */
+function agreementIn(text, { weakIsYes = false } = {}) {
   const t = String(text || '');
   const { kinds, rest } = readAnswer(t);
-  if (!kinds.length) return /👍|👌|✅|🙏/u.test(t) ? 'unsure' : null;
+  if (!kinds.length) return /👍|👌|✅|🙏/u.test(t) ? (weakIsYes ? 'yes' : 'unsure') : null;
   const clear = !rest && !/[?？]/.test(t);
-  if (clear && kinds.includes('strong')) return 'yes';
+  if (clear && (kinds.includes('strong') || (weakIsYes && kinds.includes('weak')))) return 'yes';
   const first = kinds.find((k) => k !== 'filler');
   return first === 'strong' || first === 'weak' ? 'unsure' : null;
 }
@@ -72,6 +93,11 @@ const OWNER_TOPIC_RE = new RegExp([
   'ლარ|ფას|ღამ(?!ე\\s+მშვიდობ)|თარიღ|რიცხვ|გახანგრძლივ|დარჩ|დამატებით|გასვლ|ნაღდ|გადა(?:იხ|ხდ)|თანხ|იანვ|თებერვ|\\d\\s*მარტ|აპრილ|მაის|ივნის|ივლის|აგვისტ|სექტემბ|ოქტომბ|ნოემბ|დეკემბ',
   'цен|стоим|(?<!спокойной )ноч|дат[аыу]|продл|выезд|оплат|налич|скидк|лари|\\[audio\\]',
 ].join('|'), 'i');
+// "It is extended" / "confirmed", not "we're checking the dates", "not extended yet" or "once it is extended".
+const TOLD_RE = /\b(?:is|was|been|have|has|we've|we|i|i've|now|already|extension|stay)\s+(?:now\s+|already\s+|been\s+)?(?:extended|confirmed)\b|გახანგრძლივდა|გავახანგრძლივ|გაგრძელდა|დადასტურდა|დავადასტურ|продлен|продлил|подтвержден/i;
+const NOT_TOLD_RE = /[?？]|\b(?:not|once|when|if|after|until it|as soon as|will|can't|cannot)\b[^.!]*\b(?:extended|confirmed)\b|(?:^|\s)(?:არ|ვერ|როცა|როგორც|თუ|не|если|когда)\s/i;
+/** Manual mode: did the owner tell the guest that the stay is extended? A second message does no harm, silence does. */
+const ownerTold = (text) => { const t = String(text || '').replace(/[’`]/g, "'"); return TOLD_RE.test(t) && !NOT_TOLD_RE.test(t); };
 const msOf = (t) => (typeof t?.toDate === 'function' ? t.toDate() : new Date(t ?? NaN)).getTime();
 
 /**
@@ -104,6 +130,7 @@ const REASONS = {
   guest_wrote: 'the guest wrote again',
   switched_off: 'automatic extension is switched off',
   not_approved: 'it was not approved in time',
+  not_extended: 'it was not extended before the checkout',
 };
 const reasonText = (reason) => REASONS[reason] || String(reason || 'unknown reason');
 
@@ -148,5 +175,5 @@ function confirmationText({ newCheckout, price }, lang) {
 }
 
 module.exports = {
-  COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, extendMode, isOfferText, agreementIn, onlyThanks, ownerHandles, eligibility, reasonText, noonMs, confirmationText,
+  COLLECTION, WAIT_MINUTES, OFFER_VALID_MS, extendMode, MINIHOTEL_ON, AGREED_TEXT, ownerTold, isOfferText, agreementIn, onlyThanks, ownerHandles, eligibility, reasonText, noonMs, confirmationText,
 };

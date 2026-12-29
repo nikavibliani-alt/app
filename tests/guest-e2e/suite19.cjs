@@ -8,7 +8,7 @@ let passed = 0; const ok = n => { passed++; console.log('PASS ' + n); };
 const NOW = Date.parse('2026-10-13T06:00:00Z');
 const x = (id, min, status, extra) => ({ ['stay_extensions/' + id]: { status, guestName: 'Test Guest ' + id, roomCode: '6-4', checkout: '2026-10-14', newCheckout: '2026-10-15', price: 170, offeredAtMs: NOW - min * 60000, dueMs: NOW + 9 * 60000, ...extra } });
 const DOCS = Object.assign({ 'globals/config': { botMode: 'available' } },
-  x('A', 10, 'agreed'), x('B', 20, 'waiting_approval'), x('C', 30, 'confirmed', { movedAtMs: NOW }), x('D', 40, 'attention', { movedAtMs: NOW, reason: 'The checkout was moved, but something else in the booking changed too (phone): check it in MiniHotel.' }), x('E', 50, 'owner', { reason: 'own_room_taken' }));
+  x('A', 10, 'agreed'), x('B', 20, 'waiting_owner'), x('C', 30, 'confirmed', { movedAtMs: NOW }), x('D', 40, 'attention', { movedAtMs: NOW, reason: 'The checkout was moved, but something else in the booking changed too (phone): check it in MiniHotel.' }), x('E', 50, 'owner', { reason: 'own_room_taken' }));
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
@@ -35,25 +35,22 @@ const DOCS = Object.assign({ 'globals/config': { botMode: 'available' } },
   ok('the switch is off unless it was turned on');
   if (SHOT) await page.screenshot({ path: SHOT + '/ext-top.png', fullPage: true });
 
-  await page.click('text=Ask me first');
+  await page.click('#extensions-root button:has-text("You extend, the bot confirms")');
   await page.waitForTimeout(400);
-  assert.equal((await doc('globals/config')).autoExtendMode, 'approve');
+  assert.equal((await doc('globals/config')).autoExtendMode, 'manual');
   assert.equal((await doc('globals/config')).botMode, 'available', 'other settings stay');
-  await page.click('#extensions-root button:has-text("Automatic")');
-  await page.waitForTimeout(400);
-  assert.equal((await doc('globals/config')).autoExtendMode, 'auto');
-  assert.match(asked.at(-1), /by itself/);
-  ok('the switch saves, and Automatic asks first');
+  for (const name of ['Ask me first', 'Automatic']) assert.equal(await page.locator(`#extensions-root button:has-text("${name}")`).isDisabled(), true, name);
+  assert.match(await text(), /Not available now: MiniHotel's sign-in check blocks the bot\./);
+  ok('manual mode saves; Ask me first and Automatic are not available');
 
-  await page.click('button:has-text("Approve")');
+  assert.match(await text(), /Extend the stay in MiniHotel to 15 Oct, then run the sync/);
+  assert.equal(await page.locator('#extensions-root button:has-text("Undo")').count(), 0, 'nothing the bot could undo');
+  await page.click('button:has-text("Do not extend")');
   await page.waitForTimeout(500);
-  assert.equal((await doc('stay_extensions/B')).ownerAction, 'approve');
+  assert.equal((await doc('stay_extensions/B')).ownerAction, 'decline');
+  assert.match(asked.at(-1), /please write to them/);
   assert.match(await text(), /up to 2 minutes/);
-  await page.locator('.card', { hasText: 'Test Guest C' }).locator('button:has-text("Undo")').click();
-  await page.waitForTimeout(500);
-  assert.equal((await doc('stay_extensions/C')).ownerAction, 'undo');
-  assert.match(asked.at(-1), /The guest was told/);
-  ok('Approve and Undo ask, then only leave a note for the bot');
+  ok('what to do is on the card; Do not extend asks, then leaves a note for the bot');
   if (SHOT) await page.screenshot({ path: SHOT + '/ext-after.png', fullPage: true });
 
   const cash = () => page.locator('#cash-list').innerText();

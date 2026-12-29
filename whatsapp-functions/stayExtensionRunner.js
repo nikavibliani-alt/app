@@ -3,6 +3,8 @@
 // The automatic one-night extension, step by step (owner, 21 Dec 2026). Every
 // 2 minutes each open extension takes at most one step:
 //
+//   waiting_owner     manual mode: the owner extends in MiniHotel and runs the
+//                     sync; confirmed when our data has the new checkout
 //   agreed            the guest said yes; wait 15 minutes for the owner
 //   waiting_approval  'approve' mode: checked, waits for the owner's tap
 //   moving            the checkout is being moved in MiniHotel
@@ -16,11 +18,12 @@
 // Rules: a state is claimed before anything is sent or saved, so a run that
 // stops half way never repeats it. The guest hears nothing unless every check
 // passed. Everything outside is given in `d`: { now, log, config, active,
-// update, facts, minihotel, sendGuest, alert, health, alertLogin, cash }. An
+// update, facts, minihotel, sendGuest, alert, health, alertLogin, cash,
+// booking, minihotelOn }. An
 // extension that stands gets a cash record (cashRecords.js); an undo closes it.
 
 const { placeLabel } = require('./ownerAlert');
-const { extendMode, eligibility, reasonText, onlyThanks, noonMs, confirmationText } = require('./stayExtension');
+const { MINIHOTEL_ON, ownerTold, extendMode, eligibility, reasonText, onlyThanks, noonMs, confirmationText } = require('./stayExtension');
 const { buildSavePayload, fingerprint, changedFields, liveCheck, overlaps, addDays } = require('./minihotel');
 
 const VERIFY_AFTER_MS = 3.5 * 60 * 1000;
@@ -29,7 +32,9 @@ const WATCH_EVERY_MS = 10 * 60 * 1000; // after the confirmation
 const SYNC_LIMIT_MS = 40 * 60 * 1000; // our sync runs every 10 minutes
 // A run lasts 5 minutes at most: a step younger than this may still be running somewhere else.
 const RUN_LIMIT_MS = 6 * 60 * 1000;
-const ACTIVE = ['agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'];
+const REMINDER_BEFORE_NOON_MS = 2 * 60 * 60 * 1000; // 10:00 on the checkout day
+const PAGE_CLOSES_AFTER_NOON_MS = 8 * 60 * 60 * 1000; // 20:00
+const ACTIVE = ['waiting_owner', 'agreed', 'waiting_approval', 'moving', 'moved', 'verified', 'confirming', 'confirmed', 'attention', 'undoing'];
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const longDay = (ymd) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1]}`;
@@ -40,10 +45,12 @@ async function runExtensions(d) {
   let connection = null;
   const mh = () => (connection ||= d.minihotel());
   const [docs, config] = await Promise.all([d.active(), d.config()]);
-  if (extendMode(config) !== 'off') await checkLogin(d, mh).catch((err) => d.log.error(`stayExtension login check: ${err?.message || err}`));
+  const minihotelOn = d.minihotelOn ?? MINIHOTEL_ON;
+  const mode = extendMode(config, minihotelOn);
+  if (minihotelOn && ['approve', 'auto'].includes(mode)) await checkLogin(d, mh).catch((err) => d.log.error(`stayExtension login check: ${err?.message || err}`));
   for (const x of docs) {
     try {
-      await step(x, { ...d, mh, mode: extendMode(config) });
+      await step(x, { ...d, mh, mode, minihotelOn });
     } catch (err) {
       d.log.error(`stayExtension ${x.id} (${x.status}): ${err?.message || err}`);
     }
@@ -161,8 +168,21 @@ async function step(x, d) {
     if (await to('undone', { closedAtMs: d.now() })) await alert(x.undoWhy, x.undoUrgent === true);
     return undefined;
   };
+  /** Every check passed: the guest's message, once, then the owner's. */
+  const confirmToGuest = async () => {
+    if (!(await to('confirming', { confirmingAtMs: now }))) return undefined;
+    const sent = await d.sendGuest(x, confirmationText(x, x.lang));
+    if (!sent.ok) return attention(`${asked}. The stay is extended in MiniHotel, but the message did not reach the guest: please tell them.`);
+    if (await to('confirmed', { confirmedAtMs: d.now() })) await alert(`The stay was extended by one night in ${place}. New checkout ${longDay(x.newCheckout)}. ${x.price} GEL cash to collect. The guest was told.`);
+    return undefined;
+  };
   const collision = `${place}: another booking has this room on the extra night. The checkout was put back to ${longDay(x.checkout)}. The guest was not told anything: please answer them.`;
 
+  // The bot can't change MiniHotel now: nothing to undo, and an automatic one that has not started is the owner's.
+  if (!d.minihotelOn) {
+    if (x.ownerAction === 'undo') { await d.update(x.id, x.status, { ownerAction: null }); x.ownerAction = null; }
+    if (['agreed', 'waiting_approval'].includes(x.status)) return handOver('switched_off');
+  }
   if (x.ownerAction === 'undo' && ['moved', 'verified', 'confirmed', 'attention'].includes(x.status)) {
     const told = x.confirmedAtMs || x.status === 'confirmed';
     let current;
@@ -182,6 +202,26 @@ async function step(x, d) {
   if (startedAtMs && now - startedAtMs < RUN_LIMIT_MS) return undefined;
 
   switch (x.status) {
+    case 'waiting_owner': {
+      if (x.ownerAction === 'decline') return to('stopped', { closedAtMs: now });
+      const { checkout, ownerTexts } = await d.booking(x);
+      if (checkout && checkout > x.newCheckout) return attention(`${asked}. Our system now has the checkout on ${longDay(checkout)}, not ${longDay(x.newCheckout)}, so the bot did not confirm it: please tell the guest yourself.`);
+      if (checkout === x.newCheckout) {
+        // The owner already told the guest: only the cash is followed from here.
+        if (ownerTexts.some(ownerTold)) {
+          if (await to('confirmed', { confirmedAtMs: now, toldByOwner: true })) await d.alert({ doc: x, pushOnly: true, issue: `${place} is extended to ${longDay(x.newCheckout)}. You already told the guest, so the bot did not write again. ${x.price} GEL cash to collect.` });
+          return undefined;
+        }
+        return confirmToGuest();
+      }
+      const noon = noonMs(x.checkout);
+      if (now >= noon + PAGE_CLOSES_AFTER_NOON_MS) return to('owner', { reason: 'not_extended', closedAtMs: now });
+      const reminderAt = noon - REMINDER_BEFORE_NOON_MS;
+      if (now >= reminderAt && x.agreedAtMs < reminderAt && !x.remindedAtMs && await d.update(x.id, x.status, { remindedAtMs: now })) {
+        await d.alert({ doc: x, pushOnly: true, issue: `${place}: the guest's checkout is today at 12:00 and the extra night they agreed to is not extended yet (new checkout ${longDay(x.newCheckout)}, ${x.price} GEL cash). ${NOT_TOLD}` });
+      }
+      return undefined;
+    }
     case 'agreed': {
       if (now < x.dueMs) return undefined;
       const booking = await checkBoth();
@@ -228,11 +268,7 @@ async function step(x, d) {
       if (taken) return putBack(collision, true);
       if (f.form?.guestConfirmedCheckout) return attention(`${asked}. The checkout was moved, but the guest pressed "Checked out", so their page stays closed. ${NOT_TOLD}`);
       if (f.ownerWrote || (f.guestTexts || []).some((t) => !onlyThanks(t))) return attention(`${asked}. The checkout was moved, but then ${f.ownerWrote ? 'you' : 'the guest'} wrote in the chat, so the bot did not confirm it: undo it or tell the guest yourself.`);
-      if (!(await to('confirming', { confirmingAtMs: now }))) return undefined;
-      const sent = await d.sendGuest(x, confirmationText(x, x.lang));
-      if (!sent.ok) return attention(`${asked}. The stay is extended in MiniHotel, but the message did not reach the guest: please tell them.`);
-      if (await to('confirmed', { confirmedAtMs: d.now() })) await alert(`The stay was extended by one night in ${place}. New checkout ${longDay(x.newCheckout)}. ${x.price} GEL cash to collect. The guest was told.`);
-      return undefined;
+      return confirmToGuest();
     }
     case 'confirming': return attention(`${asked}. The stay is extended in MiniHotel, but the bot stopped while telling the guest: check the chat.`);
     case 'undoing': return finishUndo(false);

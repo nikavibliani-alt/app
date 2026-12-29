@@ -841,7 +841,7 @@ html.inbox-typing #main-nav{display:none}
         <div class="app-header__titles">
           <div class="app-header__row" style="margin:0;padding:0;border:none">
             <div class="app-title" id="header-title">Stay</div>
-            <span class="app-badge" id="app-version-badge">Build 1023 · Live</span>
+            <span class="app-badge" id="app-version-badge">Build 1024 · Live</span>
           </div>
           <div class="app-sub" id="header-sub">Schedule &amp; guests</div>
         </div>
@@ -1127,7 +1127,7 @@ import{getAuth,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirect
 import{requireAdmin}from"./shared/admin-auth.js";
 import{computeGuestUnlock,tbilisiToday as unlockToday,tbilisiHour,normalizeStayDate}from"./shared/guest-unlock.js";
 import{stayLinkStatus,stayMovingTo,stayChainOf}from"./shared/stay-chain.js";
-import{extensionView,cashView,isShown as isExtensionShown}from"./shared/stay-extensions.js";
+import{extensionView,cashView,EXTENSION_MODES,modeInForce,isShown as isExtensionShown}from"./shared/stay-extensions.js";
 import{macView}from"./shared/mac-runner.js";
 import{hkBeddingAlert,HK_GUEST_ICON,HK_SHEET_ICON,hkPropertyGroupForRoom}from"./shared/hk-bedding.js";
 import{DEFAULT_ROOMS_SEED,ROOM_SITES}from"./shared/room-registry.js";
@@ -3693,7 +3693,6 @@ window.setAlertDevice=async function(button){
 };
 /* Stay extensions: the switch (globals/config autoExtendMode), the bot's one-night extensions, approve and undo.
    A button only writes ownerAction; stayExtensionRunner does the work within 2 minutes. */
-const EXT_MODES=[['off','Off','The bot only offers. You extend it yourself.'],['approve','Ask me first','The bot checks the room, then waits for your tap.'],['auto','Automatic','15 minutes after the guest agrees, unless you write.']];
 let _extRows=null,_extUnsub=null,_extMode=null,_extError='',_cashRows=null,_cashError='',_cashTimer=null;
 /* Open cash: the records are closed to browsers, so the list and Collected go through adminAction. */
 async function loadCash(){
@@ -3726,7 +3725,7 @@ function openExtensions(){
   loadCash();
   // a cleaner's tap shows up while the page is open
   if(!_cashTimer)_cashTimer=setInterval(()=>{if(currentTab==='extensions'&&!document.hidden)loadCash();},60000);
-  getDoc(doc(db,'globals','config')).then(s=>{const m=s.data()?.autoExtendMode;_extMode=['approve','auto'].includes(m)?m:'off';renderExtensions();})
+  getDoc(doc(db,'globals','config')).then(s=>{_extMode=modeInForce(s.data()?.autoExtendMode);renderExtensions();})
     .catch(e=>{console.warn('[extensions]',e);_extError='Could not load the setting.';renderExtensions();});
   if(!_extUnsub)_extUnsub=onSnapshot(query(collection(db,'stay_extensions'),orderBy('offeredAtMs','desc'),limit(40)),
     s=>{_extRows=s.docs.map(d=>({...d.data(),id:d.id}));renderExtensions();},
@@ -3748,13 +3747,13 @@ function extCard(x){
 function renderExtensions(){
   const root=document.getElementById('extensions-root');if(!root)return;
   const rows=(_extRows||[]).filter(x=>isExtensionShown(x));
-  root.innerHTML=`<div class="wa-card"><div class="wa-card__hd"><div><h3>Automatic extension</h3><p>When a guest agrees to one extra night, the bot can move the checkout in MiniHotel and tell the guest.</p></div></div>
-    <div class="wa-card__bd"><div style="display:grid;gap:8px">${EXT_MODES.map(([id,name,text])=>`<button type="button" class="bot-mode${_extMode===id?' is-active':''}" aria-pressed="${_extMode===id}"${_extMode===null?' disabled':''} onclick="extSetMode('${jsArg(id)}')"><span class="bot-mode__title">${name}</span><span class="bot-mode__desc" style="font-size:13px">${text}</span></button>`).join('')}</div></div></div>
+  root.innerHTML=`<div class="wa-card"><div class="wa-card__hd"><div><h3>One extra night</h3><p>What happens when a guest agrees to stay one more night.</p></div></div>
+    <div class="wa-card__bd"><div style="display:grid;gap:8px">${EXTENSION_MODES.map(m=>`<button type="button" class="bot-mode${_extMode===m.id?' is-active':''}" aria-pressed="${_extMode===m.id}"${_extMode===null||!m.available?' disabled':''} onclick="extSetMode('${jsArg(m.id)}')"><span class="bot-mode__title">${m.name}</span><span class="bot-mode__desc" style="font-size:13px">${m.available?m.text:'Not available now: MiniHotel\'s sign-in check blocks the bot.'}</span></button>`).join('')}</div></div></div>
     <div class="wa-card"><div class="wa-card__hd"><div><h3>Open cash</h3><p>Money the guests leave in the apartment for the extra night.</p></div></div><div class="wa-card__bd" id="cash-list" style="padding-top:4px">${cashHtml()}</div></div>
     ${_extError?`<div class="empty">${esc(_extError)}</div>`:_extRows===null?'<div class="empty">Loading</div>':rows.length?rows.map(extCard).join(''):'<div class="empty">No extensions yet. They appear here when the bot offers one extra night.</div>'}`;
 }
 window.extSetMode=async function(mode){
-  if(mode===_extMode)return;
+  if(mode===_extMode||!EXTENSION_MODES.find(m=>m.id===mode)?.available)return;
   if(mode==='auto'&&!confirm('Let the bot change checkouts in MiniHotel by itself?\n\nYou get an alert for every extension and can undo it here.'))return;
   const prev=_extMode;_extMode=mode;renderExtensions();
   try{await setDoc(doc(db,'globals','config'),{autoExtendMode:mode,updatedAt:serverTimestamp()},{merge:true});toast('Saved');}
