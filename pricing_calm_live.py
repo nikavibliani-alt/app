@@ -42,6 +42,7 @@ import requests
 
 import pricing_shadow as ps
 from calm_pricing import run
+from calm_pricing.engine import MANUAL_FOREVER
 from calm_pricing.config import STYLES
 
 BASE_URL = "https://emea5.hotelpms.cloud"
@@ -268,17 +269,40 @@ def read_airbnb_lists(cookie, today, days: int, room_types, get=requests.get) ->
     return out
 
 
-def airbnb_mirror(lists: dict, writes: list, state: dict, live_rts: dict, today, only=None):
-    """Writes that set "*ALL" equal to "EUR" on nights where they differ and the engine writes nothing itself. Returns (writes, report per room).
-    Left alone: nights from the past, 28 Dec - 7 Jan, nights set by you (the engine's own "set by you" mark), a night with a missing value.
-    A night the engine writes in this run needs nothing: its write already puts one number in both lists."""
+def usd_refs(state: dict, room_types) -> dict:
+    """{(room, date): the dollar number the engine last pushed, or for a night set by you the hand price it holds}. Taken BEFORE the run: the run itself
+    updates these marks. This is the reference to tell which of the two Airbnb fields you changed."""
+    out = {}
+    for rt in room_types:
+        for ds, by in (state.get(rt) or {}).items():
+            st = (by or {}).get("USD")
+            if isinstance(st, dict):
+                ref = st.get("manual_price") if st.get("manual_until") else st.get("last_engine")
+                if isinstance(ref, (int, float)) and ref > 0:
+                    out[(rt, ds)] = float(ref)
+    return out
+
+
+MAX_ADOPT = 60              # most hand prices taken over in one run; more than that looks like a pattern, not a hand edit: left alone and reported
+
+
+def airbnb_mirror(lists: dict, writes: list, refs: dict, live_rts: dict, today, only=None):
+    """Keeps the two Airbnb lists equal WITHOUT overruling you. For a night where "*ALL" and "EUR" differ and the engine writes nothing itself,
+    `refs` says what the engine last pushed (or the hand price it holds):
+      EUR still equals it, *ALL differs   -> you changed the USD (*ALL) field: its number goes into BOTH lists and the night is set by you ("hand_adopt")
+      *ALL still equals it, EUR differs   -> you changed EUR: its number goes into *ALL too ("mirror"; the engine already marks the night as set by you)
+      both differ from it and from each other -> left exactly as they are, named in the report ("_both_changed")
+      no last push known                  -> left alone, counted ("no_last_push")
+    Never touched: nights from the past, 28 Dec - 7 Jan (every year), a missing value. A night the engine writes in this run needs nothing: its write puts one number in both lists.
+    Returns (writes, report per room)."""
     iso = today.isoformat() if hasattr(today, "isoformat") else str(today)
     engine_usd = {(w["rt"], w["date"]) for w in writes if w["currency"] == "USD"}
-    out, report = [], {}
+    out, report, both, adopted = [], {}, [], 0
     for rt in sorted(lists):
         if "USD" not in (live_rts.get(rt) or {}).get("currencies", []):
             continue
-        rep = report.setdefault(rt, {"checked": 0, "differ": 0, "mirrored": 0, "with_engine_write": 0, "hand_set": 0, "new_year": 0, "no_value": 0})
+        rep = report.setdefault(rt, {"checked": 0, "differ": 0, "mirrored": 0, "adopted_all": 0, "copied_eur": 0, "both_changed": 0, "no_last_push": 0,
+                                     "with_engine_write": 0, "new_year": 0, "no_value": 0, "adopt_skipped": 0})
         for ds, cell in sorted(lists[rt].items()):
             if ds < iso or (only and ds not in only.get("dates", [])):
                 continue
@@ -295,17 +319,40 @@ def airbnb_mirror(lists: dict, writes: list, state: dict, live_rts: dict, today,
             rep["differ"] += 1
             if _new_year(ds):
                 rep["new_year"] += 1
-            elif (((state.get(rt) or {}).get(ds) or {}).get("USD") or {}).get("manual_until"):
-                rep["hand_set"] += 1
-            elif len(out) >= MAX_MIRROR:
-                report["_capped"] = True
-            else:
-                out.append({"rt": rt, "date": ds, "currency": "USD", "price": eur, "kind": "mirror"})
-                rep["mirrored"] += 1
+                continue
+            ref = refs.get((rt, ds))
+            if ref is None:
+                rep["no_last_push"] += 1
+                continue
+            eur_kept, all_kept = abs(eur - ref) < 0.5, abs(allp - ref) < 0.5
+            if eur_kept and not all_kept:                      # you changed the USD (*ALL) field
+                if adopted >= MAX_ADOPT:
+                    rep["adopt_skipped"] += 1
+                    report["_adopt_capped"] = True
+                elif len(out) >= MAX_MIRROR:
+                    report["_capped"] = True
+                else:
+                    out.append({"rt": rt, "date": ds, "currency": "USD", "price": allp, "kind": "hand_adopt"})
+                    rep["mirrored"] += 1
+                    rep["adopted_all"] += 1
+                    adopted += 1
+            elif all_kept and not eur_kept:                    # you changed EUR
+                if len(out) >= MAX_MIRROR:
+                    report["_capped"] = True
+                else:
+                    out.append({"rt": rt, "date": ds, "currency": "USD", "price": eur, "kind": "mirror"})
+                    rep["mirrored"] += 1
+                    rep["copied_eur"] += 1
+            else:                                              # both changed and they differ: yours, but we cannot tell which one wins
+                rep["both_changed"] += 1
+                if len(both) < 20:
+                    both.append({"rt": rt, "date": ds, "eur": eur, "all": allp, "last_push": ref})
+    if both:
+        report["_both_changed"] = both
     return out, report
 
 
-def verify_airbnb_lists(cookie, today, days: int, room_types, written: set, get=requests.get) -> dict:
+def verify_airbnb_lists(cookie, today, days: int, room_types, written: set, get=requests.get, prefer=frozenset()) -> dict:
     """After the push: read both lists again for the nights this run wrote and count where they still differ. One real example per room (the two numbers)."""
     try:
         lists = read_airbnb_lists(cookie, today, days, room_types, get=get)
@@ -323,7 +370,8 @@ def verify_airbnb_lists(cookie, today, days: int, room_types, written: set, get=
             res["differ"] += 1
             if len(res["differ_nights"]) < 10:
                 res["differ_nights"].append({"rt": rt, "date": ds, "eur": eur, "all": allp})
-        res["examples"].setdefault(rt, {"date": ds, "eur": eur, "all": allp})
+        if rt not in res["examples"] or ((rt, ds) in prefer and (rt, res["examples"][rt]["date"]) not in prefer):
+            res["examples"][rt] = {"date": ds, "eur": eur, "all": allp}              # a night this run changed because of your hand price shows first
     res["example"] = next(iter(res["examples"].values()), None)
     return res
 
@@ -590,6 +638,8 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         release = {x for x in read_release(db) if x.split("|")[0] in live_rts and (not only or (x.split("|")[0] in only["rooms"] and x.split("|")[1] in only["dates"]))}
         own_all = read_own_prices(db, today.isoformat() if hasattr(today, "isoformat") else str(today))
         own = {k: v for k, v in own_all.items() if k.split("|")[0] in live_rts and (not only or (k.split("|")[0] in only["rooms"] and k.split("|")[1] in only["dates"]))}
+        usd_rts = [rt for rt, v in live_rts.items() if "USD" in v.get("currencies", [])]
+        refs = usd_refs(state, usd_rts)                      # what was last pushed / held, BEFORE this run changes the marks
         result = run({"now": now, "inventory": inventory, "reservations": reservations, "shadow": False, "release_manual": sorted(release), "own_prices": own,
                       **({"reset": sorted(reset_rts)} if reset_rts else {}),
                       # a cancellation run never uses up the day's one lowering run, and only looks at its nights
@@ -597,12 +647,12 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
 
         writes = result["writes"]
         assert all(w["rt"] in live_rts for w in writes), "write for a room type that is not live"
-        usd_rts = [rt for rt, v in live_rts.items() if "USD" in v.get("currencies", [])]
         lists_note, mirror, mirror_rep = None, [], {}
         if usd_rts:
             try:
                 lists_before = retry_read(lambda: read_airbnb_lists(cookie, today, days, usd_rts, get=get))
-                mirror, mirror_rep = airbnb_mirror(lists_before, writes, result["state"], live_rts, today, only)
+                mirror, mirror_rep = airbnb_mirror(lists_before, writes, refs, live_rts, today, only)
+
             except Exception as e:  # noqa: BLE001
                 lists_note = f"The Airbnb lists (*ALL and EUR) could not be read ({type(e).__name__}): this run writes its prices as usual and does not compare the two lists."
         all_writes = writes + mirror
@@ -633,10 +683,12 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         if lists_note:
             print("  " + lists_note)
         elif usd_rts:
-            rooms = {rt: r for rt, r in mirror_rep.items() if rt != "_capped"}
-            print(f"  Airbnb lists (*ALL and EUR): {sum(r['differ'] for r in rooms.values())} night(s) differ, {len(mirror)} set equal in this run"
-                  f" | left alone: {sum(r['hand_set'] for r in rooms.values())} set by you, {sum(r['new_year'] for r in rooms.values())} on 28 Dec - 7 Jan"
+            rooms = {rt: r for rt, r in mirror_rep.items() if not rt.startswith("_")}
+            print(f"  Airbnb lists (*ALL and EUR): {sum(r['differ'] for r in rooms.values())} night(s) differ; {sum(r['adopted_all'] for r in rooms.values())} USD hand price(s) copied into EUR (night set by you),"
+                  f" {sum(r['copied_eur'] for r in rooms.values())} EUR hand price(s) copied into *ALL"
+                  f" | left alone: {sum(r['both_changed'] for r in rooms.values())} changed in both and different, {sum(r['no_last_push'] for r in rooms.values())} without a known last push, {sum(r['new_year'] for r in rooms.values())} on 28 Dec - 7 Jan"
                   + (" | CAPPED: more nights differ than one run sets" if mirror_rep.get("_capped") else "")
+                  + (" | HAND PRICES CAPPED at 60 in one run" if mirror_rep.get("_adopt_capped") else "")
                   + (f" | per room set equal: {', '.join(f'{rt} {r['mirrored']}' for rt, r in sorted(rooms.items()) if r['mirrored'])}" if mirror else ""))
         report = reset_report(result, reset_rts, today) if reset_rts else None
         portals = portals_to_push(all_writes, live_rts)
@@ -655,7 +707,8 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
             raise SystemExit(1)
         extra = {"hour": now.hour, "paused": paused, **({"urgent": True, "urgent_rooms": only["rooms"], "urgent_dates": only["dates"]} if only else {}), **({"reset": sorted(reset_rts)} if reset_rts else {}), "room_types": sorted(live_rts), "writes": len(writes),
                  "far_reset": far,
-                 "airbnb_lists": {"rooms": {rt: r for rt, r in mirror_rep.items() if rt != "_capped"}, "mirrored": len(mirror), "capped": bool(mirror_rep.get("_capped")), **({"note": lists_note} if lists_note else {})}}
+                 "airbnb_lists": {"rooms": {rt: r for rt, r in mirror_rep.items() if not rt.startswith("_")}, "mirrored": len(mirror), "capped": bool(mirror_rep.get("_capped")),
+                                  "adopt_capped": bool(mirror_rep.get("_adopt_capped")), "both_changed": mirror_rep.get("_both_changed", []), **({"note": lists_note} if lists_note else {})}}
         if paused:
             ps.save(db, now, {}, {**result, "decisions": []}, {**extra, "note": "PAUSED: nothing written"},
                     prefix=STATE_PREFIX, daily_coll="pricing_calm_daily", runs_coll="pricing_calm_runs")
@@ -666,7 +719,8 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         if payload:
             send_prices(payload, cookie, post=post)              # raises on error: memory is then NOT saved
             if usd_rts and not lists_note:
-                after = verify_airbnb_lists(cookie, today, days, usd_rts, {(w["rt"], w["date"]) for w in all_writes if w["currency"] == "USD"}, get=get)
+                after = verify_airbnb_lists(cookie, today, days, usd_rts, {(w["rt"], w["date"]) for w in all_writes if w["currency"] == "USD"}, get=get,
+                                             prefer={(w["rt"], w["date"]) for w in mirror})
                 extra["airbnb_lists"]["after"] = after
                 if "note" in after:
                     print("  " + after["note"])
@@ -682,6 +736,13 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         extra["pending_portals"] = sorted(new_pending)
         if resent:
             print(f"  Re-sent in this run: {', '.join(resent)}: OK.")
+        for x in mirror:
+            if x["kind"] == "hand_adopt":                            # your USD price, now in both lists: from now on a night set by you
+                st = result["state"].setdefault(x["rt"], {}).setdefault(x["date"], {}).setdefault("USD", {})
+                st["manual_until"], st["manual_price"] = MANUAL_FOREVER, x["price"]
+                avail = (inventory.get(x["rt"], {}).get(x["date"]) or {}).get("avail")
+                if avail is not None:
+                    st["avail_at_manual"] = avail
         ps.save(db, now, result["state"], result, extra,
                 prefix=STATE_PREFIX, daily_coll="pricing_calm_daily", runs_coll="pricing_calm_runs")
         if new_pending != pending:
