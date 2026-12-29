@@ -286,22 +286,27 @@ def usd_refs(state: dict, room_types) -> dict:
 MAX_ADOPT = 60              # most hand prices taken over in one run; more than that looks like a pattern, not a hand edit: left alone and reported
 
 
+HAND_STEP = 2.0             # a difference of 2 dollars or more from the last push is your hand price; 1 or less is MiniHotel rounding noise
+SAME = 0.5                  # two numbers closer than this are the same number
+
+
 def airbnb_mirror(lists: dict, writes: list, refs: dict, live_rts: dict, today, only=None):
-    """Keeps the two Airbnb lists equal WITHOUT overruling you. For a night where "*ALL" and "EUR" differ and the engine writes nothing itself,
-    `refs` says what the engine last pushed (or the hand price it holds):
-      EUR still equals it, *ALL differs   -> you changed the USD (*ALL) field: its number goes into BOTH lists and the night is set by you ("hand_adopt")
-      *ALL still equals it, EUR differs   -> you changed EUR: its number goes into *ALL too ("mirror"; the engine already marks the night as set by you)
-      both differ from it and from each other -> left exactly as they are, named in the report ("_both_changed")
-      no last push known                  -> left alone, counted ("no_last_push")
+    """Keeps the two Airbnb lists equal WITHOUT overruling you. For a night where "*ALL" and "EUR" are not both the engine's last push (or the hand price it holds),
+    `refs` says what that is. Each list is judged on its own against it: 2 dollars or more away = your hand price, under 2 = rounding noise, under half a dollar = the same.
+      neither is a hand price           -> noise: BOTH lists are set to the engine's number (the night is NOT marked; EUR is shown to the engine as its own number first)
+      *ALL is yours, EUR is not         -> your USD number goes into BOTH lists and the night is set by you ("hand_adopt")
+      EUR is yours, *ALL is not         -> your EUR number goes into *ALL too ("mirror"; the engine already marks the night set by you)
+      both are yours and they differ    -> left exactly as they are, named in the report ("_both_changed")
+      no last push known                -> left alone, counted ("no_last_push")
     Never touched: nights from the past, 28 Dec - 7 Jan (every year), a missing value. A night the engine writes in this run needs nothing: its write puts one number in both lists.
-    Returns (writes, report per room)."""
+    An item with "inventory" tells the caller what to show the engine as this night's EUR price before it runs. Returns (writes, report per room)."""
     iso = today.isoformat() if hasattr(today, "isoformat") else str(today)
     engine_usd = {(w["rt"], w["date"]) for w in writes if w["currency"] == "USD"}
     out, report, both, adopted = [], {}, [], 0
     for rt in sorted(lists):
         if "USD" not in (live_rts.get(rt) or {}).get("currencies", []):
             continue
-        rep = report.setdefault(rt, {"checked": 0, "differ": 0, "mirrored": 0, "adopted_all": 0, "copied_eur": 0, "both_changed": 0, "no_last_push": 0,
+        rep = report.setdefault(rt, {"checked": 0, "differ": 0, "mirrored": 0, "adopted_all": 0, "copied_eur": 0, "noise_fixed": 0, "both_changed": 0, "no_last_push": 0,
                                      "with_engine_write": 0, "new_year": 0, "no_value": 0, "adopt_skipped": 0})
         for ds, cell in sorted(lists[rt].items()):
             if ds < iso or (only and ds not in only.get("dates", [])):
@@ -314,39 +319,58 @@ def airbnb_mirror(lists: dict, writes: list, refs: dict, live_rts: dict, today, 
                 rep["no_value"] += 1
                 continue
             rep["checked"] += 1
-            if abs(eur - allp) < 0.5:
+            equal = abs(eur - allp) < SAME
+            ref = refs.get((rt, ds))
+            if ref is None:
+                if not equal:
+                    rep["differ"] += 1
+                    rep["no_last_push"] += 1
                 continue
-            rep["differ"] += 1
+            d_eur, d_all = abs(eur - ref), abs(allp - ref)
+            hand_eur, hand_all = d_eur >= HAND_STEP - 1e-9, d_all >= HAND_STEP - 1e-9
+            if not hand_eur and not hand_all:
+                if d_eur < SAME and d_all < SAME:
+                    continue                                       # both are the engine's number
+                kind = "noise"
+            elif hand_all and not hand_eur:
+                kind = "adopt"
+            elif hand_eur and not hand_all:
+                kind = "copy"
+            elif equal:
+                continue                                           # both moved to the same hand price: the engine's own "set by you" handles it
+            else:
+                kind = "both"
+            if not equal:
+                rep["differ"] += 1
             if _new_year(ds):
                 rep["new_year"] += 1
                 continue
-            ref = refs.get((rt, ds))
-            if ref is None:
-                rep["no_last_push"] += 1
-                continue
-            eur_kept, all_kept = abs(eur - ref) < 0.5, abs(allp - ref) < 0.5
-            if eur_kept and not all_kept:                      # you changed the USD (*ALL) field
-                if adopted >= MAX_ADOPT:
-                    rep["adopt_skipped"] += 1
-                    report["_adopt_capped"] = True
-                elif len(out) >= MAX_MIRROR:
-                    report["_capped"] = True
-                else:
-                    out.append({"rt": rt, "date": ds, "currency": "USD", "price": allp, "kind": "hand_adopt"})
-                    rep["mirrored"] += 1
-                    rep["adopted_all"] += 1
-                    adopted += 1
-            elif all_kept and not eur_kept:                    # you changed EUR
-                if len(out) >= MAX_MIRROR:
-                    report["_capped"] = True
-                else:
-                    out.append({"rt": rt, "date": ds, "currency": "USD", "price": eur, "kind": "mirror"})
-                    rep["mirrored"] += 1
-                    rep["copied_eur"] += 1
-            else:                                              # both changed and they differ: yours, but we cannot tell which one wins
+            if kind == "both":
                 rep["both_changed"] += 1
                 if len(both) < 20:
                     both.append({"rt": rt, "date": ds, "eur": eur, "all": allp, "last_push": ref})
+            elif len(out) >= MAX_MIRROR:
+                report["_capped"] = True
+            elif kind == "noise":
+                item = {"rt": rt, "date": ds, "currency": "USD", "price": ref, "kind": "noise_fix"}
+                if d_eur >= SAME:
+                    item["inventory"] = ref                        # EUR is off by rounding: the engine must see its own number, not a "hand change"
+                out.append(item)
+                rep["mirrored"] += 1
+                rep["noise_fixed"] += 1
+            elif kind == "adopt":
+                if adopted >= MAX_ADOPT:
+                    rep["adopt_skipped"] += 1
+                    report["_adopt_capped"] = True
+                else:
+                    out.append({"rt": rt, "date": ds, "currency": "USD", "price": allp, "kind": "hand_adopt", "inventory": allp})
+                    rep["mirrored"] += 1
+                    rep["adopted_all"] += 1
+                    adopted += 1
+            else:
+                out.append({"rt": rt, "date": ds, "currency": "USD", "price": eur, "kind": "mirror"})
+                rep["mirrored"] += 1
+                rep["copied_eur"] += 1
     if both:
         report["_both_changed"] = both
     return out, report
@@ -645,10 +669,10 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
             try:
                 lists_before = retry_read(lambda: read_airbnb_lists(cookie, today, days, usd_rts, get=get))
                 for x in airbnb_mirror(lists_before, [], refs, live_rts, today, only)[0]:
-                    if x["kind"] == "hand_adopt":            # you changed the USD (*ALL) field: show the engine your number, so it sees a night set by you and writes nothing to it
+                    if "inventory" in x:                     # your USD price: show the engine your number (a night set by you, no engine write). Rounding noise in EUR: show it its own last number (no "hand change")
                         cell = inventory.get(x["rt"], {}).get(x["date"])
                         if cell is not None and isinstance(cell.get("prices"), dict):
-                            cell["prices"]["USD"] = x["price"]
+                            cell["prices"]["USD"] = x["inventory"]
             except Exception as e:  # noqa: BLE001
                 lists_before = None
                 lists_note = f"The Airbnb lists (*ALL and EUR) could not be read ({type(e).__name__}): this run writes its prices as usual and does not compare the two lists."
@@ -692,7 +716,7 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
         elif usd_rts:
             rooms = {rt: r for rt, r in mirror_rep.items() if not rt.startswith("_")}
             print(f"  Airbnb lists (*ALL and EUR): {sum(r['differ'] for r in rooms.values())} night(s) differ; {sum(r['adopted_all'] for r in rooms.values())} USD hand price(s) copied into EUR (night set by you),"
-                  f" {sum(r['copied_eur'] for r in rooms.values())} EUR hand price(s) copied into *ALL"
+                  f" {sum(r['copied_eur'] for r in rooms.values())} EUR hand price(s) copied into *ALL, {sum(r['noise_fixed'] for r in rooms.values())} one-dollar rounding difference(s) set back to the engine's number"
                   f" | left alone: {sum(r['both_changed'] for r in rooms.values())} changed in both and different, {sum(r['no_last_push'] for r in rooms.values())} without a known last push, {sum(r['new_year'] for r in rooms.values())} on 28 Dec - 7 Jan"
                   + (" | CAPPED: more nights differ than one run sets" if mirror_rep.get("_capped") else "")
                   + (" | HAND PRICES CAPPED at 60 in one run" if mirror_rep.get("_adopt_capped") else "")

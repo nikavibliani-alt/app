@@ -81,7 +81,7 @@ def mirror(lists, writes=(), refs=None, only=None, today=D):
 
 def test_usd_changed_by_hand_while_eur_still_equals_the_last_push_the_usd_number_goes_to_both():
     m, rep = mirror({"XCV_1": {"2027-01-20": {"EUR": 37.0, "ALL": 45.0}}}, refs={N: 37.0})
-    assert m == [{"rt": "XCV_1", "date": "2027-01-20", "currency": "USD", "price": 45.0, "kind": "hand_adopt"}]
+    assert m == [{"rt": "XCV_1", "date": "2027-01-20", "currency": "USD", "price": 45.0, "kind": "hand_adopt", "inventory": 45.0}]
     assert rep["XCV_1"]["adopted_all"] == 1 and rep["XCV_1"]["differ"] == 1 and rep["XCV_1"]["both_changed"] == 0
 
 
@@ -155,9 +155,9 @@ def test_a_cancellation_run_only_looks_at_its_own_nights():
 
 
 def test_one_run_copies_at_most_300_nights_and_takes_over_at_most_60_hand_prices_and_says_so():
-    nights = {(date(2027, 2, 1) + timedelta(days=i)).isoformat(): {"EUR": 40.0, "ALL": 41.0} for i in range(120)}
-    lists = {"XCV_1": nights, "ORBE_2": {(date(2027, 2, 1) + timedelta(days=i)).isoformat(): {"EUR": 40.0, "ALL": 41.0} for i in range(300)}}
-    refs = {(rt, ds): 41.0 for rt in lists for ds in lists[rt]}                    # EUR changed by hand everywhere: copies
+    mk = lambda n: {(date(2027, 2, 1) + timedelta(days=i)).isoformat(): {"EUR": 40.0, "ALL": 45.0} for i in range(n)}   # noqa: E731
+    lists = {"XCV_1": mk(120), "ORBE_2": mk(300)}
+    refs = {(rt, ds): 45.0 for rt in lists for ds in lists[rt]}                    # EUR changed by hand everywhere: copies
     m, rep = mirror(lists, refs=refs)
     assert len(m) == 300 and rep["_capped"] is True
     refs2 = {(rt, ds): 40.0 for rt in lists for ds in lists[rt]}                   # USD changed by hand everywhere: hand prices taken over
@@ -352,3 +352,92 @@ def test_a_usd_hand_price_also_wins_on_a_night_the_engine_would_have_written_thi
     st = db.store["pricing_engine_state"]["live_XCV_1"]["data"][night]["USD"]
     assert st["manual_until"] and st["manual_price"] == 47
     assert res["sent"]
+
+
+# ---- rounding noise: a difference of 1 or less from the last push is NOT a hand change -------------------------------------------
+
+def test_a_difference_of_one_in_all_alone_sets_both_lists_to_the_engines_number_without_marking_the_night():
+    m, rep = mirror({"XCV_1": {"2027-01-20": {"EUR": 37.0, "ALL": 38.0}}}, refs={N: 37.0})
+    assert m == [{"rt": "XCV_1", "date": "2027-01-20", "currency": "USD", "price": 37.0, "kind": "noise_fix"}]      # no "hand_adopt", no inventory change: EUR is already the engine's
+    assert rep["XCV_1"]["noise_fixed"] == 1 and rep["XCV_1"]["adopted_all"] == 0
+
+
+def test_a_difference_of_one_in_eur_shows_the_engine_its_own_number_so_the_night_is_not_set_by_you():
+    m, rep = mirror({"XCV_1": {"2027-01-20": {"EUR": 38.0, "ALL": 37.0}}}, refs={N: 37.0})
+    assert m == [{"rt": "XCV_1", "date": "2027-01-20", "currency": "USD", "price": 37.0, "kind": "noise_fix", "inventory": 37.0}]
+    assert rep["XCV_1"]["noise_fixed"] == 1 and rep["XCV_1"]["copied_eur"] == 0
+
+
+def test_both_lists_one_dollar_off_together_are_also_set_back_to_the_engines_number():
+    m, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 38.0, "ALL": 38.0}}}, refs={N: 37.0})
+    assert [(x["price"], x["kind"]) for x in m] == [(37.0, "noise_fix")]
+
+
+def test_one_dollar_either_way_and_fractions_under_two_are_noise():
+    for e, a in ((36.0, 37.0), (37.0, 36.0), (38.5, 37.0), (37.0, 38.9), (36.2, 38.8)):
+        m, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": e, "ALL": a}}}, refs={N: 37.0})
+        assert [x["kind"] for x in m] == ["noise_fix"], (e, a)
+
+
+def test_exactly_two_dollars_is_your_hand_price_in_either_field():
+    m, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 37.0, "ALL": 39.0}}}, refs={N: 37.0})
+    assert [(x["price"], x["kind"]) for x in m] == [(39.0, "hand_adopt")]
+    m2, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 35.0, "ALL": 37.0}}}, refs={N: 37.0})
+    assert [(x["price"], x["kind"]) for x in m2] == [(35.0, "mirror")]
+
+
+def test_a_hand_price_wins_over_a_noisy_other_field():
+    m, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 38.0, "ALL": 45.0}}}, refs={N: 37.0})         # you set USD 45; EUR is one off
+    assert [(x["price"], x["kind"], x.get("inventory")) for x in m] == [(45.0, "hand_adopt", 45.0)]
+    m2, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 45.0, "ALL": 38.0}}}, refs={N: 37.0})        # you set EUR 45; USD is one off
+    assert [(x["price"], x["kind"]) for x in m2] == [(45.0, "mirror")]
+
+
+def test_two_hand_prices_one_dollar_apart_are_left_as_they_are_and_named():
+    m, rep = mirror({"XCV_1": {"2027-01-20": {"EUR": 45.0, "ALL": 46.0}}}, refs={N: 37.0})
+    assert m == [] and rep["XCV_1"]["both_changed"] == 1
+
+
+def test_noise_is_never_fixed_on_28_dec_to_7_jan_or_on_past_nights():
+    nights = {ds: {"EUR": 51.0, "ALL": 50.0} for ds in ("2026-12-27", "2026-12-28", "2027-01-07", "2027-01-08")}
+    refs = {("XCV_1", ds): 50.0 for ds in nights}
+    m, _ = mirror({"XCV_1": nights}, refs=refs, today=date(2026, 12, 28))
+    assert [(x["date"], x["kind"]) for x in m] == [("2027-01-08", "noise_fix")]                                  # 27 Dec is past, 28 Dec - 7 Jan untouched
+    m2, rep2 = mirror({"XCV_1": nights}, refs=refs, today=date(2026, 12, 20))
+    assert sorted(x["date"] for x in m2) == ["2026-12-27", "2027-01-08"] and rep2["XCV_1"]["new_year"] == 2
+
+
+def test_without_a_known_last_push_even_a_one_dollar_difference_is_left_alone():
+    m, rep = mirror({"XCV_1": {"2027-01-20": {"EUR": 37.0, "ALL": 38.0}}}, refs={})
+    assert m == [] and rep["XCV_1"]["no_last_push"] == 1
+
+
+def test_a_set_by_you_night_uses_the_hand_price_as_reference_for_noise_too():
+    m, _ = mirror({"XCV_1": {"2027-01-20": {"EUR": 45.0, "ALL": 46.0}}}, refs={N: 45.0})           # your price 45 (held); USD drifted to 46
+    assert [(x["price"], x["kind"]) for x in m] == [(45.0, "noise_fix")]
+
+
+def test_the_live_run_fixes_one_dollar_noise_in_eur_without_marking_the_night(http, settings_file):
+    night = quiet_nights(settings_file, http)[3]
+    settings_file(LIVE)
+    db = xcv_db()
+    seed_last_push(db, [night])
+    live.main([], db=db, get=stateful_minihotel(http, eur_diff={night: 43}), cookie_fn=lambda: "c", now=NOW)      # EUR 43, the engine pushed 42, *ALL 42
+    posts = [b for m, u, b in http if m == "POST" and u.endswith("/api/ScreenA")]
+    cell = night_cell(posts, night)
+    assert cell.get("EUR") == 42 and cell.get("*ALL") == 42                                  # both lists at the engine's number
+    st = db.store["pricing_engine_state"]["live_XCV_1"]["data"][night]["USD"]
+    assert not st.get("manual_until")                                                        # not set by you
+    rep = next(iter(db.store["pricing_calm_runs"].values()))["airbnb_lists"]
+    assert rep["rooms"]["XCV_1"]["noise_fixed"] == 1 and rep["after"]["differ"] == 0
+
+
+def test_the_live_run_fixes_one_dollar_noise_in_all_without_marking_the_night(http, settings_file):
+    night = quiet_nights(settings_file, http)[3]
+    settings_file(LIVE)
+    db = xcv_db()
+    seed_last_push(db, [night])
+    live.main([], db=db, get=stateful_minihotel(http, all_diff={night: 43}), cookie_fn=lambda: "c", now=NOW)
+    cell = night_cell([b for m, u, b in http if m == "POST" and u.endswith("/api/ScreenA")], night)
+    assert cell.get("EUR") == 42 and cell.get("*ALL") == 42
+    assert not db.store["pricing_engine_state"]["live_XCV_1"]["data"][night]["USD"].get("manual_until")
