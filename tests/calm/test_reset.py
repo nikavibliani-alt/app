@@ -120,7 +120,7 @@ def test_other_room_types_are_never_read_written_or_saved(http, settings_file):
     asked, db = [], db_with_vgl()
     db.collection("pricing_engine_state").document("live_VGL_ST").set({"data": {"x": 1}, "ts": "old"})
     live.main(["--reset", "XCV_1,XCV_2"], db=db, get=minihotel(asked=asked), cookie_fn=lambda: "c", now=NOW)
-    assert asked == ["XCV_1,XCV_2"]
+    assert set(asked) == {"XCV_1,XCV_2"}                         # no read, of prices or of the Airbnb lists, names any other room type
     assert {rt for (rt, ds, pl) in written(http)} == {"XCV_1", "XCV_2"}
     assert db.store["pricing_engine_state"]["live_VGL_ST"]["ts"] == "old"
     assert "live_XCV_1" in db.store["pricing_engine_state"]
