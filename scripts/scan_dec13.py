@@ -589,9 +589,54 @@ def sec_weekly(c):
             print(f"      {rt:8} stored {st_.get('bookings_made')}/{st_.get('nights_sold')}/{st_.get('avg_sold_price_gel')}   recomputed {re_.get('bookings_made')}/{re_.get('nights_sold')}/{re_.get('avg_sold_price_gel')}")
 
 
+def sec_currency2(c):
+    print("ABSOLUTE NUMBERS BEHIND THE CHECK. Reservations created since 1 Oct, counted statuses. Per room and channel: median value per night (debit / nights) and the lari and dollar list prices on the booking day.")
+    rows = collections.defaultdict(list)
+    for doc in c.db.collection("reservations").where("creationDate", ">=", "2026-10-01").stream():
+        r = doc.to_dict() or {}
+        rt = ps.ROOM_CODE_TO_RT.get(r.get("roomCode", ""))
+        if not rt or str(r.get("status", "")).upper() not in ps.COUNTED_STATUSES:
+            continue
+        ci, co, cr = str(r.get("checkin"))[:10], str(r.get("checkout"))[:10], str(r.get("creationDate"))[:10]
+        n = (d_(co) - d_(ci)).days
+        s_ = str(r.get("source") or "").lower()
+        g = "airbnb" if "airbnb" in s_ else ("booking" if "booking" in s_ else ("expedia" if "expedia" in s_ else "other"))
+        if n <= 0 or cr > ci or not r.get("debit"):
+            continue
+        snap = c.db.collection("pmslog_snapshots").document(f"{cr}_{rt}").get()
+        night = (((snap.to_dict() or {}).get("nights") or {}).get(ci) or {}) if snap.exists else {}
+        rows[(rt, g)].append({"per": r["debit"] / n, "gel": night.get("GEL"), "usd": night.get("USD"), "cr": cr, "n": n, "label": r.get("currency"), "total": r.get("total")})
+    for (rt, g), L in sorted(rows.items()):
+        if len(L) < 3:
+            continue
+        gl = [x["gel"] for x in L if x["gel"]]
+        ul = [x["usd"] for x in L if x["usd"]]
+        pg = [x["per"] / x["gel"] for x in L if x["gel"]]
+        pu = [x["per"] / x["usd"] for x in L if x["usd"]]
+        print(f"   {rt:7} {g:8} n={len(L):3d} median per night {med([x['per'] for x in L]):7.1f} | lari list median {med(gl) if gl else '-'} | dollar list median {med(ul) if ul else '-'} | per night / lari list {med(pg) if pg else float('nan'):.2f} | per night / dollar list {med(pu) if pu else float('nan'):.2f}")
+    print("   (a per-night value of 2.2 times the dollar list but 0.8 times the lari list means the amount is in lari)")
+    sample = [x for (rt, g), L in rows.items() if g == "airbnb" for x in L][:3]
+    print("   'total' text on three Airbnb reservations (amount only, no names):", [str(x["total"]) for x in sample], "labels:", [x["label"] for x in sample])
+
+    print("\nWHAT THE WEEKLY NUMBERS DO WITH IT: average sold price per room, as now (every stay labelled USD is multiplied by 2.65) against Airbnb counted as lari. Stays created in each window; simple average per stay.")
+    stays = c.stays()
+    for name, (a, b) in (("A since 13 Dec", (CUT, c.today)), ("B 29 Nov-12 Dec", (BEFORE0, BEFORE1))):
+        print(f"   --- {name}")
+        for rt in sorted(c.live_rts):
+            L = [x for x in stays if x["rt"] == rt and x.get("created") and a <= x["created"] <= b and x.get("per_night")]
+            if not L:
+                continue
+            now_ = [wn._gel(x["per_night"], x.get("currency"), wn.FX_DEFAULT) for x in L]
+            fixed = [(x["per_night"] if "airbnb" in str(x.get("source")) else wn._gel(x["per_night"], x.get("currency"), wn.FX_DEFAULT)) for x in L]
+            ab = sum(1 for x in L if "airbnb" in str(x.get("source")))
+            now_ = [v for v in now_ if v]
+            print(f"      {rt:8} {len(L):2d} stays ({ab} Airbnb): average as now {avg(now_):6.0f}   Airbnb counted as lari {avg(fixed):6.0f}   difference {avg(now_) / avg(fixed) - 1:+.0%}")
+
+
 SECTIONS = {"hands": ("1. HAND EDITS", sec_hands), "fixes": ("2. DID THE 13 DEC FIXES WORK", sec_fixes), "results": ("3. RESULTS PER ROOM", sec_results),
             "health": ("4. HEALTH", sec_health), "status": ("5. JANUARY-FEBRUARY STATUS", sec_status), "currency": ("6. CURRENCY CHECK", sec_currency),
-            "fixes2": ("7a. PAUSES AND CANCELLATIONS", sec_fixes2), "after": ("7b. QUIET DATES AFTER NEW YEAR", sec_after), "weekly": ("7c. WEEKLY REPORTS", sec_weekly)}
+            "fixes2": ("7a. PAUSES AND CANCELLATIONS", sec_fixes2), "after": ("7b. QUIET DATES AFTER NEW YEAR", sec_after), "weekly": ("7c. WEEKLY REPORTS", sec_weekly),
+            "currency2": ("6b. CURRENCY, ABSOLUTE NUMBERS", sec_currency2)}
 
 
 def main():
