@@ -715,12 +715,13 @@ def _main(argv=None, db=None, get=requests.get, post=None, cookie_fn=None, now=N
             print("  " + lists_note)
         elif usd_rts:
             rooms = {rt: r for rt, r in mirror_rep.items() if not rt.startswith("_")}
+            per_room = ", ".join(f"{rt} {r['mirrored']}" for rt, r in sorted(rooms.items()) if r["mirrored"])      # (kept out of the print: nested quotes in an f-string need Python 3.12)
             print(f"  Airbnb lists (*ALL and EUR): {sum(r['differ'] for r in rooms.values())} night(s) differ; {sum(r['adopted_all'] for r in rooms.values())} USD hand price(s) copied into EUR (night set by you),"
                   f" {sum(r['copied_eur'] for r in rooms.values())} EUR hand price(s) copied into *ALL, {sum(r['noise_fixed'] for r in rooms.values())} one-dollar rounding difference(s) set back to the engine's number"
                   f" | left alone: {sum(r['both_changed'] for r in rooms.values())} changed in both and different, {sum(r['no_last_push'] for r in rooms.values())} without a known last push, {sum(r['new_year'] for r in rooms.values())} on 28 Dec - 7 Jan"
                   + (" | CAPPED: more nights differ than one run sets" if mirror_rep.get("_capped") else "")
                   + (" | HAND PRICES CAPPED at 60 in one run" if mirror_rep.get("_adopt_capped") else "")
-                  + (f" | per room set equal: {', '.join(f'{rt} {r['mirrored']}' for rt, r in sorted(rooms.items()) if r['mirrored'])}" if mirror else ""))
+                  + (f" | per room set equal: {per_room}" if mirror else ""))
         report = reset_report(result, reset_rts, today) if reset_rts else None
         portals = portals_to_push(all_writes, live_rts)
         in_use = {p for rt_, v in live_rts.items() for p in portals_for(v, rt_)}
