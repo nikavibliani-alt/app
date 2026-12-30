@@ -1,20 +1,23 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { sendRoomReady, runRoomReadyCheck, unitMarkedReady } = require('./roomReadySender');
+const { sendRoomReady, runRoomReadyCheck, unitMarkedReady, arrivingGuest } = require('./roomReadySender');
 
 const DAY = '2027-02-10';
 const at = (hm, day = DAY) => Date.parse(`${day}T${hm}:00+04:00`);
 const quiet = { log() {}, error() {} };
 const FORM = { name: 'Test Guest', contact: '+995 500 00 00 00', matchedReservationId: '009000001_001' };
-const ARRIVAL = { reservationNumber: '009000001', roomCode: '6-2', checkin: DAY, checkout: '2027-02-13', status: 'OK2', guest: 'Test Guest' };
+const ARRIVAL = { reservationNumber: '009000001', roomCode: '6-2', checkin: DAY, checkout: '2027-02-13', status: 'OK2', guest: 'Test Guest', syncedAt: { toMillis: () => at('11:30') } };
 const LEAVING = { ...ARRIVAL, reservationNumber: '009000002', checkin: '2027-02-07', checkout: DAY, guest: 'Other Guest' };
 
 function world(over = {}) {
-  const w = { sent: [], records: [], claims: new Set(), form: FORM, meta: { messages: [{ id: 'wamid.test' }] }, ...over };
+  const w = { sent: [], records: [], claims: new Set(), form: FORM, arrivals: [ARRIVAL], pushes: [], nowMs: at('12:00'), meta: { messages: [{ id: 'wamid.test' }] }, ...over };
   w.deps = {
     log: quiet,
-    findForm: async () => w.form,
+    now: () => w.nowMs,
+    forms: async () => (w.forms || [w.form]).filter(Boolean),
+    arrivals: async () => w.arrivals,
+    push: async (p) => { w.pushes.push(p.body); },
     alreadySent: async (n) => w.records.some((r) => r.status === 'sent' && r.reservationNumber === n),
     claim: async (k) => !w.claims.has(k) && !!w.claims.add(k),
     send: async (m) => { w.sent.push(m); if (w.meta instanceof Error) throw w.meta; return w.meta; },
@@ -76,8 +79,8 @@ const check = async (nowMs, { arrivals = [ARRIVAL], marks = { '6-2': mark('15:00
     now: () => nowMs, log: quiet,
     arrivals: async () => { reads.push('arrivals'); return arrivals; },
     mark: async (r) => marks[r] || null,
-    handled: async (r) => handled(r),
-    form: async (r) => { reads.push('form'); return form(r); },
+    handled: async (k) => handled(k),
+    forms: async (r) => { reads.push('form'); return [form(r)].filter(Boolean); },
     room: async (r) => { reads.push('room'); return arrivals.filter((x) => x.roomCode === r); },
     send: async (x) => { rooms.push(`${x.roomCode} ${x.date}`); },
   });
@@ -107,7 +110,65 @@ test('runRoomReadyCheck: one room failing does not stop the others', async () =>
   assert.deepEqual(r.rooms, ['6-2 2027-02-10']);
 });
 test('sendRoomReady: a second room of a booking already told is settled once', async () => {
-  const w = world(); w.records.push({ status: 'sent', reservationNumber: '009000001' });
+  const w = world({ arrivals: [{ ...ARRIVAL, roomCode: '6-3' }] }); w.records.push({ status: 'sent', reservationNumber: '009000001' });
   await sendRoomReady({ roomCode: '6-3', date: DAY }, w.deps);
   assert.equal(w.sent.length, 0); assert.ok(w.claims.has(`room_ready_6-3_${DAY}`));
+});
+
+// 30 Dec 2026: a cancelled guest's old WhatsApp form was the only one for the unit and day (the guest who really
+// arrives had chosen Telegram), so the cancelled guest was told that the unit is ready.
+const OLD = { ...ARRIVAL, reservationNumber: '009000005', status: 'CANCELLED', guest: 'Cancelled Guest' };
+const OLD_FORM = { ...FORM, name: 'Cancelled Guest', contact: '995500000005', matchedReservationId: '009000005_001' };
+test('a cancelled booking never gets the message, also when another guest arrives in that unit', async () => {
+  for (const status of ['CANCELLED', 'Cancelled', 'CL']) {
+    const w = world({ form: OLD_FORM, arrivals: [{ ...OLD, status }, ARRIVAL] });
+    await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+    assert.deepEqual([w.sent.length, w.records.length, w.claims.size, w.pushes.length], [0, 0, 0, 0], status);
+  }
+});
+test('the live guest gets it when a cancelled guest has a form for the same unit and day', async () => {
+  const w = world({ forms: [OLD_FORM, FORM], arrivals: [OLD, ARRIVAL] });
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+  assert.deepEqual(w.sent.map((m) => m.to), ['995500000000']);
+});
+test('arrivingGuest: only a form of a live booking of this unit that arrives this day', () => {
+  const pick = (form, arrival) => arrivingGuest({ forms: [form], arrivals: [arrival], roomCode: '6-2', date: DAY });
+  assert.equal(pick(FORM, ARRIVAL).booking, ARRIVAL);
+  assert.equal(pick(FORM, { ...ARRIVAL, reservationNumber: '009000001_002' }).form, FORM, 'a booking with several rooms');
+  assert.equal(pick({ ...FORM, matchedReservationId: '' }, ARRIVAL), null, 'a form of no known booking');
+  assert.equal(pick(FORM, { ...ARRIVAL, roomCode: '6-3' }), null, 'moved to another unit');
+  assert.equal(pick(FORM, { ...ARRIVAL, checkin: '2027-02-11' }), null, 'arrives another day');
+  assert.equal(pick(FORM, { ...ARRIVAL, guest: 'fake fake' }), null);
+});
+test('booking data older than 6 hours: no message, one push to the owner; sent once the data is fresh', async () => {
+  const w = world({ arrivals: [{ ...ARRIVAL, syncedAt: { toMillis: () => at('04:15') } }] });
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+  assert.equal(w.sent.length + w.records.length, 0);
+  assert.deepEqual(w.pushes, ['6-2 is ready, booking data is 7 hours old, check MiniHotel']);
+  w.arrivals = [{ ...ARRIVAL, syncedAt: { toMillis: () => at('11:58') } }];
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+  assert.equal(w.sent.length, 1);
+});
+test('exactly 6 hours is still fresh; no sync time at all counts as old', async () => {
+  const fresh = world({ arrivals: [{ ...ARRIVAL, syncedAt: { toMillis: () => at('06:00') } }] });
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, fresh.deps);
+  assert.deepEqual([fresh.sent.length, fresh.pushes.length], [1, 0]);
+  const unknown = world({ arrivals: [{ ...ARRIVAL, syncedAt: undefined }] });
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, unknown.deps);
+  assert.equal(unknown.sent.length, 0);
+  assert.deepEqual(unknown.pushes, ['6-2 is ready, booking data has no sync time, check MiniHotel']);
+});
+test('old data, but the guest was told already: no push', async () => {
+  const w = world({ arrivals: [{ ...ARRIVAL, syncedAt: { toMillis: () => at('01:00') } }] });
+  w.records.push({ status: 'sent', reservationNumber: '009000001' });
+  await sendRoomReady({ roomCode: '6-2', date: DAY }, w.deps);
+  assert.equal(w.pushes.length + w.sent.length, 0);
+});
+test('runRoomReadyCheck: only a cancelled guest has a form: nothing; old data: handed on once', async () => {
+  assert.deepEqual((await check(at('12:00'), { arrivals: [OLD, ARRIVAL], form: () => OLD_FORM })).rooms, []);
+  const old = [{ ...ARRIVAL, syncedAt: { toMillis: () => at('01:00') } }];
+  assert.deepEqual((await check(at('12:00'), { arrivals: old })).rooms, ['6-2 2027-02-10']);
+  const again = await check(at('12:02'), { arrivals: old, handled: (k) => k.includes('stale') });
+  assert.deepEqual(again, { rooms: [], reads: ['arrivals', 'form'] });
 });

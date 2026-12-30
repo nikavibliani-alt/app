@@ -1,7 +1,7 @@
 const console = require('./logSafe'); // masks phones
 const { onRequest } = require('firebase-functions/v2/https');
 const { isRoomReadyDateToday, isRoomReadyExcluded, isRoomReadyHour } = require('./roomReadyDate');
-const { sendRoomReady, runRoomReadyCheck, claimKey } = require('./roomReadySender');
+const { sendRoomReady, runRoomReadyCheck } = require('./roomReadySender');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineString } = require('firebase-functions/params');
@@ -45,7 +45,7 @@ const { callClaudeWithRetry, callClaudeWithTools, describeClaudeError, buildCach
 const { CHECK_AVAILABILITY_TOOL, loadAvailabilityData, runAvailabilityTool, availabilityEndpoint, enforceQuoteReply, onlyDatesQuestion } = require('./availability');
 const { CHECK_EXTENSION_TOOL, runExtensionTool, extensionPush, enforceExtensionReply, sentExtensionReply, nameAskedIn, oneNightFallbackText } = require('./extension');
 const { COLLECTION: EXTENSIONS_COLLECTION, extendMode, isOfferText } = require('./stayExtension');
-const { recordOffer, handleAgreement, loadFacts, loadBooking } = require('./stayExtensionBot');
+const { sameNumberRows, recordOffer, handleAgreement, loadFacts, loadBooking } = require('./stayExtensionBot');
 const { createMiniHotel } = require('./minihotel');
 const { COLLECTION: CASH_COLLECTION, OPEN_STATUSES: OPEN_CASH, newRecord, cancelPatch, runCash } = require('./cashRecords');
 const { runExtensions, ACTIVE: ACTIVE_EXTENSIONS } = require('./stayExtensionRunner');
@@ -1718,10 +1718,10 @@ exports.stayExtensionRunner = onSchedule(
     await runRoomReadyCheck({
       now: () => Date.now(),
       log: console,
-      arrivals: async (date) => (await db.collection('reservations').where('checkin', '==', date).get()).docs.map((d) => d.data()),
+      arrivals: ready.arrivals,
       mark: async (roomCode, date) => (await db.collection('hk_status').doc(`${roomCode}_${date}`).get()).data() || null,
-      handled: async (roomCode, date) => (await db.collection('whatsapp_alert_throttle').doc(claimKey(roomCode, date)).get()).exists,
-      form: ready.findForm,
+      handled: async (key) => (await db.collection('whatsapp_alert_throttle').doc(key).get()).exists,
+      forms: ready.forms,
       room: (roomCode) => roomReservations(db, roomCode),
       send: (x) => sendRoomReady(x, ready),
     }).catch((err) => console.error('room ready check:', err?.message || err)); // the extensions below still run
@@ -1782,6 +1782,10 @@ exports.stayExtensionRunner = onSchedule(
         tx.update(cash.doc(id), patch);
         return true;
       }),
+      cancelled: async (r) => {
+        const rows = await sameNumberRows(db, r.reservationNumber);
+        return rows.length > 0 && rows.every((b) => ['CL', 'CANCELLED'].includes(String(b.status || '').toUpperCase()));
+      },
       // The last checkout of the guest's whole stay in that room.
       stayEnd: async (r) => {
         const room = await roomReservations(db, r.roomCode);
@@ -1799,19 +1803,18 @@ exports.stayExtensionRunner = onSchedule(
   }
 );
 
-/** What sendRoomReady (roomReadySender.js) needs: the guest's form, the once-only checks, the Meta template and the record. */
+/** What sendRoomReady (roomReadySender.js) needs: the unit's WhatsApp forms and the day's bookings, the owner's push, the once-only checks, the Meta template and the record. */
 function roomReadyDeps(db) {
   return {
+    now: () => Date.now(),
     log: console,
-    findForm: async (roomCode, date) => {
-      const snap = await db.collection('checkin_guests')
-        .where('aptId', '==', roomCode)
-        .where('arrivalDate', '==', date)
-        .where('contactType', '==', 'wa')
-        .limit(1)
-        .get();
-      return snap.empty ? null : snap.docs[0].data();
-    },
+    forms: async (roomCode, date) => (await db.collection('checkin_guests')
+      .where('aptId', '==', roomCode)
+      .where('arrivalDate', '==', date)
+      .where('contactType', '==', 'wa')
+      .get()).docs.map((d) => d.data()),
+    arrivals: async (date) => (await db.collection('reservations').where('checkin', '==', date).get()).docs.map((d) => d.data()),
+    push: ({ roomCode, date, body }) => pushToAdminDevices({ title: 'Room ready message not sent', body, url: '/checkin-admin?tab=minihotel', tag: `wa-room-ready-${roomCode}-${date}` }),
     alreadySent: (reservationNumber) => alreadySentRoomReady(db, reservationNumber),
     claim: (key) => claimOncePerStay(db, key),
     send: ({ to, firstName }) => sendWhatsAppMessage({
@@ -1832,7 +1835,7 @@ exports.roomReadyNotification = onDocumentWritten(
   {
     document: 'hk_status/{docId}',
     region: 'europe-west1',
-    secrets: ['META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID'],
+    secrets: ['META_ACCESS_TOKEN', 'META_PHONE_NUMBER_ID', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'],
   },
   async (event) => {
     const before = event.data.before;

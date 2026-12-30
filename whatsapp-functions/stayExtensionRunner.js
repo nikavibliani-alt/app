@@ -217,7 +217,7 @@ async function step(x, d) {
       const noon = noonMs(x.checkout);
       if (now >= noon + PAGE_CLOSES_AFTER_NOON_MS) return to('owner', { reason: 'not_extended', closedAtMs: now });
       const reminderAt = noon - REMINDER_BEFORE_NOON_MS;
-      if (now >= reminderAt && x.agreedAtMs < reminderAt && !x.remindedAtMs && await d.update(x.id, x.status, { remindedAtMs: now })) {
+      if (checkout && now >= reminderAt && x.agreedAtMs < reminderAt && !x.remindedAtMs && await d.update(x.id, x.status, { remindedAtMs: now })) {
         await d.alert({ doc: x, pushOnly: true, issue: `${place}: the guest's checkout is today at 12:00 and the extra night they agreed to is not extended yet (new checkout ${longDay(x.newCheckout)}, ${x.price} GEL cash). ${NOT_TOLD}` });
       }
       return undefined;
@@ -260,6 +260,7 @@ async function step(x, d) {
     }
     case 'verified': {
       const f = await d.facts(x);
+      if (['CL', 'CANCELLED'].includes(String(f.reservation?.status || '').toUpperCase())) return attention(`${asked}. The checkout was moved, but the booking is cancelled now: look at it in MiniHotel. ${NOT_TOLD}`);
       if (String(f.reservation?.checkout || '').slice(0, 10) !== x.newCheckout) {
         return now - x.movedAtMs > SYNC_LIMIT_MS ? attention(`${asked}. The checkout was moved in MiniHotel, but our system still has the old date, so the guest's page would close. ${NOT_TOLD}`) : undefined;
       }

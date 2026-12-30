@@ -389,3 +389,18 @@ test('manual: extended by more nights: no cash record with the one-night price',
   await w.run(4);
   assert.equal(w.cash.length, 0);
 });
+
+test('cancelled after the move: the guest is not told, the owner is', async () => {
+  const w = world({ doc: { status: 'verified', movedAtMs: T0 } });
+  w.mh.departure = '2027-12-16'; w.synced();
+  w.facts.reservation.status = 'CANCELLED';
+  assert.equal(await w.run(), 'attention');
+  assert.equal(w.guest.length, 0);
+  assert.match(w.alerts.at(-1).issue, /booking is cancelled/);
+});
+test('manual mode: no reminder for a booking that is cancelled', async () => {
+  const w = manual();
+  w.deps.booking = async () => ({ checkout: null, ownerTexts: [] });
+  await w.run((Date.parse('2027-12-15T10:02:00+04:00') - w.now) / MIN);
+  assert.equal(w.alerts.length + w.guest.length, 0);
+});

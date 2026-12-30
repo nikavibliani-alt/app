@@ -172,4 +172,4 @@ async function loadFacts(db, x, findGuest) {
   return { form, reservation, sameNumber, bookings, ownerWrote: owner.docs.length > 0, guestTexts: rowsOf(user).map((m) => String(m.content || '')) };
 }
 
-module.exports = { recordOffer, handleAgreement, loadFacts, loadBooking };
+module.exports = { sameNumberRows, recordOffer, handleAgreement, loadFacts, loadBooking };

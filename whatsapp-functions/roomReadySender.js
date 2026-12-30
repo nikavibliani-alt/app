@@ -4,7 +4,9 @@
  *   A Done pressed in those hours: sent at once (roomReadyNotification).
  *   A Done from before, or a form filled in after the Done: the 2-minute stayExtensionRunner sends it
  *   (runRoomReadyCheck), at 11:00 or when the form comes in.
- * Both go through sendRoomReady, which sends once per room and day.
+ * Both go through sendRoomReady, which sends once per room and day, only to the guest of a live booking that
+ * arrives there that day, and only when MiniHotel confirmed that booking in the last 6 hours (else the owner gets
+ * a push). whatsapp_checkin_ready.py applies the same rules.
  */
 const { tbilisiToday, isRoomReadyExcluded, isRoomReadyHour } = require('./roomReadyDate');
 const { isRoomBlock } = require('./guestLookup');
@@ -26,20 +28,49 @@ function unitMarkedReady({ mark, room, date }) {
   return mark.arrivalMirror !== true && pressedAt >= Date.parse(`${date}T00:00:00Z`) - TBILISI_OFFSET_MS;
 }
 
-/** The once-per-room-and-day claim of sendRoomReady. */
+/** The once-per-room-and-day claims: the guest's message, and the push about old booking data. */
 const claimKey = (roomCode, date) => `room_ready_${roomCode}_${date}`;
+const staleKey = (roomCode, date) => `room_ready_stale_${roomCode}_${date}`;
+
+/** "009000001_001" (a room of a booking, a form's matchedReservationId) -> "009000001". */
+const baseNumber = (v) => String(v || '').trim().split('_')[0];
+
+/**
+ * The WhatsApp form whose own booking is live and arrives in this room on `date`: { form, booking } or null. A
+ * cancelled guest's old form stays on the same room and day (30 Dec 2026: such a guest got the message).
+ */
+function arrivingGuest({ forms, arrivals, roomCode, date }) {
+  const live = (arrivals || []).filter((r) => isLive(r) && r.roomCode === roomCode && dateOnly(r.checkin) === date);
+  for (const form of forms || []) {
+    const number = baseNumber(form.matchedReservationId);
+    const booking = number && live.find((r) => baseNumber(r.reservationNumber) === number);
+    if (booking) return { form, booking };
+  }
+  return null;
+}
+
+// Every sync writes syncedAt on every live booking, so this is when MiniHotel last confirmed the booking.
+const MAX_DATA_AGE_MS = 6 * 3600 * 1000;
+const dataAge = (booking, nowMs) => nowMs - (booking.syncedAt?.toMillis?.() ?? NaN);
+const isStale = (booking, nowMs) => !(dataAge(booking, nowMs) <= MAX_DATA_AGE_MS);
 
 /** Sends the message for one room, once per room and day. Never throws on a failed send; a failed one is recorded, not repeated. */
-async function sendRoomReady({ roomCode, date }, { log, findForm, alreadySent, claim, send, record }) {
-  const form = await findForm(roomCode, date);
-  if (!form) return log.log(`roomReadyNotification: no WA guest for ${roomCode} / ${date}`);
+async function sendRoomReady({ roomCode, date }, { now, log, forms, arrivals, alreadySent, claim, send, push, record }) {
+  const found = arrivingGuest({ forms: await forms(roomCode, date), arrivals: await arrivals(date), roomCode, date });
+  if (!found) return log.log(`roomReadyNotification: no WhatsApp form of a live booking for ${roomCode} / ${date}`);
+  const { form, booking } = found;
   const phone = String(form.contact || '').replace(/\D/g, '');
   if (!phone) return log.log(`roomReadyNotification: guest found but no phone for ${roomCode} / ${date}`);
   const name = form.name || 'Guest';
-  // matchedReservationId may be "999000001_001": the reservation number is before the first _.
-  const reservationNumber = String(form.matchedReservationId || '').trim().split('_')[0];
+  const reservationNumber = baseNumber(form.matchedReservationId);
+  if (isStale(booking, now())) {
+    if (await alreadySent(reservationNumber) || !(await claim(staleKey(roomCode, date)))) return undefined;
+    const hours = Math.floor(dataAge(booking, now()) / 3600000);
+    log.log(`roomReadyNotification: not sent, old booking data, the owner is told (${roomCode} / ${date})`);
+    return push({ roomCode, date, body: `${roomCode} is ready, booking data ${Number.isFinite(hours) ? `is ${hours} hours old` : 'has no sync time'}, check MiniHotel` });
+  }
   if (!(await claim(claimKey(roomCode, date)))) return log.log(`roomReadyNotification: already handled for ${roomCode} / ${date}`);
-  if (reservationNumber && await alreadySent(reservationNumber)) return log.log(`roomReadyNotification: already sent for ${roomCode} / ${date}`);
+  if (await alreadySent(reservationNumber)) return log.log(`roomReadyNotification: already sent for ${roomCode} / ${date}`);
   const base = { reservationNumber, guestName: name, phone };
   let data;
   try {
@@ -59,15 +90,18 @@ async function sendRoomReady({ roomCode, date }, { log, findForm, alreadySent, c
  * Every 2 minutes from 11:00 to 14:59: today's arrivals whose unit is marked ready and whose form is in, not told
  * yet. Reads nothing at any other hour.
  */
-async function runRoomReadyCheck({ now, log, arrivals, mark, handled, form, room, send }) {
+async function runRoomReadyCheck({ now, log, arrivals, mark, handled, forms, room, send }) {
   const nowMs = now();
   if (!isRoomReadyHour(nowMs)) return;
   const date = tbilisiToday(nowMs);
-  const rooms = new Set((await arrivals(date)).filter((r) => isLive(r) && r.roomCode && !isRoomReadyExcluded(r.roomCode)).map((r) => r.roomCode));
+  const today = await arrivals(date);
+  const rooms = new Set(today.filter((r) => isLive(r) && r.roomCode && !isRoomReadyExcluded(r.roomCode)).map((r) => r.roomCode));
   for (const roomCode of rooms) {
     try {
       const m = await mark(roomCode, date);
-      if (m?.done !== true || await handled(roomCode, date) || !(await form(roomCode, date))) continue;
+      if (m?.done !== true || await handled(claimKey(roomCode, date))) continue;
+      const found = arrivingGuest({ forms: await forms(roomCode, date), arrivals: today, roomCode, date });
+      if (!found || (isStale(found.booking, nowMs) && await handled(staleKey(roomCode, date)))) continue;
       if (unitMarkedReady({ mark: m, room: await room(roomCode), date })) await send({ roomCode, date });
     } catch (err) {
       log.error(`room ready check: ${roomCode} failed:`, err?.message || err);
@@ -75,4 +109,4 @@ async function runRoomReadyCheck({ now, log, arrivals, mark, handled, form, room
   }
 }
 
-module.exports = { sendRoomReady, runRoomReadyCheck, unitMarkedReady, claimKey };
+module.exports = { sendRoomReady, runRoomReadyCheck, unitMarkedReady, arrivingGuest };

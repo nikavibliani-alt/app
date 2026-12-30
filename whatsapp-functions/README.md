@@ -221,6 +221,13 @@ it then, by `stayExtensionRunner` every 2 minutes (`runRoomReadyCheck` in `roomR
 the night before, only a Done pressed that day counts. One message per room and
 day.
 
+It goes only to the guest whose own booking is live and arrives in that unit that
+day (`arrivingGuest`): a cancelled guest's old form can still be on the same unit
+and day. When MiniHotel last confirmed that booking (`syncedAt`) more than 6 hours
+ago, nothing is sent and the owner gets one push instead ("6-2 is ready, booking
+data is 7 hours old, check MiniHotel"); if a sync then confirms the booking before
+15:00, the message goes out.
+
 From 15:00 on the arrival day the bot answers "is it ready?" from the same mark
 (`unitReady` in `liveData.js`): ready is a yes with the check-in page link, not
 ready is the holding line with an alert.

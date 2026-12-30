@@ -14,6 +14,7 @@ function world(over = {}) {
     log: { error() {} },
     open: async () => (['open', 'found', 'not_found'].includes(w.r.status) ? [{ ...w.r }] : []),
     claim: async (id, seen, patch) => { if (w.r.status !== seen.status || w.r.statusAtMs !== seen.statusAtMs) return false; Object.assign(w.r, patch); return true; },
+    cancelled: async () => !!w.cancelled,
     stayEnd: async () => { if (w.end instanceof Error) throw w.end; return w.end; },
     alert: async (a) => { w.sent.push([a.text, a.whatsapp ? 'whatsapp+push' : 'push']); },
   };
@@ -104,4 +105,16 @@ test('newRecord: once per extension, and again when the night is extended after 
   assert.equal(newRecord({ status: 'open' }, EXT, 5), null);
   assert.equal(newRecord({ status: 'collected' }, EXT, 5), null);
   assert.deepEqual(newRecord({ status: 'cancelled' }, EXT, 5), cashRecordFor(EXT, 5));
+});
+
+test('a cancelled booking gets no cash reminder, and its record is closed', async () => {
+  for (const now of [at('12:00'), at('20:00')]) {
+    const w = world(); w.cancelled = true;
+    assert.deepEqual(await w.run(now), []);
+    assert.equal(w.r.status, 'cancelled');
+  }
+});
+test('cash the cleaner already found is still reported when the booking was cancelled', async () => {
+  const w = world(); w.cancelled = true; w.tap('found', at('10:30'));
+  assert.deepEqual(await w.run(at('12:00')), [['6-4: cleaner found 170 GEL', 'push']]);
 });

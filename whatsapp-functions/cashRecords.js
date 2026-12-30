@@ -5,7 +5,7 @@
 // every whatsapp_* collection to browsers, so only server code reads or writes it.
 //
 //   status  open -> found | not_found (the cleaner's tap) -> collected (the owner)
-//           cancelled: the extension was undone
+//           cancelled: the extension was undone, or the booking cancelled
 //   statusBy / statusAtMs: who and when; history keeps every step.
 //
 // stayExtensionRunner creates the records and runs runCash every 2 minutes, which
@@ -49,7 +49,8 @@ function cancelPatch(record, nowMs) {
 
 /**
  * The messages that are due. `d`: { now, log, open() -> records, claim(id, seen,
- * patch) -> false when the record changed since it was read, stayEnd(record) ->
+ * patch) -> false when the record changed since it was read, cancelled(record) ->
+ * the whole booking is cancelled, stayEnd(record) ->
  * the guest's last checkout day, alert({ record, kind, text, whatsapp }) }. Each
  * message is claimed before it is sent, so it never goes out twice.
  */
@@ -78,6 +79,8 @@ async function cashStep(r, d) {
   const evening = noon + EVENING_AFTER_NOON_MS;
   const due = now >= evening ? !r.eveningSentAtMs : now >= noon && !r.noonSentAtMs;
   if (!due) return;
+  // A cancelled booking owes nothing: no reminder, and the record is closed.
+  if (await d.cancelled(r)) { await d.claim(r.id, r, cancelPatch(r, now)); return; }
   // The guest stayed even longer: the cash is due on the new last day.
   const end = await d.stayEnd(r);
   if (end && end > r.checkout) { await d.claim(r.id, r, { checkout: end }); return; }

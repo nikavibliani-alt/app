@@ -11,6 +11,9 @@ For every reservation checking in today (Tbilisi time):
 Only from 11:00 to 15:00 Tbilisi time (owner, 30 Dec 2026): never at night, and from 15:00 the guest may
 be inside already. GitHub often starts this job hours late. Same hours as whatsapp-functions/roomReadyDate.js.
 
+Only to the guest of a live booking, and only when MiniHotel confirmed it in the last 6 hours: same rules as
+whatsapp-functions/roomReadySender.js, which also sends the owner the push about old booking data.
+
 Requires env vars:
   FIREBASE_SERVICE_ACCOUNT  — base64-encoded service account JSON
   META_ACCESS_TOKEN         — Meta Graph API access token
@@ -28,6 +31,7 @@ META_SEND_URL        = 'https://graph.facebook.com/v19.0/{phone_number_id}/messa
 TZ_OFFSET_HOURS      = 4  # UTC+4 (Tbilisi)
 ROOM_READY_FROM_HOUR  = 11  # Tbilisi time
 ROOM_READY_UNTIL_HOUR = 15  # Tbilisi time
+MAX_DATA_AGE_HOURS    = 6   # since MiniHotel last confirmed the booking (syncedAt)
 
 ROOM_READY_MESSAGE   = (
     'Your unit is ready and you can check in early. '
@@ -42,6 +46,20 @@ NO_ROOM_READY_PREFIXES = ('orb-', 'vgl-', 'xcv-')
 
 def room_ready_excluded(room_code):
     return str(room_code or '').strip().lower().startswith(NO_ROOM_READY_PREFIXES)
+
+
+def base_number(value):
+    """'009000001_001' (a room of a booking, a form's matchedReservationId) -> '009000001'."""
+    return str(value or '').strip().split('_')[0]
+
+
+def data_is_old(synced_at):
+    """True when MiniHotel last confirmed the booking more than MAX_DATA_AGE_HOURS ago, or nobody knows when."""
+    if not synced_at:
+        return True
+    synced = synced_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    now = tbilisi_now() - datetime.timedelta(hours=TZ_OFFSET_HOURS)
+    return now - synced > datetime.timedelta(hours=MAX_DATA_AGE_HOURS)
 
 
 def tbilisi_now():
@@ -183,15 +201,22 @@ def main():
             .where('aptId', '==', room)
             .where('arrivalDate', '==', today)
             .where('contactType', '==', 'wa')
-            .limit(1)
             .stream()
         )
+        # Only this booking's own form: a cancelled guest's old form can be on the same room and day.
+        forms = [f for f in (d.to_dict() for d in forms)
+                 if base_number(f.get('matchedReservationId')) == base_number(rn) != '']
         if not forms:
-            print(f'  SKIP (no WA form): {label}')
+            print(f'  SKIP (no WA form of this booking): {label}')
             skipped += 1
             continue
 
-        form  = forms[0].to_dict()
+        if data_is_old(r.get('syncedAt')):
+            print(f'  SKIP (booking data older than {MAX_DATA_AGE_HOURS} hours): {label}')
+            skipped += 1
+            continue
+
+        form  = forms[0]
         name  = (form.get('name') or 'Guest').strip()
         phone = (form.get('contact') or '').strip()
 
