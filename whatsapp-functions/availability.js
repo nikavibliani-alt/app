@@ -18,6 +18,7 @@ const MIN_STAY_NIGHTS = 2;
 const MAX_NIGHTS = 60;
 const STALE_AFTER_MINUTES = 30;
 const MIN_STAY_VALID_MINUTES = 48 * 60;
+const MAX_OTHER_STAYS = 6;
 // The Booking.com page per type. Only these Shartava types are ever quoted
 // (never FREEDOM, VGL, XCV, Orbeliani or Abashidze, whatever booking_deals says).
 const BOOKING_PAGES = {
@@ -158,6 +159,36 @@ function quoteStay({ checkIn, checkOut, adults, children = 0, today, ignoreMinSt
   return { ok: true, types };
 }
 
+/**
+ * Can a guest check in on `day` and stay at least the minimum (2 nights, or the
+ * day's own minNights)? `nights` = one category's live_rates nights. true, false,
+ * or null when a night that decides it has no data. arrivalClosed false: a free
+ * day that is only closed to arrival counts too.
+ */
+function canStart(nights, day, { arrivalClosed = true } = {}) {
+  const first = nights?.[day];
+  if (!first) return null;
+  if (arrivalClosed && first.closedArrival === true) return false;
+  const min = Math.max(MIN_STAY_NIGHTS, num(first.minNights));
+  for (let n = 0; n <= MAX_NIGHTS; n += 1) {
+    const night = nights[addDays(day, n)];
+    if (n >= min && night?.closedDeparture !== true) return true; // checkout on this day
+    if (!night) return null;
+    if (night.closed === true || num(night.free) < 1) return false;
+  }
+  return false;
+}
+
+/** The first day from `from` on that any of the categories can start on, or null when the data ends (or is missing) before one is found. */
+function firstFreeDay(from, categories) {
+  if (!categories.length) return null;
+  for (let day = from; ; day = addDays(day, 1)) {
+    const can = categories.map((nights) => canStart(nights, day));
+    if (can.includes(true)) return day;
+    if (can.includes(null)) return null;
+  }
+}
+
 /** Minutes since the oldest dataUpdatedAt among `types` (Infinity when one is missing). */
 function dataAgeMinutes(types, nowMs) {
   if (!types.length) return Infinity;
@@ -249,7 +280,8 @@ const saysNone = (para) => NONE_PARA.test(para) && STAY_WORDS.test(para);
 const ASK_PARA = /how many (?:guests|people)|kitchen or without|with(?: a kitchen)? or without|რამდენი სტუმარი|რამდენი ადამიანი|სამზარეულოთი/i;
 
 // The model's own question for the dates, and for the name on a booking.
-const DATES_Q = /\bwhich (?:exact )?dates?\b|\bwhat dates?\b|\bwhich (?:day|night)\b|check-in and check-?out\?|რომელ (?:თარიღ|დღე)|ზუსტი თარიღ/i;
+const DATES_Q = /\bwhich (?:exact )?dates?\b|\bwhat dates?\b|\bwhich (?:day|night)\b|check-in and check-?out\?|რომელ (?:თარიღ|დღე|რიცხვ)|ზუსტი თარიღ/i;
+const DATES_TALK = /\bdates?\b|fully booked|დაკავებულ|თარიღ|(?:შესვლის|გასვლის)(?: და [ა-ჰ]+)? დღ/i;
 const NAME_PARA = /(?:full )?name on (?:your|the) booking|ჯავშანზე მითითებული/i;
 
 /**
@@ -270,8 +302,9 @@ function enforceQuoteReply(text, quote) {
   if (!quote?.replyEnglish) return text;
   const labels = (quote.options || []).map((o) => o.label).filter(Boolean);
   if (quote.always) {
+    // "Fully booked until": nothing more about dates (owner, 30 Dec).
     const paras = String(text).split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-    const isOwn = (para) => saysNone(para) || ASK_PARA.test(para) || LINK_ONLY_PARA.test(para) || DATES_Q.test(para) || (quote.kind === 'ask_dates' && NAME_PARA.test(para)) || labels.some((l) => para.includes(l)) || /:\s*$/.test(para);
+    const isOwn = (para) => saysNone(para) || ASK_PARA.test(para) || LINK_ONLY_PARA.test(para) || DATES_Q.test(para) || (quote.kind === 'ask_dates' && NAME_PARA.test(para)) || (!!quote.until && DATES_TALK.test(para)) || labels.some((l) => para.includes(l)) || /:\s*$/.test(para);
     const built = KA_LETTERS.test(paras.filter(isOwn).join(' ') || paras.join(' ')) ? quote.replyGeorgian : quote.replyEnglish;
     return [built, ...paras.filter((para) => !isOwn(para))].join('\n\n');
   }
@@ -310,6 +343,14 @@ const optionOf = (t) => (t.available
 // The exact replies (owner's wording, 15 and 29 Dec).
 const OTHER_DATES = { en: ' Would you like us to check other dates?', ka: ' გსურთ, სხვა თარიღები შევამოწმოთ?' };
 const FULLY_BOOKED = { en: "Unfortunately we're fully booked for those dates.", ka: 'სამწუხაროდ, ამ თარიღებზე ყველა ნომერი დაკავებულია.' };
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTHS_KA_UNTIL = ['იანვრამდე', 'თებერვლამდე', 'მარტამდე', 'აპრილამდე', 'მაისამდე', 'ივნისამდე', 'ივლისამდე', 'აგვისტომდე', 'სექტემბრამდე', 'ოქტომბრამდე', 'ნოემბრამდე', 'დეკემბრამდე'];
+const MONTHS_KA_ON = ['იანვარს', 'თებერვალს', 'მარტს', 'აპრილს', 'მაისს', 'ივნისს', 'ივლისს', 'აგვისტოს', 'სექტემბერს', 'ოქტომბერს', 'ნოემბერს', 'დეკემბერს'];
+const dayMonth = (ymd, months) => `${Number(ymd.slice(8, 10))} ${months[Number(ymd.slice(5, 7)) - 1]}`;
+/** Every day the guest gave is booked (owner, 30 Dec): the first free day, no question after it. */
+const bookedUntil = (ymd) => ({ en: `Unfortunately we're fully booked until ${dayMonth(ymd, MONTHS_EN)}.`, ka: `სამწუხაროდ, ${dayMonth(ymd, MONTHS_KA_UNTIL)} ყველა ნომერი დაკავებულია.` });
+/** The guest gave several possible days: the ones the answer is about. */
+const datesLine = ({ checkIn, checkOut }) => ({ en: `Check-in ${dayMonth(checkIn, MONTHS_EN)}, checkout ${dayMonth(checkOut, MONTHS_EN)}:`, ka: `შესვლა ${dayMonth(checkIn, MONTHS_KA_ON)}, გასვლა ${dayMonth(checkOut, MONTHS_KA_ON)}:` });
 const DATES_NOT_POSSIBLE = { en: "Sorry, those dates aren't possible.", ka: 'სამწუხაროდ, ამ თარიღებზე დაჯავშნა ვერ მოხერხდება.' };
 const minStayReply = (n) => ({ en: `For those dates the minimum stay is ${n} nights.`, ka: `ამ თარიღებზე დაჯავშნა მინიმუმ ${n} ღამითაა შესაძლებელი.` });
 const tooManyReply = (guests, max) => ({ en: `Unfortunately none of our units fits ${guests} guests, the largest takes up to ${max}.`, ka: `სამწუხაროდ, არცერთი ჩვენი ნომერი ${guests} სტუმარს ვერ იტევს, ყველაზე დიდი ${max} სტუმრამდეა.` });
@@ -321,6 +362,7 @@ const ASK = {
 /** Before there are dates: the dates, and nothing else (owner, 29 Dec). */
 const ASK_DATES = { en: 'Which exact dates would you like, check-in and checkout?', ka: 'გთხოვთ, მოგვწეროთ ზუსტი თარიღები: შესვლისა და გასვლის დღე.' };
 
+const ASK_CHECKOUT = { en: 'Until which date would you like to stay?', ka: 'რომელ რიცხვამდე გსურთ დარჩენა?' };
 const ASK_CHECKIN = { en: 'Which day would you like to check in?', ka: 'რომელ დღეს გსურთ შესვლა?' };
 
 const SEND_EXACT = 'Send replyEnglish (replyGeorgian when replying in Georgian) exactly, word for word, with nothing before it and no question of your own. Answer any other question the guest asked after a blank line.';
@@ -361,8 +403,9 @@ function staleAnswer(fitting, { kitchen, guests, stay }) {
  * The whole answer to a stay with dates (owner, 29 Dec): what the data allows,
  * and at most one question message in a conversation.
  *   1. something free but the stay too short: the minimum stay, nothing offered;
- *   2. nothing free: fully booked, no word on the minimum stay; other dates are
- *      offered, once in a conversation;
+ *   2. nothing free: fully booked until the first free day (owner, 30 Dec); when
+ *      that day is not known, fully booked for those dates, and other dates are
+ *      offered, once in a conversation. No word on the minimum stay;
  *   3. one category free: only that one, described, with its price;
  *   4. several, with and without a kitchen, and the guest did not choose: one
  *      question (with the number of guests when that is missing too);
@@ -370,9 +413,10 @@ function staleAnswer(fitting, { kitchen, guests, stay }) {
  *      question, or when it really changes the price.
  * `raw` = quoteStay's answer; known = { kitchen: 'with' | 'without' | 'any' |
  * null, guests: number | null }; asked = { questions, otherDates }: already
- * asked or offered in this conversation.
+ * asked or offered in this conversation. until = the first free day after every
+ * check-in day the guest gave (untilDay), or null.
  */
-function stayAnswer(raw, nowMs, { kitchen = null, guests = null, stay, asked = {} }) {
+function stayAnswer(raw, nowMs, { kitchen = null, guests = null, stay, asked = {}, until = null }) {
   if (!raw.ok) return { ok: false, error: raw.error };
   if (!raw.types.length) return { ok: false, error: 'no units to check (settings/booking_deals missing)' };
   const offer = asked.otherDates ? { en: '', ka: '' } : OTHER_DATES;
@@ -386,7 +430,8 @@ function stayAnswer(raw, nowMs, { kitchen = null, guests = null, stay, asked = {
   // the last known data also counts when it is some hours old.
   const age = dataAgeMinutes(raw.types, nowMs);
   const stale = age > STALE_AFTER_MINUTES;
-  const booked = () => fixed('fully_booked', withOffer(FULLY_BOOKED), { available: false, options: [] });
+  const booked = () => (until && !stale ? fixed('fully_booked', bookedUntil(until), { available: false, until, options: [] })
+    : fixed('fully_booked', withOffer(FULLY_BOOKED), { available: false, options: [] }));
   const minStay = (n) => fixed('min_stay', minStayReply(n), { available: false, minNights: n, options: [] });
   const tooShort = fitting.filter((t) => t.reason === 'min_stay');
   // Free, but a day closed to arrival or departure: not possible (no reason given).
@@ -441,6 +486,55 @@ function stayAnswer(raw, nowMs, { kitchen = null, guests = null, stay, asked = {
   return { ...answer('prices', { en: text('en'), ka: text('ka') }), options: types.map(optionOf) };
 }
 
+const fits = (raw) => (raw.ok ? raw.types.filter((t) => t.reason !== 'too_many_guests') : []);
+const isFresh = (types, nowMs) => dataAgeMinutes(types, nowMs) <= STALE_AFTER_MINUTES;
+
+/** The first free day after all of the guest's check-in days, or null: old data, data that ends first, or a free day among theirs. */
+function untilDay(raw, { rates = {} }, checkIns, nowMs) {
+  const types = fits(raw);
+  if (!isFresh(types, nowMs)) return null;
+  const days = [...checkIns].sort();
+  const free = firstFreeDay(days[0], types.map((t) => rates[t.code]?.nights));
+  return free && free > days[days.length - 1] ? free : null;
+}
+
+/**
+ * The answer to every stay the guest named ("31 or 1 January"), checked at once:
+ * the first one with something free, else the first that is not simply booked
+ * (a minimum stay, for example), else fully booked. A stay without a checkout:
+ * fully booked when no day can work, else only the checkout is asked.
+ * Returns { raw, result, stay }.
+ */
+function staysAnswer(stays, data, nowMs, { today, kitchen, guests, asked }) {
+  const checkIns = stays.map((x) => x.checkIn);
+  const open = stays.find((x) => !x.checkOut);
+  if (open) {
+    const raw = quoteStay({ ...stays[0], checkOut: addDays(stays[0].checkIn, MIN_STAY_NIGHTS), today }, data);
+    const answer = (result) => ({ raw, result, stay: stays[0] });
+    if (!raw.ok) return answer({ ok: false, error: raw.error });
+    const types = fits(raw);
+    const taken = types.length > 0 && isFresh(types, nowMs)
+      && checkIns.every((d) => types.every((t) => canStart(data.rates?.[t.code]?.nights, d, { arrivalClosed: false }) === false));
+    if (raw.types.length && (taken || !types.length)) {
+      // Too many guests, or nothing on any of the days: the same answers as with a checkout.
+      const none = { ...raw, types: raw.types.map((t) => (t.reason === 'too_many_guests' ? t : { ...t, available: false, reason: 'not_free' })) };
+      return answer(stayAnswer(none, nowMs, { kitchen, guests, stay: stays[0], asked, until: untilDay(raw, data, checkIns, nowMs) }));
+    }
+    return answer(fixed('ask_checkout', ASK_CHECKOUT));
+  }
+  const all = stays.map((stay) => ({ stay, raw: quoteStay({ ...stay, today }, data) }));
+  const until = untilDay(all[0].raw, data, checkIns, nowMs);
+  for (const x of all) x.result = stayAnswer(x.raw, nowMs, { kitchen, guests, stay: x.stay, asked, until });
+  if (!all[0].raw.ok) return all[0];
+  const free = all.find((x) => x.raw.ok && x.raw.types.some((t) => t.available));
+  const best = free || all.find((x) => x.result.ok && x.result.kind !== 'fully_booked') || all[0];
+  if (free && stays.length > 1 && best.result.answered) {
+    const line = datesLine(best.stay);
+    best.result = { ...best.result, replyEnglish: `${line.en}\n\n${best.result.replyEnglish}`, replyGeorgian: `${line.ka}\n\n${best.result.replyGeorgian}` };
+  }
+  return best;
+}
+
 /** Reads settings/booking_deals and live_rates/{CODE} for every quotable type (read-only). */
 async function loadAvailabilityData(db) {
   const dealsSnap = await db.doc('settings/booking_deals').get();
@@ -460,18 +554,23 @@ function tbilisiToday(nowMs = Date.now()) {
 // The bot's tool. Fixed text: changing it changes the cached prompt prefix.
 const CHECK_AVAILABILITY_TOOL = {
   name: 'check_availability',
-  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link, from live data. New stays only. Call it as soon as both dates are known, with what the guest already said; leave out adults, kitchen and kitchenWords when the guest did not say them. It gives the exact reply, with a question only when one is needed.',
+  description: 'Free units, the Booking.com price for the whole stay and a Booking.com link, from live data. New stays only. Call it as soon as a check-in day is known, with every check-in day the guest gave and what they already said; leave out checkOut, adults, kitchen and kitchenWords when the guest did not say them. It gives the exact reply, with a question only when one is needed.',
   input_schema: {
     type: 'object',
     properties: {
       checkIn: { type: 'string', description: 'Check-in date, YYYY-MM-DD' },
-      checkOut: { type: 'string', description: 'Checkout date, YYYY-MM-DD' },
+      checkOut: { type: 'string', description: 'Checkout date, YYYY-MM-DD; leave out when the guest gave neither a checkout nor how long.' },
+      otherStays: {
+        type: 'array',
+        description: 'The other days when the guest gave more than one possible check-in day ("31 or 1"), each with its own checkout.',
+        items: { type: 'object', properties: { checkIn: { type: 'string', description: 'YYYY-MM-DD' }, checkOut: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['checkIn'] },
+      },
       adults: { type: 'integer', description: 'Number of adults, 1 or more; leave out until the guest said it.' },
       children: { type: 'integer', description: 'Number of children, 0 if none (babies not counted).' },
       kitchen: { type: 'string', enum: KITCHEN_CHOICES, description: 'with, without, or any (the guest said it does not matter).' },
       kitchenWords: { type: 'string', description: 'The guest\'s own words for the kitchen choice, copied exactly; empty if not said.' },
     },
-    required: ['checkIn', 'checkOut'],
+    required: ['checkIn'],
   },
 };
 
@@ -544,19 +643,23 @@ async function runAvailabilityTool(input, { load, nowMs = Date.now(), guestTexts
   const guests = guestsKnown ? query.adults + (Number.isInteger(query.children) && query.children > 0 ? query.children : 0) : null;
   const said = `guests ${guests ?? 'not said'}, kitchen ${why && kitchen ? `${kitchen} (unit named)` : why || `${kitchen} ("${words}")`}`;
   if (Array.isArray(guestTexts) && namedDaysAsOneNight(query, guestTexts)) query.checkOut = addDays(query.checkOut, 1);
+  // The other days the guest gave ("31 or 1"): the ones that can be read and are not past.
+  query.otherStays = (Array.isArray(input?.otherStays) ? input.otherStays : []).slice(0, MAX_OTHER_STAYS)
+    .map((x) => ({ checkIn: String(x?.checkIn || ''), checkOut: query.checkOut ? String(x?.checkOut || '') : '' }))
+    .filter((x) => isYmd(x.checkIn) && x.checkIn >= query.today && (!query.checkOut || (isYmd(x.checkOut) && daysBetween(x.checkIn, x.checkOut) >= 1)));
   // The guest wrote no date: the model made these up. Never checked; the dates are asked.
   const dated = Array.isArray(guestTexts) ? datesSaid(guestTexts) : 'dates';
   if (dated !== 'dates') return { query, result: fixed('ask_dates', dated === 'nights' ? ASK_CHECKIN : ASK_DATES), summary: 'ask dates: the guest wrote no date', staleMinutes: null };
   try {
     const stay = { checkIn: query.checkIn, checkOut: query.checkOut, adults: guestsKnown ? query.adults : ASSUMED_GUESTS, children: guestsKnown ? query.children : 0 };
-    const raw = quoteStay({ ...stay, today: query.today }, await load());
+    const data = await load();
     const asked = { questions: assistantTexts.some((t) => ASKED_RE.test(String(t))), otherDates: assistantTexts.some((t) => OTHER_DATES_RE.test(String(t))) };
-    const result = stayAnswer(raw, nowMs, { kitchen, guests, stay, asked });
+    const { raw, result } = staysAnswer([stay, ...query.otherStays.map((x) => ({ ...stay, ...x }))], data, nowMs, { today: query.today, kitchen, guests, asked });
     const age = raw.ok ? dataAgeMinutes(raw.types, nowMs) : null;
     const staleMinutes = result.stale ? (Number.isFinite(age) ? Math.round(age) : -1) : null;
     const optionText = (o) => `${o.label}: ${o.available ? `${o.bookingLowGel}-${o.bookingHighGel}` : o.fits ? 'link only' : o.reason}`;
     const summary = !result.ok ? `error: ${result.error}`
-      : `${result.kind.replace(/_/g, ' ')}${result.minNights ? ` (${result.minNights} nights)` : ''}${result.stale ? `, data ${staleMinutes < 0 ? 'missing' : `${staleMinutes} min old`}` : ''}; ${said}${(result.options || []).length ? `; ${result.options.map(optionText).join('; ')}` : ''}`;
+      : `${result.kind.replace(/_/g, ' ')}${result.minNights ? ` (${result.minNights} nights)` : ''}${result.until ? ` until ${result.until}` : ''}${query.otherStays.length ? ` (${query.otherStays.length + 1} check-in days)` : ''}${result.stale ? `, data ${staleMinutes < 0 ? 'missing' : `${staleMinutes} min old`}` : ''}; ${said}${(result.options || []).length ? `; ${result.options.map(optionText).join('; ')}` : ''}`;
     return { query, result, summary, staleMinutes };
   } catch (err) {
     return { query, result: { ok: false, error: 'availability data could not be read' }, summary: `load failed: ${err?.message || err}`, staleMinutes: null };
@@ -631,6 +734,9 @@ module.exports = {
   stayNightDates,
   bookingLink,
   quoteStay,
+  firstFreeDay,
+  MONTHS_EN,
+  MONTHS_KA_UNTIL,
   quoteReply,
   linkOnlyReply,
   enforceQuoteReply,

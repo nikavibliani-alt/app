@@ -494,6 +494,8 @@ test('dropGreetingPrefix: the generic greeting goes when an answer follows it, s
   assert.equal(dropGreetingPrefix('Hi, how can I help you? Your booking for 21-24 October is confirmed.'), 'Your booking for 21-24 October is confirmed.');
   assert.equal(dropGreetingPrefix('Hello, how can I help? Check-in starts at 3pm.'), 'Check-in starts at 3pm.');
   assert.equal(dropGreetingPrefix('გამარჯობა, რით შემიძლია დაგეხმაროთ? ჯავშანი დადასტურებულია.'), 'ჯავშანი დადასტურებულია.');
+  assert.equal(dropGreetingPrefix('გამარჯობა, რით შეგვიძლია დაგეხმაროთ? ჯავშანი დადასტურებულია.'), 'ჯავშანი დადასტურებულია.');
+  assert.equal(dropGreetingPrefix('Hi, how can we help? Your booking is confirmed.'), 'Your booking is confirmed.');
   assert.equal(dropGreetingPrefix('Good to hear from you again. How can I help? Check-in starts at 3pm.'), 'Check-in starts at 3pm.');
   for (const t of ['Hi, how can I help you?', 'Good to hear from you again. How can I help?', 'Hi, how can I help you? Thanks', 'Hi Zubair, your booking is confirmed.', 'Your door code is on your check-in page.']) assert.equal(dropGreetingPrefix(t), t, t);
 });
@@ -541,4 +543,10 @@ test('13 Dec: the model\'s own notes before the reply are a leak (two real repli
     'Your door code is on your check-in page, please refresh it: https://example.test/checkin-guest',
     "Don't worry, our host is already on it and will write to you.",
   ]) assert.equal(findReasoningLeak(ok), null, ok);
+});
+
+test('the model correcting itself in Georgian is never sent (seen in a replay, 30 Dec)', () => {
+  const { findReasoningLeak: leak } = require('./replyDelivery');
+  for (const t of ['არის თუ არა ჩეკ-ინი 15:00 საათიდან. ეს ვარიანტი არ გამოდგება, მოდი სწორად დავწერო.\n\nჩეკ-ინი იწყება 15:00 საათიდან.', 'მოდი, თავიდან დავწერ. ჩეკ-ინი იწყება 15:00 საათიდან.']) assert.equal(leak(t), 'self-correction', t);
+  for (const t of ['გთხოვთ თავიდან სცადეთ. ჩაწერეთ სახელი და გვარი ზუსტად როგორც რეზერვაციაში გაქვთ მითითებული.', 'ჩეკ-ინი იწყება 15:00 საათიდან.', 'სამწუხაროდ, ეს ვარიანტი თავისუფალი არ არის.']) assert.equal(leak(t), null, t);
 });

@@ -8,6 +8,14 @@
 // Text inside URLs is never changed. Language-independent (English, Georgian,
 // Russian, ... all use the same characters).
 
+// - Georgian: "we", never "I", and the right name for a double bed (owner, 30 Dec)
+const GEORGIAN_FIXES = [
+  [/(?<![ა-ჰ])(შევამოწმებ|გადავამოწმებ)(?![ა-ჰ])/g, '$1თ'],
+  [/(?<![ა-ჰ])შემიძლია (?=დაგეხმაროთ)/g, 'შეგვიძლია '],
+  [/(?<![ა-ჰ])მომწერ(?=(?:ეთ|ოთ)(?![ა-ჰ]))/g, 'მოგვწერ'],
+  [/(?<![ა-ჰ])ორმაგ(?=(?:ი|ს)? საწოლ)/g, 'ორადგილიან'],
+];
+
 // http(s):// or www. links, and bare links like app.maxelaapartments.com/checkin-guest
 const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"']+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/[^\s<>"']*/gi;
 // Sentence punctuation right after a link belongs to the sentence, not the link.
@@ -15,7 +23,7 @@ const TRAILING_PUNCT_RE = /[.,!?;:)\]]+$/;
 
 // Applied to the text between links only.
 function fixProse(text) {
-  return text
+  return GEORGIAN_FIXES.reduce((t, [from, to]) => t.replace(from, to), text)
     .replace(/!+\?+|\?+!+[!?]*/g, '?') // "!?", "?!", "?!!" -> "?"
     .replace(/!+/g, '.') // "!", "!!" -> "."
     .replace(/\.{2,}/g, (dots) => (dots.length === 3 ? dots : '.')) // "!." -> ".", keep a real "..."

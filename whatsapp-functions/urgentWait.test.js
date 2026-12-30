@@ -52,7 +52,7 @@ test('the owner\'s messages, word for word', () => {
     ROOMS_DOOR: ['On the right side of the building, on the Clean House side, in the left corner: the glass door with the smart lock.', 'შენობის მარჯვენა მხარეს, სუფთა სახლის მხარეს, კუთხეში მარცხნივ, შუშის კარი სმარტ საკეტით.'],
     APARTMENTS_DOOR: [`Your entrance is the black door in the right corner, on the right side of the building. Open it with the QR code. The QR is on your check-in page: ${P}`, `თქვენი შესასვლელი შენობის მარჯვენა მხარეს, მარჯვენა კუთხეშია, შავი კარი. QR კოდით გააღეთ კარი. QR შესვლის ინსტრუქციების გვერდზეა: ${P}`],
     SCREENSHOT: [`The QR code changes every day, so a screenshot won't work. Please open the page directly: ${P}`, `QR კოდი ყოველდღე იცვლება, ამიტომ სქრინშოტი არ იმუშავებს. გთხოვთ, გვერდი პირდაპირ გახსნათ: ${P}`],
-    QRSYSTEM: ["Sorry, the QR code system isn't working. I'll write to the company so they change the code.", 'ბოდიში, QR კოდის სისტემა არ მუშაობს, მივწერ კომპანიას რომ შეცვალონ კოდი.'],
+    QRSYSTEM: ["Sorry, the QR code system isn't working. I'll write to the company so they change the code.", 'ბოდიში, QR კოდის სისტემა არ მუშაობს, მივწერთ კომპანიას რომ შეცვალონ კოდი.'],
     FORM: [`Please fill in the check-in form first, your entrance instructions will appear on the same page: ${P}`, `ჯერ შეავსეთ ჩეკ-ინის ფორმა, შესვლის ინსტრუქცია იგივე გვერდზე გამოჩნდება: ${P}`],
   };
   assert.deepEqual(Object.fromEntries(Object.entries(S).map(([k, v]) => [k, [v.en, v.ka]])), want);
@@ -60,7 +60,7 @@ test('the owner\'s messages, word for word', () => {
   assert.deepEqual([W.WHO_REPLY.en, W.WHO_REPLY.ka], ["I'm a virtual assistant and I answer guests' messages. The host will write to you here.", 'ვირტუალური ასისტენტი ვარ და სტუმრების შეტყობინებებს ვპასუხობ. მასპინძელი აქვე მოგწერთ.']);
   assert.deepEqual(W.UPDATES, {
     en: ["The host hasn't replied yet, I've reminded them again.", "Still no reply from the host, sorry for the wait. I've reminded them again.", "I'm still trying to reach the host. They'll see all your messages here."],
-    ka: ['მასპინძელს ჯერ არ უპასუხია, კიდევ ერთხელ შევახსენე.', 'მასპინძელს ჯერ კიდევ არ უპასუხია, ბოდიშს გიხდით ლოდინისთვის. კიდევ ერთხელ შევახსენე.', 'ისევ ვცდილობ მასპინძელთან დაკავშირებას. აქ დაწერილ ყველა შეტყობინებას ნახავს.'],
+    ka: ['მასპინძელს ჯერ არ უპასუხია, კიდევ ერთხელ შევახსენეთ.', 'მასპინძელს ჯერ კიდევ არ უპასუხია, ბოდიშს გიხდით ლოდინისთვის. კიდევ ერთხელ შევახსენეთ.', 'ისევ ვცდილობთ მასპინძელთან დაკავშირებას. აქ დაწერილ ყველა შეტყობინებას ნახავს.'],
   });
   assert.deepEqual(W.BAGS_INTRO, { en: 'While you wait, you can leave your bags:', ka: 'სანამ ელოდებით, ბარგის დატოვება შეგიძლიათ:' });
   for (const lang of ['en', 'ka']) {

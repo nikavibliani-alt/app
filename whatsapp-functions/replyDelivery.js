@@ -90,6 +90,7 @@ const REASONING_RE = /\b(?:the guest(?:'s)? (?:newest|latest) message|guest(?:'s
 // asking about cleaning, let me address that directly. / Good morning, let me
 // check..."). The guest-facing facts say "the guest page" and "the guest must
 // be out", so only reasoning verbs count after "the guest".
+const SELF_CORRECTION_KA_RE = /ვარიანტი არ გამოდგება|(?:სწორად|თავიდან|ხელახლა) დავწერ/;
 const SELF_CORRECTION_RE = /(?:^|[.!?:]\s+|\n)\s*(?:(?:wait|hold on|oops|scratch that|on second thought)\s*[,.!:;—–-]|hmm+\b)/i;
 const ACTUALLY_RE = /(?:[.!?:]\s+|\n)\s*actually,?\s|^\s*actually,?\s+(?:let me|I (?:should|need|will|'ll|must)|the guest|wait|no\b|scratch)/i;
 const THIRD_PERSON_RE = /\b(?:the|this) guest(?:'s)? (?:is|was|has|had|wants?|wanted|asks?|asked|asking|says?|said|writes?|wrote|mentions?|mentioned|seems?|needs?|just|now|probably|already|message|question|request(?:s|ed)?|newest|latest|first|did|does|didn't|doesn't)\b|\bthis guest\b/i;
@@ -99,7 +100,7 @@ const META_RE = /\bthis is a (?:new|different|genuine) (?:question|request)\b|\b
 // scenario."): the word "scenario", or a sentence that starts by describing the guest or the stay.
 const NOTES_RE = /\bscenarios?\b|(?:^|\n|[.!?:]\s+)(?:guest|stay|booking) (?:is|has|was|wants?|asks?|asked|says?|said|wrote|writes|mentions?|mentioned|seems?|needs?|stays?)\b/i;
 // Two answers in one message: a greeting question, then more text after it.
-const HOW_CAN_I_HELP_RE = /how can i help(?: you)?(?: today)?\?|რით შემიძლია დაგეხმაროთ\?/i;
+const HOW_CAN_I_HELP_RE = /how can (?:i|we) help(?: you)?(?: today)?\?|რით (?:შემიძლია|შეგვიძლია) დაგეხმაროთ\?/i;
 const OPENING_RE = /^(?:hi|hello|hey|good (?:morning|afternoon|evening)|good to hear from you|გამარჯობა|დილა მშვიდობისა)\b/i;
 
 /**
@@ -114,7 +115,7 @@ function findReasoningLeak(text) {
   const t = String(text || '').trim();
   if (!t) return null;
   if (REASONING_RE.test(t)) return 'talks about its instructions';
-  if (SELF_CORRECTION_RE.test(t)) return 'self-correction';
+  if (SELF_CORRECTION_RE.test(t) || SELF_CORRECTION_KA_RE.test(t)) return 'self-correction';
   if (ACTUALLY_RE.test(t)) return 'self-correction';
   if (THIRD_PERSON_RE.test(t)) return 'talks about the guest in the third person';
   if (META_RE.test(t)) return 'talks about its own reply';
@@ -161,7 +162,7 @@ async function planWithLeakRetry(firstRaw, toPlan, retry, { languageFor = () => 
 // "Hi, how can I help you?" is only for a bare greeting. When the model opens
 // with it and then answers a real question (seen 18 Oct: a guest who asked
 // about two bedrooms), the greeting reads as ignoring the question: dropped.
-const GREETING_PREFIX_RE = /^\s*(?:(?:hi|hello)(?: there)?,?|good to hear from you again[.!,]?) how can i help(?: you)?(?: today)?\?\s+|^\s*გამარჯობა,? რით შემიძლია დაგეხმაროთ\?\s+/i;
+const GREETING_PREFIX_RE = /^\s*(?:(?:hi|hello)(?: there)?,?|good to hear from you again[.!,]?) how can (?:i|we) help(?: you)?(?: today)?\?\s+|^\s*გამარჯობა,? რით (?:შემიძლია|შეგვიძლია) დაგეხმაროთ\?\s+/i;
 
 /** The reply without a leading generic greeting, when an answer follows it. */
 function dropGreetingPrefix(text) {

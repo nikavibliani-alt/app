@@ -87,7 +87,7 @@ const OTHER_FIXED = [
   'Sorry, that night is already taken.', 'It should be free, but we need to check.', 'სავარაუდოდ, თავისუფალია, უნდა გადავამოწმოთ.', 'You can leave the amount in the apartment on your checkout day.', 'თანხა შეგიძლიათ ბინაში დატოვოთ გასვლის დღეს.', 'Good news, those nights are available.',
 ].map((x) => x.toLowerCase());
 const isOtherFixed = (sentence) => OTHER_FIXED.includes(String(sentence).toLowerCase());
-const HOW_CAN_I_HELP_RE = /^(?:(?:hi|hello|hey)(?: there)?,?\s*)?how can i help(?: you)?(?: with [^?]{1,60})?(?: today)?\?$|^(?:გამარჯობა,?\s*)?რით შემიძლია დაგეხმაროთ\?$/i;
+const HOW_CAN_I_HELP_RE = /^(?:(?:hi|hello|hey)(?: there)?,?\s*)?how can (?:i|we) help(?: you)?(?: with [^?]{1,60})?(?: today)?\?$|^(?:გამარჯობა,?\s*)?რით (?:შემიძლია|შეგვიძლია) დაგეხმაროთ\?$/i;
 // A sorry or thank-you before the holding words is kept at night: "Sorry for the inconvenience. We'll get back to you during the day."
 const POLITE_PREFIX_RE = /^((?:sorry|thank you|thanks)[^,.?]{0,60}|ბოდიში|მადლობა)\s*,\s*/i;
 

@@ -81,17 +81,17 @@ test('booking not matched: ask for the full name first, then (still not found) c
   const unmatched = { roomCode: '', checkout: '', guests: 0, unitType: null };
   const first = extensionResult({ newCheckOut: '', extraNights: 0 }, unmatched, {}, NOW);
   assert.equal(first.result.needName, true);
-  assert.match(first.result.note, /Could you send me the full name on your booking and until which date you would like to stay\? \(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა\.\)/);
+  assert.match(first.result.note, /Could you send me the full name on your booking and until which date you would like to stay\? \(Georgian: გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა\.\)/);
   assert.equal(first.alert, null);
   const withDate = extensionResult({ newCheckOut: '2027-12-19', extraNights: 0 }, unmatched, {}, NOW);
-  assert.match(withDate.result.note, /Ask only, in one short message: Could you send me the full name on your booking\? \(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი\.\)/);
+  assert.match(withDate.result.note, /Ask only, in one short message: Could you send me the full name on your booking\? \(Georgian: გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი\.\)/);
   const out = extensionResult({ newCheckOut: '2027-12-19', extraNights: 0, guests: 0 }, { ...unmatched, nameAsked: true }, {}, NOW);
   assert.equal(out.result.replyEnglish, CHECK_WITH_HOST.en);
   assert.equal(out.alert.issue, 'Stay extension, the bot said it will check with you: new checkout 19 Dec. Reason: the guest\'s booking is not matched, also not by the name they were asked for, so the nights were not checked.');
   assert.equal(out.alert.pushBody, 'New checkout 19 Dec, booking not found. Bot said it will check with you.');
   assert.match(extensionResult({ newCheckOut: '' }, { ...unmatched, nameAsked: true }, {}, NOW).alert.issue, /new checkout not given/);
   assert.equal(nameAskedIn(['Could you send me the full name on your booking (or your booking dates)?']), true);
-  assert.equal(nameAskedIn(['გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი.']), true);
+  assert.equal(nameAskedIn(['გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი.']), true);
   assert.equal(nameAskedIn(['Until which date would you like to stay?']), false);
 });
 

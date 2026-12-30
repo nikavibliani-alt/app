@@ -283,7 +283,8 @@ test('test endpoint: needs the secret token, returns the quote and what the bot 
 
 test('tool definition is fixed (part of the cached prompt prefix)', () => {
   assert.equal(CHECK_AVAILABILITY_TOOL.name, 'check_availability');
-  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn', 'checkOut'], '15 Dec: the dates alone are enough for the first check');
+  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.required, ['checkIn'], '30 Dec: a check-in day alone is enough for the first check');
+  assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.properties.otherStays.items.required, ['checkIn']);
   assert.deepEqual(CHECK_AVAILABILITY_TOOL.input_schema.properties.kitchen.enum, ['with', 'without', 'any']);
 });
 
@@ -361,10 +362,11 @@ test('closed to arrival or departure: "those dates aren\'t possible" only when u
   }
   assert.doesNotMatch(NOT_POSSIBLE.en + NOT_POSSIBLE.ka, /arrival|departure|closed|!/i);
   // 15 Dec, owner: nothing free wins, also when a closed day is involved
-  for (const nights of [{ '2028-01-02': { closedArrival: true, free: 0 } }, { '2028-01-03': { free: 0 }, '2028-01-04': { closedDeparture: true } }]) {
+  // (30 Dec: with the first day something is free)
+  for (const [nights, until] of [[{ '2028-01-02': { closedArrival: true, free: 0 } }, '3 January'], [{ '2028-01-03': { free: 0 }, '2028-01-04': { closedDeparture: true } }, '4 January']]) {
     const per = Object.fromEntries(SHARTAVA.map((c) => [c, nights]));
     const out = await runAvailabilityTool({ checkIn: '2028-01-02', checkOut: '2028-01-04' }, { load: nyLoad({}, per), nowMs: nyNow });
-    assert.equal(out.result.replyEnglish, FULLY_BOOKED.en, JSON.stringify(nights));
+    assert.equal(out.result.replyEnglish, `Unfortunately we're fully booked until ${until}.`, JSON.stringify(nights));
   }
 });
 

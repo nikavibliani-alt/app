@@ -408,6 +408,52 @@ const DECISION_CHANGES_2026_12_30 = [
   ["\nGuest asks whether their unit is ready or cleaned, or whether they can go in or check in now (\"is it ready?\", \"can we check in now?\", \"can we go up?\"), and the guest context has the \"Unit cleaned and ready\" line (it is there only from 15:00 on the arrival day; this comes before any rule that says check-in is already open):\n- yes: Reply: Yes, it's ready, you can check in. Instructions: app.maxelaapartments.com/checkin-guest (In Georgian: დიახ, მზადაა, შეგიძლიათ შემოხვიდეთ. ინსტრუქცია: app.maxelaapartments.com/checkin-guest)\n- no: Reply: We'll check and get back to you. [ESCALATE] (In Georgian: შევამოწმებთ და მოგწერთ. [ESCALATE]) Never say that it is not ready or not cleaned yet, and never give a time.\nUse that line only for this question. A guest who is at the door and cannot get in, or whose code or lock does not work, is the locked out scenario.\n",
    ""],
 ];
+// 30 Dec (owner), after a guest who wrote "31 or 1 January" was asked for the dates again: every check-in day is
+// checked at once, "fully booked until", "we" in every Georgian line, and the Georgian bed names.
+const DECISION_CHANGES_2026_12_30_DATES = [
+  ["Use it only for a new stay, never for a guest's current booking (extending the stay, late checkout, changing dates or unit keep their own scenarios). A guest who only asks whether or when they can check in, arrive or come on a day, without asking for a room, a price or what is free, and with no talk of a new stay in this conversation, has a booking already: answer from the check-in scenarios, never with this tool.",
+   "Use it only for a new stay, never for a guest's current booking (extending the stay, late checkout, changing dates or unit keep their own scenarios)."],
+  ["1. Dates first, and nothing else. Until the guest has written a check-in day, ask only for the dates, also when the guest asks for prices, and never ask about guests or a kitchen in that message:",
+   "1. Dates first, and nothing else. Without both the check-in and the checkout date, ask only for what is missing of the dates, also when the guest asks for prices, and never ask about guests or a kitchen in that message:"],
+  ["\nA check-in day in their messages is enough: go on with step 2 and never ask for the dates again. That is also so when they gave more than one possible day (\"31st or 1 January\"), when the length is not exact (\"3-4 days\": take the smaller number), and when they say they will confirm later.\nThe year is",
+   "\n- They gave the check-in day but no checkout or number of nights: Until which date would you like to stay? (Georgian: რომელ რიცხვამდე გსურთ დარჩენა?)\nThe year is"],
+  ["2. As soon as the guest has written a check-in day (never a day you assume, such as today), call check_availability at once, before you ask or say anything, with everything the guest has already written in the conversation: checkIn; checkOut from their checkout or the number of nights or days, left out when they gave neither; otherStays with every other check-in day they said is possible, so all of them are checked in the same call; adults",
+   "2. As soon as the guest has written both dates (never dates you assume, such as today), call check_availability at once, before you ask or say anything, with everything the guest has already written in the conversation: adults"],
+  ["one question, why those dates are not possible, until which day we are fully booked, or the Booking.com link when live prices are not available right now (then never say whether something is free). After \"fully booked until\", write nothing more about dates: do not ask for them, do not offer to check others and do not discuss them.",
+   "one question, why those dates are not possible, or the Booking.com link when live prices are not available right now (then never say whether something is free)."],
+  ["In Georgian, always call the baby bed ბავშვის საწოლი — never სავარძელი (that means armchair). A double bed is always ორადგილიანი საწოლი, never ორმაგი საწოლი, a single bed is ერთადგილიანი საწოლი and a sofa bed is გასაშლელი დივანი. The beds of the Triple Room in Georgian: ერთი ორადგილიანი საწოლი, ერთი ერთადგილიანი საწოლი და გასაშლელი დივანი.",
+   "In Georgian, always call the baby bed ბავშვის საწოლი — never სავარძელი (that means armchair)."],
+  ["SPEAKING AS WE:\nYou write for the team as \"we\" (for example: We'll check and get back to you.), never \"I\", also in Georgian: შევამოწმებთ, never შევამოწმებ; შეგვიძლია, never შემიძლია; მოგვწერეთ, never მომწერეთ. Only the who-are-you answer above says \"I\".",
+   "SPEAKING AS WE:\nYou write for the team as \"we\" (for example: We'll check and get back to you.)."],
+  ["კარგად, თქვენ? რით შეგვიძლია დაგეხმაროთ?\"",
+   "კარგად, თქვენ? რით შემიძლია დაგეხმაროთ?\""],
+  ["1. First \"hello\": გამარჯობა, რით შეგვიძლია დაგეხმაროთ?",
+   "1. First \"hello\": გამარჯობა, რით შემიძლია დაგეხმაროთ?"],
+  ["4. \"How are you?\": კარგად, თქვენ? რით შეგვიძლია დაგეხმაროთ?",
+   "4. \"How are you?\": კარგად, თქვენ? რით შემიძლია დაგეხმაროთ?"],
+  ["(Georgian: გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ",
+   "(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ"],
+  ["(Georgian: გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი.)",
+   "(Georgian: გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი.)"],
+  ["რა თქმა უნდა, შევამოწმებთ როდის არის დამლაგებელი",
+   "რა თქმა უნდა, შევამოწმებ როდის არის დამლაგებელი"],
+  ["კიდევ თუ რამე დაგჭირდებათ, მოგვწერეთ.",
+   "კიდევ თუ რამე დაგჭირდებათ, მომწერეთ."],
+  ["10. Check-in form issue tone: ბოდიში, შევამოწმებთ.",
+   "10. Check-in form issue tone: ბოდიში, შევამოწმებ."],
+  ["17. TV not working tone: ბოდიში, შევამოწმებთ რაღაცას",
+   "17. TV not working tone: ბოდიში, შევამოწმებ რაღაცას"],
+  ["ბოდიშს გიხდით. შევამოწმებთ დამლაგებელი თუ",
+   "ბოდიშს გიხდით. შევამოწმებ დამლაგებელი თუ"],
+  ["21. When will cleaner come tone: ბოდიში, შევამოწმებთ ვინ",
+   "21. When will cleaner come tone: ბოდიში, შევამოწმებ ვინ"],
+  ["როგორ ხართ? გვიხარია რომ ჩვენთან",
+   "როგორ ხართ? მიხარია რომ ჩვენთან"],
+  ["at checkout: ძალიან გვიხარია, დიდი",
+   "at checkout: ძალიან მიხარია, დიდი"],
+  ["თუ რაიმე დაგჭირდებათ, მოგვწერეთ.\n37.",
+   "თუ რაიმე დაგჭირდებათ, მომწერეთ.\n37."],
+];
 const DECISION_CHANGES_2026_12_16 = [
   ["Check the conversation history before every reply. If you already answered this exact question earlier in this conversation, do not give the same answer again. Never send the same answer text twice in a row, not even reworded with a new first sentence: if the guest repeats the question or says they don't understand, answer their specific follow-up in a few new words, or, only if no holding message (\"let me check\", \"I'll get back to you\", \"we've passed it on\" or similar) was sent for this topic in the last 3 hours, reply \"We'll check and get back to you.\" [ESCALATE]. Never send two holding messages in a row. A holding sentence (\"We'll check and get back to you.\" or similar) goes out at most once per topic in a conversation: never again for that topic, never as the answer to a plain thanks or ok (those get [SILENT]), and never two holding sentences in one reply. Never ask \"how can I help\" when the guest already said what they need: answer it. If [VIDEO_SENT:id] already appears in history for this topic, do not send the video again — give additional clarification in text only instead (the one exception: the guest says they did not get the video, see FOR SENDING VIDEOS). If you already said something like \"let me check and get back to you\" for this same topic within the last 3 hours, do not say it again for a follow-up on it: follow OPEN ESCALATION FOLLOW-UPS below (new information or a new question gets a short answer to only that part; a nudge with nothing new gets only [SILENT]). If that was more than 3 hours ago, or the guest raises a new problem, reply normally (see CONVERSATION TAKEOVER DETECTION).",
    "Check the conversation history before every reply. If you already answered this exact question earlier in this conversation, do not give the same answer again. Never send the same answer text twice in a row, not even reworded with a new first sentence: if the guest repeats the question or says they don't understand, answer their specific follow-up in a few new words, or, only if no holding message (\"let me check\", \"I'll get back to you\", \"I've let the host know\" or similar) was sent for this topic in the last 3 hours, reply \"I'll check and get back to you.\" [ESCALATE]. Never send two holding messages in a row. A holding sentence (\"I'll check and get back to you.\" or similar) goes out at most once per topic in a conversation: never again for that topic, never as the answer to a plain thanks or ok (those get [SILENT]), and never two holding sentences in one reply. Never ask \"how can I help\" when the guest already said what they need: answer it. If [VIDEO_SENT:id] already appears in history for this topic, do not send the video again — give additional clarification in text only instead (the one exception: the guest says they did not get the video, see FOR SENDING VIDEOS). If you already said something like \"let me check and get back to you\" for this same topic within the last 3 hours, do not say it again for a follow-up on it: follow OPEN ESCALATION FOLLOW-UPS below (new information or a new question gets a short answer to only that part; a nudge with nothing new gets only [SILENT]). If that was more than 3 hours ago, or the guest raises a new problem, reply normally (see CONVERSATION TAKEOVER DETECTION)."],
@@ -467,7 +513,8 @@ const DECISION_CHANGES_2026_12_16 = [
    "16. Internet not working tone: ბოდიში, შევამოწმებ და მოგწერთ."],
 ];
 const withoutRuleChanges = (p) => {
-  const p1230 = DECISION_CHANGES_2026_12_30.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `30 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p);
+  const p1230d = [...DECISION_CHANGES_2026_12_30_DATES].reverse().reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `30 Dec dates change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p);
+  const p1230 = DECISION_CHANGES_2026_12_30.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `30 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1230d);
   const p1229 = DECISION_CHANGES_2026_12_29.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `29 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1230);
   const p1216 = DECISION_CHANGES_2026_12_16.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `16 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1229);
   const p1215 = DECISION_CHANGES_2026_12_15.reduce((acc, [now, before]) => { assert.equal(acc.split(now).length, 2, `15 Dec change not found once: ${now.slice(0, 60)}`); return acc.replace(now, () => before); }, p1216);
@@ -671,7 +718,7 @@ test('20 Oct: Georgian refund reply in Georgian; payment questions go to the own
 test('26 Oct: checked-in wish and no Georgian filler openings', () => {
   const p = renderSystemPrompt(SEED);
   assert.match(p, /Hi, have a comfortable stay, and if you need anything, just message me\./);
-  assert.match(p, /36\. Guest has checked in or settled in \(use word for word, nothing before it\): გამარჯობა, კომფორტულად დასვენებას გისურვებთ, თუ რაიმე დაგჭირდებათ, მომწერეთ\./);
+  assert.match(p, /36\. Guest has checked in or settled in \(use word for word, nothing before it\): გამარჯობა, კომფორტულად დასვენებას გისურვებთ, თუ რაიმე დაგჭირდებათ, მოგვწერეთ\./);
   assert.match(p, /never start a reply with a filler word or acknowledgement such as "კარგია" or "სიამოვნებით"/);
   assert.match(p, /2\. "Thank you" reply: არაფრის, სიამოვნებით\./, 'the plain thank-you reply is kept');
 });
@@ -741,7 +788,7 @@ test('1 Dec: a long-stay cleaning request never promises the cleaning, a day or 
   const p = renderSystemPrompt(SEED);
   const scenario = p.split('Guest asks for cleaning service,')[1].split('\n\n')[0];
   assert.match(scenario, /- yes: [^\n]*Reply: Sure, I'll check when our cleaning team is free and let you know the time\. \[ESCALATE\]/);
-  assert.match(scenario, /In Georgian: რა თქმა უნდა, შევამოწმებ როდის არის დამლაგებელი თავისუფალი და მოგწერთ დროს\. \[ESCALATE\]/);
+  assert.match(scenario, /In Georgian: რა თქმა უნდა, შევამოწმებთ როდის არის დამლაგებელი თავისუფალი და მოგწერთ დროს\. \[ESCALATE\]/);
   assert.match(scenario, /Never promise the cleaning, a day or a time: no "today", no "someone is coming", no "we'll arrange it"\./);
   assert.doesNotMatch(scenario, /arrange it for you/, 'the old promise-like reply is gone from the cleaning scenario');
   assert.doesNotMatch(scenario, /მოვაგვარებთ/);
@@ -799,7 +846,7 @@ test('7 Dec: Booking.com price and link from check_availability; no direct price
   assert.doesNotMatch(p, /cannot see exact pricing or availability/);
   assert.match(p, /Guests book only on Booking\.com\. We share the Booking\.com price only: never a direct price, a direct booking or cash, and you never create, hold or confirm a reservation yourself\./);
   // 29 Dec: the steps of the availability conversation.
-  const steps = ['1. Dates first, and nothing else.', '2. As soon as the guest has written both dates (never dates you assume, such as today), call check_availability at once', '3. Send the tool\'s replyEnglish (replyGeorgian when replying in Georgian) exactly', '4. If the guest\'s message also asks something else', '5. The unit names stay in English', '6. When the guest answers the tool\'s question', '7. Only units the tool returns', '8. Guest wants to reserve or book', '9. Guest asks to book or pay directly'];
+  const steps = ['1. Dates first, and nothing else.', '2. As soon as the guest has written a check-in day (never a day you assume, such as today), call check_availability at once', '3. Send the tool\'s replyEnglish (replyGeorgian when replying in Georgian) exactly', '4. If the guest\'s message also asks something else', '5. The unit names stay in English', '6. When the guest answers the tool\'s question', '7. Only units the tool returns', '8. Guest wants to reserve or book', '9. Guest asks to book or pay directly'];
   let at = p.indexOf('Booking, free dates or price inquiry');
   for (const step of steps) { const i = p.indexOf(step, at); assert.ok(i > at, step); at = i; }
   // Price question plus another question: the price reply, then the answer (never drop a question)
@@ -846,7 +893,7 @@ test('13 Dec: "no one came" after "on their way" or an agreed time is new: urgen
 test('15 Dec: dates checked first, no food, no price for a special-period night', () => {
   const p = renderSystemPrompt(SEED);
   for (const part of [
-    '(never dates you assume, such as today), call check_availability at once, before you ask or say anything',
+    '(never a day you assume, such as today), call check_availability at once, before you ask or say anything',
     'After the minimum stay reply, do not offer a longer stay; when the guest asks for one, call the tool with those dates.',
     "We don't serve breakfast or any meals, but there are cafés and shops nearby. (Georgian: საუზმეს და კვებას არ გთავაზობთ, თუმცა ახლოს არის კაფეები და მაღაზიები.)",
     'it may have been listed that way by another website or a travel agency, please check with them. [ESCALATE]',
@@ -886,4 +933,20 @@ test('30 Dec: from 15:00 "is it ready?" is answered from the cleaning mark, neve
     assert.ok(now.includes(g), g);
     assert.doesNotMatch(g, /[A-Za-z!—]/);
   }
+});
+
+test('30 Dec: dates already written are never asked again, every possible check-in day is checked, nothing more after "fully booked until"', () => {
+  const p = renderSystemPrompt(SEED);
+  for (const [now] of DECISION_CHANGES_2026_12_30_DATES) assert.ok(p.includes(now), now.slice(0, 60));
+  const part = p.slice(p.indexOf('Booking, free dates or price inquiry'), p.indexOf('Guest asks what their unit has'));
+  assert.doesNotMatch(part, /Without both|both dates|Until which date/);
+});
+
+test('30 Dec: "we", never "I", and the right bed names, in every Georgian line of the instructions', () => {
+  const p = renderSystemPrompt(SEED);
+  const rules = p.replace(/შევამოწმებთ, never შევამოწმებ; შეგვიძლია, never შემიძლია; მოგვწერეთ, never მომწერეთ\./, '').replace('never ორმაგი საწოლი', '');
+  const singular = rules.match(/(?<![ა-ჰ])(?:შევამოწმებ|გადავამოწმებ|შემიძლია|მომწერეთ|მომწეროთ|მიხარია|ვცდილობ|შევახსენე|მივწერ|მოვაგვარებ|დაგეხმარები|ვფიქრობ|მგონი|ვიცი|მესმის|მინდა|მე|ჩემი)(?![ა-ჰ])/g);
+  assert.equal(singular, null);
+  assert.doesNotMatch(rules, /ორმაგ/);
+  assert.ok(p.includes(`The beds of the Triple Room in Georgian: ${SEED.unitTypes.triple.layout.bedsKa}.`));
 });

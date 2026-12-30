@@ -15,7 +15,7 @@ test('exclamation marks become periods', async (t) => {
     assert.equal(applyToneGuard('Let me think... ok'), 'Let me think... ok', 'a real ellipsis is kept');
   });
   await t.test('Georgian', () => {
-    assert.equal(applyToneGuard('გამარჯობა! რით შემიძლია დაგეხმაროთ?'), 'გამარჯობა. რით შემიძლია დაგეხმაროთ?');
+    assert.equal(applyToneGuard('გამარჯობა! რით შეგვიძლია დაგეხმაროთ?'), 'გამარჯობა. რით შეგვიძლია დაგეხმაროთ?');
     assert.equal(applyToneGuard('დიდი მადლობა!!'), 'დიდი მადლობა.');
   });
   await t.test('Russian', () => {
@@ -35,7 +35,7 @@ test('em dashes become ", "', async (t) => {
     assert.equal(applyToneGuard('First line —\nSecond line'), 'First line,\nSecond line');
   });
   await t.test('Georgian', () => {
-    assert.equal(applyToneGuard('კარგად — თქვენ? რით შემიძლია დაგეხმაროთ?'), 'კარგად, თქვენ? რით შემიძლია დაგეხმაროთ?');
+    assert.equal(applyToneGuard('კარგად — თქვენ? რით შეგვიძლია დაგეხმაროთ?'), 'კარგად, თქვენ? რით შეგვიძლია დაგეხმაროთ?');
   });
   await t.test('Russian', () => {
     assert.equal(applyToneGuard('Хорошо — а вы?'), 'Хорошо, а вы?');
@@ -74,6 +74,20 @@ test('links are never changed', async (t) => {
 test('replies without "!" or "—" are unchanged', () => {
   const reply = 'We do not have private parking, but there is paid parking under Carrefour. Daily rate is 15 GEL, cash only.';
   assert.equal(applyToneGuard(reply), reply);
-  assert.equal(applyToneGuard('შევამოწმებ და გაგაგებინებთ მალე.'), 'შევამოწმებ და გაგაგებინებთ მალე.');
+  assert.equal(applyToneGuard('შევამოწმებთ და გაგაგებინებთ მალე.'), 'შევამოწმებთ და გაგაგებინებთ მალე.');
   assert.equal(applyToneGuard(''), '');
+});
+
+// 30 Dec (owner): "we", never "I", and a double bed is ორადგილიანი, never ორმაგი.
+test('Georgian "I" forms and the wrong bed name are corrected in every reply', () => {
+  for (const [was, now] of [
+    ['გამარჯობა, რით შემიძლია დაგეხმაროთ?', 'გამარჯობა, რით შეგვიძლია დაგეხმაროთ?'],
+    ['ხელმისაწვდომობასა და ფასს შევამოწმებ.', 'ხელმისაწვდომობასა და ფასს შევამოწმებთ.'],
+    ['გადავამოწმებ და მოგწერთ.', 'გადავამოწმებთ და მოგწერთ.'],
+    ['თარიღი რომ გეცოდინებათ, მომწერეთ.', 'თარიღი რომ გეცოდინებათ, მოგვწერეთ.'],
+    ['გთხოვთ, მომწეროთ სახელი.', 'გთხოვთ, მოგვწეროთ სახელი.'],
+    ['ორმაგი საწოლი და დივანი', 'ორადგილიანი საწოლი და დივანი'],
+    ['ორი ორმაგი საწოლით, ორმაგ საწოლს', 'ორი ორადგილიანი საწოლით, ორადგილიან საწოლს'],
+  ]) assert.equal(applyToneGuard(was), now);
+  for (const same of ['შევამოწმებთ და მოგწერთ.', 'ვირტუალური ასისტენტი ვარ და სტუმრების შეტყობინებებს ვპასუხობ.', 'ორმაგი კარი', 'მოგვწერეთ.', 'შეგიძლიათ დაგვიკავშირდეთ.']) assert.equal(applyToneGuard(same), same);
 });

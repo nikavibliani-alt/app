@@ -89,7 +89,7 @@ const STEPS = {
   },
   QRSYSTEM: { // 11, only while the QR code has not been updated (qrWatch.js)
     en: "Sorry, the QR code system isn't working. I'll write to the company so they change the code.",
-    ka: 'ბოდიში, QR კოდის სისტემა არ მუშაობს, მივწერ კომპანიას რომ შეცვალონ კოდი.',
+    ka: 'ბოდიში, QR კოდის სისტემა არ მუშაობს, მივწერთ კომპანიას რომ შეცვალონ კოდი.',
   },
   FORM: { // 12
     en: `Please fill in the check-in form first, your entrance instructions will appear on the same page: ${PAGE}`,
@@ -114,9 +114,9 @@ const UPDATES = {
     "I'm still trying to reach the host. They'll see all your messages here.",
   ],
   ka: [
-    'მასპინძელს ჯერ არ უპასუხია, კიდევ ერთხელ შევახსენე.',
-    'მასპინძელს ჯერ კიდევ არ უპასუხია, ბოდიშს გიხდით ლოდინისთვის. კიდევ ერთხელ შევახსენე.',
-    'ისევ ვცდილობ მასპინძელთან დაკავშირებას. აქ დაწერილ ყველა შეტყობინებას ნახავს.',
+    'მასპინძელს ჯერ არ უპასუხია, კიდევ ერთხელ შევახსენეთ.',
+    'მასპინძელს ჯერ კიდევ არ უპასუხია, ბოდიშს გიხდით ლოდინისთვის. კიდევ ერთხელ შევახსენეთ.',
+    'ისევ ვცდილობთ მასპინძელთან დაკავშირებას. აქ დაწერილ ყველა შეტყობინებას ნახავს.',
   ],
 };
 // 15, before the existing bag storage message.
@@ -129,7 +129,7 @@ const EARLY_REPLY = {
 };
 // No "host" outside the handover and the who-are-you answer (owner, 16 Dec).
 const PASSED_ON = { en: "We've noted that too.", ka: 'ესეც გავითვალისწინეთ.' };
-const SOLVED_REPLY = { en: 'Have a comfortable stay, and if you need anything, just message me.', ka: 'კომფორტულად დასვენებას გისურვებთ, თუ რაიმე დაგჭირდებათ, მომწერეთ.' };
+const SOLVED_REPLY = { en: 'Have a comfortable stay, and if you need anything, just message me.', ka: 'კომფორტულად დასვენებას გისურვებთ, თუ რაიმე დაგჭირდებათ, მოგვწერეთ.' };
 
 /** 'rooms' (0-: glass door, smart lock), 'apartments' (6-/7-: black door, QR code) or null (unit not known). */
 const unitGroup = (roomCode) => {

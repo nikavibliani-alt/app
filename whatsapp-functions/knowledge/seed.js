@@ -20,7 +20,8 @@ module.exports = {
         "1 sofa bed"
       ],
       "layout": {
-        "en": "It has a private bathroom, a double bed, a single bed and a sofa bed, and fits up to 4 guests."
+        "en": "It has a private bathroom, a double bed, a single bed and a sofa bed, and fits up to 4 guests.",
+        "bedsKa": "ერთი ორადგილიანი საწოლი, ერთი ერთადგილიანი საწოლი და გასაშლელი დივანი"
       },
       "expediaName": "Deluxe Room City View",
       "amenities": {

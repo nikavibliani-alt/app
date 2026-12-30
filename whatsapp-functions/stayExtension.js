@@ -18,6 +18,7 @@
 // and AUTOMATIC_AVAILABLE in shared/stay-extensions.js.
 
 const { ONE_NIGHT_OFFER_RE } = require('./extension');
+const { MONTHS_EN, MONTHS_KA_UNTIL } = require('./availability');
 
 const COLLECTION = 'stay_extensions';
 const WAIT_MINUTES = 15;
@@ -162,9 +163,6 @@ function eligibility({ form, reservation, sameNumber, bookings, checkout, newChe
 }
 
 // ---- What the guest is told -------------------------------------------------
-
-const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const MONTHS_KA_UNTIL = ['იანვრამდე', 'თებერვლამდე', 'მარტამდე', 'აპრილამდე', 'მაისამდე', 'ივნისამდე', 'ივლისამდე', 'აგვისტომდე', 'სექტემბრამდე', 'ოქტომბრამდე', 'ნოემბრამდე', 'დეკემბრამდე'];
 
 /** The confirmation, only after everything was checked (the Georgian is the owner's own wording). */
 function confirmationText({ newCheckout, price }, lang) {

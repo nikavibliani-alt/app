@@ -74,8 +74,8 @@ const dayLabel = (ymd) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice
 const CHECK_WITH_HOST = { en: HOLDING_LINE.en, ka: HOLDING_LINE.ka };
 // Booking not matched: the full name on the booking (and the date when missing), in one message.
 const NAME_ASK = {
-  withDate: { en: 'Could you send me the full name on your booking and until which date you would like to stay?', ka: 'გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა.' },
-  only: { en: 'Could you send me the full name on your booking?', ka: 'გთხოვთ, მომწეროთ ჯავშანზე მითითებული სრული სახელი.' },
+  withDate: { en: 'Could you send me the full name on your booking and until which date you would like to stay?', ka: 'გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი და რომელ რიცხვამდე გსურთ დარჩენა.' },
+  only: { en: 'Could you send me the full name on your booking?', ka: 'გთხოვთ, მოგვწეროთ ჯავშანზე მითითებული სრული სახელი.' },
 };
 /** True when one of the bot's earlier messages (this stay) asked for the full name on the booking. */
 const nameAskedIn = (assistantTexts) => (assistantTexts || []).some((t) => /full name on your booking|full name exactly as on the booking|ჯავშანზე მითითებული სრული სახელი/i.test(String(t || '')));
